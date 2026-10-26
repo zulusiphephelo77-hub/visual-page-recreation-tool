@@ -244,13 +244,14 @@ function Demo() {
     (i.name + i.location).toLowerCase().includes(q.toLowerCase())), [items, q, filter]);
 
   const add = (id: number, n: number, msg: string) => {
-    if (reserve < n) return toast.error("Central warehouse reserve is empty");
+    if (reserve < n) { toast.error("Central warehouse reserve is empty"); return; }
     setItems(items.map((i) => (i.id === id ? { ...i, stock: i.stock + n } : i)));
     setReserve(reserve - n);
     toast.success(msg);
   };
   const simulate = () => {
     const target = [...items].filter((i) => i.location.includes("Clinic")).sort((a, b) => a.stock - b.stock)[0];
+    if (!target) return;
     add(target.id, 50, `Stock updated: +50 packs ${target.name} → ${target.location}`);
   };
   const reset = () => { setItems(SEED); setReserve(RESERVE_SEED); toast("Demo data reset"); };
