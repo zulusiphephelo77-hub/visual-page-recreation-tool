@@ -317,6 +317,7 @@ export const handlePatientRequest = createServerFn({ method: "POST" })
       return { ok: true as const };
     }
 
+    if (!request.location_id) throw new Error("This request has no facility to take stock from");
     const [{ data: stockRow }, { data: med }] = await Promise.all([
       supabase.from("stock").select("quantity").eq("medicine_id", request.medicine_id).eq("location_id", request.location_id).maybeSingle(),
       supabase.from("medicines").select("name").eq("id", request.medicine_id).maybeSingle(),
@@ -326,7 +327,7 @@ export const handlePatientRequest = createServerFn({ method: "POST" })
     await applyDelta(
       supabase,
       request.medicine_id,
-      request.location_id as string,
+      request.location_id,
       -request.quantity,
       userId,
       "patient_issue",

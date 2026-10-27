@@ -3,7 +3,7 @@ import { Save, Stethoscope, Warehouse } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
-import { Field, Panel, when, type Data, type Run } from "./shared";
+import { Panel, when, type Data, type Run } from "./shared";
 
 const PHARMACIST_QUESTIONS = [
   "How do you record stock levels?",
@@ -35,20 +35,19 @@ export function NotesTab({ data, run }: { data: Data; run: Run }) {
 
   const save = () => {
     if (!note) return;
-    run(
-      () =>
-        supabase
-          .from("field_visit_notes")
-          .update({
-            purpose,
-            interview_notes: interviewNotes,
-            findings,
-            updated_by: data.me.userId,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", note.id),
-      "Field visit notes saved",
-    );
+    run(async () => {
+      const { error } = await supabase
+        .from("field_visit_notes")
+        .update({
+          purpose,
+          interview_notes: interviewNotes,
+          findings,
+          updated_by: data.me.userId,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", note.id);
+      if (error) throw new Error(error.message);
+    }, "Field visit notes saved");
   };
 
   if (!note) return <Panel title="Field visit notes">No field visit record yet.</Panel>;
