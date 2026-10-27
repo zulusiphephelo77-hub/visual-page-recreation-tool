@@ -1,10 +1,12 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import type { Session } from "@supabase/supabase-js";
+import { supabase } from "@/integrations/supabase/client";
 import {
   Activity, AlertTriangle, BarChart3, Bell, Building2, CheckCircle2, ClipboardList, Database,
-  Factory, Landmark, Maximize, MessageSquare, Minimize, Package, Pill, RotateCcw, Save, Search,
-  Stethoscope, Truck, User, Users, Warehouse, XCircle, Route as RouteIcon,
+  Factory, Landmark, LayoutDashboard, LogOut, Maximize, MessageSquare, Minimize, Package, Pill,
+  RotateCcw, Save, Search, Stethoscope, Truck, User, Users, Warehouse, XCircle, Route as RouteIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,6 +50,16 @@ function useStored<T>(key: string, initial: T) {
   return [v, setV] as const;
 }
 
+function useSession() {
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    return () => sub.subscription.unsubscribe();
+  }, []);
+  return session;
+}
+
 const NAV = [
   ["problem", "Problem"], ["solution", "Solution"], ["stakeholders", "Stakeholders"],
   ["field", "Field Visit"], ["demo", "Live Demo"], ["conclusion", "Conclusion"],
@@ -55,6 +67,8 @@ const NAV = [
 
 function Index() {
   const [fs, setFs] = useState(false);
+  const session = useSession();
+  const signOut = async () => { await supabase.auth.signOut(); };
   useEffect(() => {
     const h = () => setFs(!!document.fullscreenElement);
     document.addEventListener("fullscreenchange", h);
@@ -76,9 +90,21 @@ function Index() {
               <a key={id} href={`#${id}`} className="whitespace-nowrap rounded-md px-3 py-1.5 font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground">{l}</a>
             ))}
           </nav>
-          <Button size="sm" onClick={toggleFs} className="shrink-0">
-            {fs ? <Minimize /> : <Maximize />}<span className="hidden md:inline">{fs ? "Exit" : "Present to Lecturer"}</span>
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            {session ? (
+              <>
+                <Button size="sm" variant="outline" asChild>
+                  <Link to="/dashboard"><LayoutDashboard />Dashboard</Link>
+                </Button>
+                <Button size="sm" variant="ghost" onClick={signOut} title="Sign out"><LogOut /></Button>
+              </>
+            ) : (
+              <Button size="sm" asChild><Link to="/auth">Sign in</Link></Button>
+            )}
+            <Button size="sm" variant="outline" onClick={toggleFs} className="hidden sm:inline-flex">
+              {fs ? <Minimize /> : <Maximize />}<span className="hidden md:inline">{fs ? "Exit" : "Present to Lecturer"}</span>
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -130,6 +156,26 @@ function Index() {
       </Section>
 
       <FieldVisit />
+
+      <section className="border-y bg-primary/5">
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-10 md:flex-row md:items-center">
+          <div className="flex-1">
+            <h2 className="text-2xl font-bold tracking-tight">Use the full system with your own records</h2>
+            <p className="mt-2 max-w-2xl text-muted-foreground">
+              The table below is a quick demo saved on this device. Signed in, the dashboard keeps stock
+              levels, transfer requests, patient medicine requests, mobile clinic outings, delivery
+              history and field notes for the whole team.
+            </p>
+          </div>
+          <Button size="lg" asChild className="shrink-0">
+            <Link to={session ? "/dashboard" : "/auth"}>
+              {session ? <LayoutDashboard /> : <Pill />}
+              {session ? "Open your dashboard" : "Sign in to open the dashboard"}
+            </Link>
+          </Button>
+        </div>
+      </section>
+
       <Demo />
 
       <Section id="conclusion" kicker="06 · Conclusion" title="Conclusion & recommendations">
