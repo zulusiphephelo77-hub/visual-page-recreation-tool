@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -141,7 +141,7 @@ function RowTable({
   rows: Data["patientRequests"];
   empty: string;
   names: ReturnType<typeof useNames>;
-  action: (id: string) => React.ReactNode;
+  action: (id: string) => ReactNode;
   canAct: boolean;
 }) {
   return (
