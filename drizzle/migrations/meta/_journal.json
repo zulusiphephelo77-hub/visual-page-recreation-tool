@@ -22,6 +22,13 @@
       "when": 1793100106092,
       "tag": "0002_reset_demo_state_after_verification",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1793167795083,
+      "tag": "0003_facilities_batches_patient_staff_login",
+      "breakpoints": true
     }
   ]
 }
