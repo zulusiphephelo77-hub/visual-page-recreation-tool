@@ -14,6 +14,39 @@ export type Database = {
   }
   public: {
     Tables: {
+      facilities: {
+        Row: {
+          address: string
+          area: string
+          created_at: string
+          id: string
+          kind: string
+          lat: number
+          lng: number
+          name: string
+        }
+        Insert: {
+          address: string
+          area: string
+          created_at?: string
+          id?: string
+          kind: string
+          lat: number
+          lng: number
+          name: string
+        }
+        Update: {
+          address?: string
+          area?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          lat?: number
+          lng?: number
+          name?: string
+        }
+        Relationships: []
+      }
       field_visit_notes: {
         Row: {
           findings: string
@@ -292,6 +325,36 @@ export type Database = {
           },
         ]
       }
+      patients: {
+        Row: {
+          area: string
+          cell: string
+          created_at: string
+          full_name: string
+          id: string
+          pin_hash: string
+          user_id: string | null
+        }
+        Insert: {
+          area: string
+          cell: string
+          created_at?: string
+          full_name: string
+          id?: string
+          pin_hash: string
+          user_id?: string | null
+        }
+        Update: {
+          area?: string
+          cell?: string
+          created_at?: string
+          full_name?: string
+          id?: string
+          pin_hash?: string
+          user_id?: string | null
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           created_at: string
@@ -312,6 +375,44 @@ export type Database = {
           user_id?: string
         }
         Relationships: []
+      }
+      staff_accounts: {
+        Row: {
+          created_at: string
+          facility_id: string
+          full_name: string
+          id: string
+          password_hash: string
+          staff_number: string
+          user_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          facility_id: string
+          full_name: string
+          id?: string
+          password_hash: string
+          staff_number: string
+          user_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          facility_id?: string
+          full_name?: string
+          id?: string
+          password_hash?: string
+          staff_number?: string
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "staff_accounts_facility_id_fkey"
+            columns: ["facility_id"]
+            isOneToOne: false
+            referencedRelation: "facilities"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       stock: {
         Row: {
@@ -359,6 +460,54 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["user_id"]
+          },
+        ]
+      }
+      stock_batches: {
+        Row: {
+          avg_daily_use: number
+          batch_no: string
+          expiry_date: string
+          facility_id: string
+          id: string
+          medicine_id: string
+          quantity: number
+          updated_at: string
+        }
+        Insert: {
+          avg_daily_use?: number
+          batch_no: string
+          expiry_date: string
+          facility_id: string
+          id?: string
+          medicine_id: string
+          quantity?: number
+          updated_at?: string
+        }
+        Update: {
+          avg_daily_use?: number
+          batch_no?: string
+          expiry_date?: string
+          facility_id?: string
+          id?: string
+          medicine_id?: string
+          quantity?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_batches_facility_id_fkey"
+            columns: ["facility_id"]
+            isOneToOne: false
+            referencedRelation: "facilities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_batches_medicine_id_fkey"
+            columns: ["medicine_id"]
+            isOneToOne: false
+            referencedRelation: "medicines"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -528,7 +677,45 @@ export type Database = {
         }
         Returns: boolean
       }
+      is_patient: { Args: never; Returns: boolean }
       is_staff: { Args: never; Returns: boolean }
+      medicine_availability: {
+        Args: { _query: string }
+        Returns: {
+          address: string
+          area: string
+          facility_id: string
+          facility_kind: string
+          facility_name: string
+          last_updated: string
+          lat: number
+          lng: number
+          medicine_id: string
+          medicine_name: string
+          status: string
+        }[]
+      }
+      register_patient: {
+        Args: { _area: string; _cell: string; _name: string; _pin: string }
+        Returns: string
+      }
+      verify_patient_login: {
+        Args: { _cell: string; _pin: string }
+        Returns: {
+          full_name: string
+          patient_id: string
+          user_id: string
+        }[]
+      }
+      verify_staff_login: {
+        Args: { _facility_id: string; _password: string; _staff_number: string }
+        Returns: {
+          facility_kind: string
+          full_name: string
+          staff_id: string
+          user_id: string
+        }[]
+      }
     }
     Enums: {
       app_role: "admin" | "clinic_staff" | "warehouse_staff" | "student"
