@@ -114,7 +114,7 @@ function syncLocation() {
   let selection = null;
   if (kind === "doc") selection = catalog.files.find(f => f.id === id);
   if (kind === "folder") selection = catalog.folders.find(f => f.id === id);
-  if (kind === "pack") selection = catalog.packs.find(f => f.id === id) || (id === "sds600" ? {
+  if (kind === "pack") selection = catalog.packs.find(f => f.id === id) || (id === "sds600-v2" ? { id, name: "SDS600 · Exam revision v2" } : id === "sds600" ? {
     id,
     name: "SDS600 · Statistics for Data Science"
   } : id === "regression" ? {
@@ -143,6 +143,7 @@ function syncLocation() {
     }
     if (state.view === "check") state.view = "materials";
     if (kind === "pack" && id === "sds600") pack = SDS600Pack;
+    if (kind === "pack" && id === "sds600-v2") pack = SDS600Expanded;
     if (kind === "pack" && id === "regression") pack = {
       ...Sample,
       mocks: [Sample.mock]
@@ -341,9 +342,11 @@ function renderLibrary() {
     '</div></section>' +
     '<section class="shelf"><div class="shelf-title"><h2>Offline study packs</h2><label class="btn alt upload-label">Import pack<input class="sr" id="import-pack" type="file" accept=".json"></label></div><div class="pack-grid">' +
     [{
+      id: "sds600-v2", name: "SDS600 · Exam revision v2", sub: "14 expanded lessons · 2 independent mocks · No AI credits required"
+    }, {
       id: "sds600",
-      name: "SDS600 · Statistics for Data Science",
-      sub: "14 lessons · Calculations and Python"
+      name: "SDS600 · Original pack (v1)",
+      sub: "Previous lessons and saved answers"
     }, ...catalog.packs, {
       id: "regression",
       name: "Linear regression",
