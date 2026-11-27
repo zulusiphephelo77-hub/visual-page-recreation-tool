@@ -1,16 +1,16 @@
 :root {
-  color-scheme: dark;
-  --bg: #101311;
-  --rail: #141715;
-  --card: #191d1a;
-  --deep: #121613;
-  --line: #333a33;
-  --ink: #f2f3e9;
-  --muted: #abb3a8;
-  --dim: #899286;
-  --lime: #d3ef96;
-  --green: #243126;
-  --amber: #f7d491;
+  color-scheme: light;
+  --bg: #FFFFFF;
+  --rail: #F4F6FA;
+  --card: #FFFFFF;
+  --deep: #F4F6FA;
+  --line: #D3DBE7;
+  --ink: #161B33;
+  --muted: #5B6478;
+  --dim: #5B6478;
+  --lime: #1371BE;
+  --green: #EAF2FB;
+  --amber: #8A6A12;
   --serif: Georgia, 'Times New Roman', serif;
   --sans: Inter, 'Segoe UI', Arial, sans-serif;
   --mono: 'SFMono-Regular', Consolas, monospace
@@ -66,7 +66,7 @@ summary:focus-visible {
   z-index: 10;
   padding: 9px;
   background: var(--lime);
-  color: #161a14
+  color: #FFFFFF
 }
 
 .skip:focus {
@@ -104,7 +104,7 @@ svg {
   justify-content: space-between;
   padding: 0 clamp(20px, 3.3vw, 52px);
   border-bottom: 1px solid var(--line);
-  background: #131614
+  background: #1F3864
 }
 
 .brand,
@@ -161,7 +161,7 @@ svg {
 .brandtag {
   font-size: 12px;
   color: var(--muted);
-  border-left: 1px solid #434a41;
+  border-left: 1px solid #AABBD4;
   margin-left: 8px;
   padding-left: 18px
 }
@@ -177,11 +177,11 @@ svg {
 
 .chatbtn:hover,
 .btn.alt:hover {
-  background: #252b25
+  background: #EAF2FB
 }
 
 .count {
-  background: #30392e;
+  background: #EAF2FB;
   border-radius: 4px;
   padding: 0 5px;
   font: 11px/18px var(--mono);
@@ -241,11 +241,11 @@ svg {
 }
 
 .navbtn:disabled {
-  color: #838b81
+  color: #5B6478
 }
 
 .navbtn:not(:disabled):hover {
-  background: #222a23
+  background: #EAF2FB
 }
 
 .navbtn .tail {
@@ -369,7 +369,7 @@ h1 {
   gap: 12px;
   align-items: center;
   padding: 17px 21px;
-  background: #1d221d;
+  background: #F4F6FA;
   border-bottom: 1px solid var(--line)
 }
 
@@ -424,8 +424,8 @@ h1 {
 }
 
 .marks {
-  background: #252b25;
-  border: 1px solid #3a4239;
+  background: #EAF2FB;
+  border: 1px solid #D3DBE7;
   border-radius: 5px;
   padding: 2px 7px
 }
@@ -447,7 +447,7 @@ h1 {
   resize: vertical;
   min-height: 66px;
   background: var(--deep);
-  border: 1px solid #424a41;
+  border: 1px solid #8493AA;
   border-radius: 8px;
   padding: 13px 14px;
   color: var(--ink);
@@ -457,7 +457,7 @@ h1 {
 }
 
 .answer::placeholder {
-  color: #879083
+  color: #5B6478
 }
 
 .answer.code {
@@ -473,7 +473,7 @@ h1 {
   gap: 11px;
   min-height: 39px;
   padding: 8px 12px;
-  border: 1px solid #3c443c;
+  border: 1px solid #8493AA;
   background: var(--deep);
   border-radius: 7px;
   font-size: 13px;
@@ -481,12 +481,12 @@ h1 {
 }
 
 .option:hover {
-  border-color: #757f6c
+  border-color: #1371BE
 }
 
 .option:has(:checked) {
-  background: #293524;
-  border-color: #9eb97b
+  background: #EAF2FB;
+  border-color: #1371BE
 }
 
 .option input {
@@ -527,7 +527,7 @@ h1 {
 .progress {
   height: 6px;
   border-radius: 6px;
-  background: #343a32;
+  background: #D3DBE7;
   overflow: hidden;
   margin: 13px 0 17px
 }
@@ -550,7 +550,7 @@ h1 {
 
 .progressline .mini-check {
   display: inline-flex;
-  border: 1px solid #65705e;
+  border: 1px solid #8493AA;
   border-radius: 50%;
   width: 14px;
   height: 14px;
@@ -571,8 +571,8 @@ h1 {
 }
 
 .side-note {
-  background: #19221b;
-  border-color: #384738
+  background: #F4F6FA;
+  border-color: #D3DBE7
 }
 
 .side-note .icon {
@@ -609,16 +609,16 @@ h1 {
 
 .btn.primary {
   background: var(--lime);
-  color: #1c2615
+  color: #FFFFFF
 }
 
 .btn.primary:hover {
-  background: #e1f8b4
+  background: #105A99
 }
 
 .btn.alt {
   background: transparent;
-  border-color: #465041
+  border-color: #8493AA
 }
 
 .btn:disabled {
@@ -663,7 +663,7 @@ h1 {
   gap: 7px;
   place-items: center;
   text-align: center;
-  border: 1px dashed #63745a;
+  border: 1px dashed #8493AA;
   background: var(--deep);
   padding: 22px;
   border-radius: 8px;
@@ -789,7 +789,7 @@ h1 {
 }
 
 .prose p {
-  color: #c5ccc1
+  color: #161B33
 }
 
 .prose section+section {
@@ -901,8 +901,8 @@ h1 {
 }
 
 .error {
-  border: 1px solid #695a3d;
-  background: #2a251a;
+  border: 1px solid #D8B45C;
+  background: #FFF6DD;
   color: var(--amber);
   border-radius: 8px;
   padding: 12px 14px;
@@ -985,7 +985,7 @@ dialog::backdrop {
   left: 50%;
   transform: translateX(-50%);
   background: var(--ink);
-  color: #1c241c;
+  color: #FFFFFF;
   box-shadow: 0 8px 40px #0006;
   padding: 10px 18px;
   border-radius: 8px;
@@ -1246,3 +1246,16 @@ button[aria-current=page] {
     margin-top: 0
   }
 }
+
+/* SDS600 academic light theme. Legacy variable names are retained for compatibility. */
+:root { --navy:#1F3864; --success:#1B7F4B; --success-bg:#E5F5EC; --warning-bg:#FFF6DD; --warning-ink:#8A6A12; --error-ink:#A12626; }
+h1,h2,h3.chapter-title { color:var(--lime); }
+.top { color:white; }
+.top .brandtag { color:white; }
+.top .chatbtn { color:var(--ink); }
+.top .brandmark i { background:white; }
+.prose th,.feedbacktable th { background:var(--navy); color:white; }
+.progress span,.dot { background:var(--success); }
+.progressline .mini-check { color:var(--success); }
+.error { background:#FDECEC; border-color:#D99898; color:var(--error-ink); }
+.formula { background:var(--deep); padding:10px 12px; border-radius:6px; }
