@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import {readFileSync} from "node:fs";
 const base=new URL("../public/exam-tutor/",import.meta.url);
-function load(){
-  const context=vm.createContext({structuredClone,document:{addEventListener(){}},crypto:globalThis.crypto});
+function load(globals={}){
+  const context=vm.createContext({structuredClone,document:{addEventListener(){}},crypto:globalThis.crypto,...globals});
   for(const file of ["course.js","sds600.js","sds600-v2.js","app.js","attempts.js"])
     vm.runInContext(readFileSync(new URL(file,base),"utf8"),context,{filename:file});
   return expression=>vm.runInContext(expression,context);
@@ -49,4 +49,38 @@ test("expanded pack preserves v1 and has unique versioned assessments",()=>{
 test("expanded mock section allocations match source papers",()=>{
  const run=load();
  assert.deepEqual(JSON.parse(run("JSON.stringify(SDS600Expanded.mocks.map(m=>m.questions.map(q=>total({questions:[q]}))))")),[[10,12,12,6,12,14,20,14],[10,10,10,8,7,10,10,10,12,13]]);
+});
+
+test("failed draft writes cannot be hidden by saving an unrelated answer or switching rooms",()=>{
+ const stored=new Map(), blocked=new Set();
+ const localStorage={setItem(k,v){if(blocked.has(k))throw Error("storage full");stored.set(k,v);},getItem(k){return stored.get(k)??null;}};
+ const run=load({localStorage});
+ run("var testDraft={id:'test',questions:[{id:'a',prompt:'A',type:'short',marks:1},{id:'b',prompt:'B',type:'short',marks:1}]};sessionKey='room1'");
+ const a=run("draftPrefix(testDraft)+'a'"),b=run("draftPrefix(testDraft)+'b'");
+ stored.set(a,JSON.stringify("old"));
+ blocked.add(a);
+ assert.equal(run("persistDraftValue(draftPrefix(testDraft)+'a','  newest\\n')"),false);
+ assert.equal(run("persistDraftValue(draftPrefix(testDraft)+'b','other')"),true);
+ assert.equal(run("hasDraftFailures()"),true);
+ run("sessionKey='room2';state=fresh();restoreDraft(testDraft);sessionKey='room1';state=fresh();restoreDraft(testDraft)");
+ assert.equal(run("state.answers.test.a"),"  newest\n");
+ assert.equal(run("state.answers.test.b"),"other");
+ assert.equal(run("hasDraftFailures()"),true);
+ blocked.delete(a);
+ assert.equal(run("persistDraftValue(draftPrefix(testDraft)+'a',state.answers.test.a)"),true);
+ assert.equal(run("hasDraftFailures()"),false);
+ assert.equal(stored.get(a),JSON.stringify("  newest\n"));
+});
+test("corrupt or unreadable draft keys remain flagged until recovered",()=>{
+ const stored=new Map();
+ const run=load({localStorage:{getItem(k){return stored.get(k)??null;},setItem(k,v){stored.set(k,v);}}});
+ run("var testDraft={id:'test',questions:[{id:'a',prompt:'A',type:'short',marks:1},{id:'b',prompt:'B',type:'short',marks:1}]};sessionKey='room1'");
+ const a=run("draftPrefix(testDraft)+'a'");
+ stored.set(a,"not JSON");
+ run("restoreDraft(testDraft)");
+ assert.equal(run("hasDraftFailures()"),true);
+ run("persistDraftValue(draftPrefix(testDraft)+'b','other')");
+ assert.equal(run("hasDraftFailures()"),true);
+ run("persistDraftValue(draftPrefix(testDraft)+'a','replacement')");
+ assert.equal(run("hasDraftFailures()"),false);
 });
