@@ -28,7 +28,7 @@ function TutorWorkspace() {
   }, []);
 
   return (
-    <div style={{ width: "100%", height: "100dvh", background: "#101311", color: "#f2f3e9" }}>
+    <div style={{ width: "100%", height: "100dvh", background: "#FFFFFF", color: "#161B33" }}>
       {ready ? (
         <iframe
           title="Folio exam tutor workspace"
