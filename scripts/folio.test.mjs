@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 const base=new URL("../public/exam-tutor/",import.meta.url);
 function load(){
   const context=vm.createContext({structuredClone,document:{addEventListener(){}},crypto:globalThis.crypto});
-  for(const file of ["course.js","sds600.js","app.js","attempts.js"])
+  for(const file of ["course.js","sds600.js","sds600-v2.js","app.js","attempts.js"])
     vm.runInContext(readFileSync(new URL(file,base),"utf8"),context,{filename:file});
   return expression=>vm.runInContext(expression,context);
 }
@@ -37,3 +37,16 @@ test("published answers omit embedded model keys",()=>{
   assert.equal(run("var clone=unsignedTest(SDS600Pack.lessons[0]);leaves(clone).every(q=>q.correct===undefined && q.model===undefined)"),true);
 });
 
+
+test("expanded pack preserves v1 and has unique versioned assessments",()=>{
+ const run=load();
+ assert.equal(run("schemaPack(SDS600Expanded).lessons.length"),14);
+ assert.equal(run("SDS600Expanded.lessons.every(l=>l.sections.length>=8 && l.id.startsWith('v2-') && total(l)>=30)"),true);
+ assert.equal(run("SDS600Expanded.mocks.every(m=>total(m)===100)"),true);
+ assert.equal(run("new Set(SDS600Expanded.lessons.map(l=>l.id)).size"),14);
+ assert.equal(run("SDS600Pack.lessons[0].id"),"sds-1");
+});
+test("expanded mock section allocations match source papers",()=>{
+ const run=load();
+ assert.deepEqual(JSON.parse(run("JSON.stringify(SDS600Expanded.mocks.map(m=>m.questions.map(q=>total({questions:[q]}))))")),[[10,12,12,6,12,14,20,14],[10,10,10,8,7,10,10,10,12,13]]);
+});
