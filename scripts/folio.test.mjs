@@ -1,0 +1,39 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {readFileSync} from "node:fs";
+const base=new URL("../public/exam-tutor/",import.meta.url);
+function load(){
+  const context=vm.createContext({structuredClone,document:{addEventListener(){}},crypto:globalThis.crypto});
+  for(const file of ["course.js","sds600.js","app.js","attempts.js"])
+    vm.runInContext(readFileSync(new URL(file,base),"utf8"),context,{filename:file});
+  return expression=>vm.runInContext(expression,context);
+}
+test("entry assessment and both mock papers match their allocations",()=>{
+  const run=load();
+  assert.equal(run("schemaPack(SDS600Pack).lessons.length"),14);
+  assert.equal(run("total(SDS600Pack.lessons[0])"),20);
+  assert.equal(run("SDS600Pack.mocks.every(m=>total(m)===100)"),true);
+});
+test("an assessment backup keeps subquestion context and exact multiline input",()=>{
+  const run=load();run("var t={id:'t',subject:'Test',title:'Code',questions:[{id:'a',prompt:'Read this program.',parts:[{id:'b',type:'programming',marks:2,prompt:'Return x.'},{id:'c',type:'short',marks:1,prompt:'Explain.'}]}]};state.answers.t={'a.b':'  return x;\\n','a.c':''}");
+  const frozen=run("var frozen=freezeAnswers(t);state.answers.t['a.b']='changed';frozen['a.b']");
+  assert.equal(frozen,"  return x;\n");
+  assert.match(run("makeBackup(t,frozen)"),/Read this program\.[\s\S]*  return x;\n/);
+  assert.match(run("makeBackup(t,frozen)"),/\[Unanswered\]/);
+});
+test("subjective work stays pending, blank questions get zero and objective answers receive marks",()=>{
+  const run=load();const earned=run("var t=SDS600Pack.lessons[0];var a={answers:{scale:'Nominal','survey.group':'The whole campus versus the students surveyed.'}}; JSON.stringify(offlineScore(t,a).map(r=>r.earned))");
+  assert.deepEqual(JSON.parse(earned),[2,0,null,0,0,0]);
+});
+test("import validation rejects duplicate IDs, invalid choices and invalid marks",()=>{
+  const run=load();run("var p=structuredClone(SDS600Pack)");
+  assert.throws(()=>run("p.lessons[0].questions[1].id='scale';schemaPack(p)"),/ID/);
+  assert.throws(()=>run("p=structuredClone(SDS600Pack);p.lessons[0].questions[0].correct='missing';schemaPack(p)"),/answer key/);
+  assert.throws(()=>run("p=structuredClone(SDS600Pack);p.lessons[0].questions[0].marks=-1;schemaPack(p)"),/marks/);
+});
+test("published answers omit embedded model keys",()=>{
+  const run=load();
+  assert.equal(run("var clone=unsignedTest(SDS600Pack.lessons[0]);leaves(clone).every(q=>q.correct===undefined && q.model===undefined)"),true);
+});
+

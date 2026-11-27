@@ -227,6 +227,8 @@ const Materials = (() => {
   }
   return {
     read,
+    add: doc => storage("readwrite", s => s.add(doc)),
+    attemptKeys: scope => storage("readonly", s => s.getAllKeys(IDBKeyRange.bound("attempt/"+scope+"/","attempt/"+scope+"/\uffff"))),
     put: doc => storage("readwrite", s => s.put(doc)),
     get: id => storage("readonly", s => s.get(id)),
     remove: id => storage("readwrite", s => s.delete(id))
