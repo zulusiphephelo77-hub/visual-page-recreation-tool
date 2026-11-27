@@ -515,7 +515,7 @@ function table(rows) {
 }
 
 function simulation() {
-  return '<div class="sim"><svg class="plot" viewBox="0 0 300 125" role="img" aria-label="Predicted value over distance"><path d="M18 10V110H280 M18 60H280 M148 12V110" stroke="#404c40" stroke-width="1" fill="none"/><line id="simline" stroke="#d3ef96" stroke-width="3"/><circle id="simpoint" fill="#f5f7e8" r="4"/></svg><div class="sliders">' +
+  return '<div class="sim"><svg class="plot" viewBox="0 0 300 125" role="img" aria-label="Predicted value over distance"><path d="M18 10V110H280 M18 60H280 M148 12V110" stroke="#8493AA" stroke-width="1" fill="none"/><line id="simline" stroke="#1371BE" stroke-width="3"/><circle id="simpoint" fill="#161B33" r="4"/></svg><div class="sliders">' +
     [
       ["slope", "Slope", 0, 5, 3],
       ["base", "Intercept", 0, 10, 5],

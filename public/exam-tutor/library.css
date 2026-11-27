@@ -1,11 +1,11 @@
-/* A paper-coloured library opens into the focused, dark teaching view. */
+/* Academic light theme for library and study rooms. */
 body {
-  --paper: #f6f2e9;
-  --surface: #fffcf5;
-  --border: #dbd2c3;
-  --brown: #2f261d;
-  --soft: #716456;
-  --rust: #a54a2c
+  --paper: #FFFFFF;
+  --surface: #FFFFFF;
+  --border: #D3DBE7;
+  --brown: #161B33;
+  --soft: #5B6478;
+  --rust: #1371BE
 }
 
 body[data-surface=library],
@@ -14,13 +14,13 @@ body[data-surface=documents] {
   color-scheme: light;
   --bg: var(--paper);
   --card: var(--surface);
-  --deep: #f8f4ec;
+  --deep: #F4F6FA;
   --line: var(--border);
   --ink: var(--brown);
   --muted: var(--soft);
-  --dim: #776951;
-  --lime: #934326;
-  --green: #eee4d4;
+  --dim: #5B6478;
+  --lime: #1371BE;
+  --green: #EAF2FB;
   background: var(--paper);
   color: var(--ink)
 }
@@ -66,11 +66,11 @@ body[data-surface=documents] {
 }
 
 .save-state.warn {
-  color: #bc6d45
+  color: #8A6A12
 }
 
 .save-state.warn .dot {
-  background: #bc6d45
+  background: #8A6A12
 }
 
 #main {
@@ -101,14 +101,14 @@ body[data-surface=documents] {
 }
 
 .upload-zone {
-  border: 1.5px dashed #b4a38f;
+  border: 1.5px dashed #8493AA;
   border-radius: 18px;
   min-height: 285px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  background: #f0e9dd;
+  background: #F4F6FA;
   padding: 26px 15px;
   text-align: center
 }
@@ -125,9 +125,9 @@ body[data-surface=documents] {
 .chat-symbol {
   display: grid;
   place-items: center;
-  border: 1px solid #d8ae94;
+  border: 1px solid #D3DBE7;
   border-radius: 13px;
-  background: #ead7c8;
+  background: #EAF2FB;
   color: var(--rust);
   width: 48px;
   height: 48px;
@@ -532,8 +532,8 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
 }
 
 .population {
-  background: #232a23;
-  border: 1px dashed #637464;
+  background: #F4F6FA;
+  border: 1px dashed #8493AA;
   border-radius: 10px;
   padding: 16px;
   max-width: 470px
@@ -550,12 +550,12 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
   display: block;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: #414b45;
+  background: #8493AA;
   max-width: 19px
 }
 
 .population .selected {
-  background: #84b975
+  background: #1371BE
 }
 
 .population figcaption {
@@ -639,3 +639,14 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
     width: 15px
   }
 }
+
+/* Shared academic palette on all library and room surfaces. */
+.folio-header { background:var(--navy); color:white; }
+.folio-header .brand,.folio-header .save-state { color:white; }
+.folio-header .brandmark i { background:white; }
+.folio-header .btn { background:white; color:var(--navy); }
+.folio-header .save-state.warn { color:#FFF6DD; }
+.folio-header .save-state.warn .dot { background:#FFF6DD; }
+.chapter-title { color:var(--lime); }
+.room-tabs [aria-current=page],.pill-tabs [aria-pressed=true] { background:var(--navy); color:white; }
+.pending-card { background:var(--warning-bg); color:var(--warning-ink); }

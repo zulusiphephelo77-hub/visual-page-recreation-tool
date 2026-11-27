@@ -1,0 +1,88 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+const dir=resolve("folio-release"), report=resolve("folio-browser-report");
+await mkdir(report,{recursive:true});
+const url=pathToFileURL(resolve(dir,"Folio_SDS600_Offline.html")).href;
+const html=await readFile(new URL(url),"utf8");
+assert.ok(html.includes("SDS600Expanded") && html.includes("folio-draft-v1") && html.includes("#1F3864"));
+assert.ok(!/<script[^>]+src=|<link[^>]+rel="stylesheet"/i.test(html),"External script or stylesheet");
+const browser=await chromium.launch({headless:true});
+const results=[], errors=[], requests=[];
+const context=await browser.newContext({offline:true,acceptDownloads:true,viewport:{width:1440,height:1000}});
+await context.route(/^https?:/,route=>{requests.push(route.request().url());return route.abort();});
+const page=await context.newPage();
+page.on("pageerror",e=>errors.push(e.message));
+page.on("dialog",d=>d.accept());
+const click=sel=>page.locator(sel).first().click();
+const visible=sel=>page.locator(sel).first().waitFor({state:"visible"});
+const room=id=>click('[data-library="pack"][data-id="'+id+'"]');
+const roadmap=async()=>{await click('[data-nav="roadmap"]');await visible('[data-action="openlesson"]');};
+const step=async(name,fn)=>{try{await fn();results.push({name,status:"passed"});console.log("PASS "+name);}catch(e){results.push({name,status:"failed",error:String(e)});throw e;}};
+const download=async(sel)=>{const [d]=await Promise.all([page.waitForEvent("download"),click(sel)]);return readFile(await d.path(),"utf8");};
+const input=()=>page.locator('textarea[data-key]');
+const original="  Original answer\n    indented line\n";
+try{
+ await step("Open self-contained HTML file with network disabled",async()=>{await page.goto(url);await room("sds600-v2");await visible('[data-action="openlesson"]');assert.equal(await page.locator('[data-action="openlesson"]').count(),14);});
+ await step("Open all fourteen lessons and assessments",async()=>{
+ for(let i=0;i<14;i++){
+ await click('[data-action="openlesson"][data-i="'+i+'"]');await visible('[data-action="starttest"]');
+ assert.ok(await page.locator(".prose section").count()>=8);
+ if(i===2){await visible("math");await page.screenshot({path:resolve(report,"desktop-variance.png"),fullPage:true});}
+ await click('[data-action="starttest"]');await visible('textarea[data-key]');assert.ok(await page.locator("[data-key]").count()>=3);
+ await click('[data-library="tab"][data-id="teach"]');await roadmap();
+ }
+ });
+ await step("Open both 100-mark mock examinations",async()=>{
+ for(let i=0;i<2;i++){await click('[data-library="mock-paper"][data-index="'+i+'"]');await visible(".testhead");assert.match(await page.locator(".testhead").innerText(),/100 marks/);await click('[data-library="tab"][data-id="teach"]');await roadmap();}
+ });
+ await step("Independent answers, refresh and room switching",async()=>{
+ await click('[data-action="openlesson"][data-i="0"]');await click('[data-action="starttest"]');await visible('textarea[data-key]');
+ await input().nth(0).fill(original);await input().nth(1).fill("Second answer");assert.equal(await input().nth(0).inputValue(),original);
+ await page.reload();await visible('textarea[data-key]');assert.equal(await input().nth(0).inputValue(),original);
+ await click('[data-library="tab"][data-id="documents"]');await click('[data-library="tab"][data-id="assessment"]');await visible('textarea[data-key]');assert.equal(await input().nth(0).inputValue(),original);
+ await click('[data-library="home"]');await room("sds600");await visible('[data-action="openlesson"]');await click('[data-action="openlesson"][data-i="0"]');await click('[data-action="starttest"]');await visible('textarea[data-key]');await input().first().fill("Legacy draft");
+ await click('[data-library="home"]');await room("sds600-v2");await click('[data-library="tab"][data-id="assessment"]');await visible('textarea[data-key]');assert.equal(await input().first().inputValue(),original);
+ await click('[data-library="home"]');await room("sds600");await click('[data-library="tab"][data-id="assessment"]');await visible('textarea[data-key]');assert.equal(await input().first().inputValue(),"Legacy draft");
+ await click('[data-library="home"]');await room("sds600-v2");await click('[data-library="tab"][data-id="assessment"]');await visible('textarea[data-key]');
+ });
+ let backup, frozen;
+ await step("Download backup, restore exact content, clipboard fallback",async()=>{
+ backup=await download('[data-library="download-draft"]');const parsed=JSON.parse(backup);assert.ok(Object.values(parsed.answers).includes(original));
+ await input().first().fill("Temporary edit");
+ await page.locator("#restore-draft").setInputFiles({name:"backup.json",mimeType:"application/json",buffer:Buffer.from(backup)});
+ await page.waitForFunction(v=>document.querySelector("textarea[data-key]")?.value===v,original);
+ await click('[data-action="backup"]');
+ if(await page.locator("#drawer").isVisible()){assert.ok((await page.locator("#transcript textarea").inputValue()).includes(original));await click('[data-action="close"]');}
+ });
+ await step("Partial submission, frozen export and external feedback",async()=>{
+ await click('[data-action="submit"]');await visible("#attempt-picker");
+ frozen=JSON.parse(await download('[data-library="export-attempt"]'));assert.ok(Object.values(frozen.answers).includes(original));
+ assert.ok(frozen.result.rows.some(r=>r.earned===null),"Written answers must remain pending");
+ const rows=frozen.result.rows.map(r=>({key:r.key,earned:r.earned??0,feedback:"Test feedback",model:"Test model"}));
+ await page.locator("#import-feedback").setInputFiles({name:"feedback.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({schema:"folio-feedback-v1",attemptId:frozen.id,rows,strengths:[],weaknesses:[],priorities:[],worked:""}))});
+ await page.waitForFunction(()=>document.querySelector(".review")?.textContent.includes("Test feedback"));
+ const after=JSON.parse(await download('[data-library="export-attempt"]'));assert.deepEqual(after.answers,frozen.answers);
+ const txt=await download('[data-library="export-marking-text"]');assert.ok(txt.includes(original));
+ });
+ await step("Retake and preserve previous submission",async()=>{
+ await click('[data-library="retake"]');await visible('textarea[data-key]');await input().first().fill("Retake draft");await click('[data-action="submit"]');await visible("#attempt-picker");
+ assert.ok(await page.locator("#attempt-picker option").count()>=2);
+ await page.locator("#attempt-picker").selectOption(frozen.id);const prior=JSON.parse(await download('[data-library="export-attempt"]'));assert.deepEqual(prior.answers,frozen.answers);
+ await click('[data-library="next-lesson"]');await visible('[data-action="starttest"]');
+ });
+ await step("Academic theme at desktop and mobile widths",async()=>{
+ const header=await page.locator(".folio-header").evaluate(e=>getComputedStyle(e).backgroundColor);assert.equal(header,"rgb(31, 56, 100)");
+ const bg=await page.locator("body").evaluate(e=>getComputedStyle(e).backgroundColor);assert.equal(bg,"rgb(255, 255, 255)");
+ await page.screenshot({path:resolve(report,"desktop-lesson.png"),fullPage:true});
+ await page.setViewportSize({width:390,height:844});
+ await page.screenshot({path:resolve(report,"mobile-lesson.png"),fullPage:true});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Mobile overflow");
+ await click('[data-action="starttest"]');await visible("textarea[data-key]");await page.screenshot({path:resolve(report,"mobile-assessment.png"),fullPage:true});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Mobile assessment overflow");
+ });
+ await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
+} catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
+finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests},null,2));await browser.close();}

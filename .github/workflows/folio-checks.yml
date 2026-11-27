@@ -4,14 +4,15 @@ on:
     paths:
       - "public/exam-tutor/**"
       - "src/lib/exam-tutor.functions.ts"
-      - "scripts/folio.test.mjs"
+      - "scripts/folio*.mjs"
+      - "src/routes/index.tsx"
       - ".github/workflows/folio-checks.yml"
 permissions:
   contents: read
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,4 +25,29 @@ jobs:
       - run: node --test scripts/folio.test.mjs
       - run: bun run test
       - run: bun run build
-
+      - name: Generate standalone HTML
+        run: |
+          node scripts/folio-offline.mjs
+          test -s folio-release/Folio_SDS600_Offline.html
+          grep -q 'SDS600Expanded' folio-release/Folio_SDS600_Offline.html
+          grep -q 'folio-draft-v1' folio-release/Folio_SDS600_Offline.html
+          grep -q '#1F3864' folio-release/Folio_SDS600_Offline.html
+      - name: Upload standalone HTML
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folio_SDS600_Offline
+          path: folio-release/Folio_SDS600_Offline.html
+          if-no-files-found: error
+      - name: Install pinned Playwright
+        run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Browser acceptance under file protocol
+        run: node scripts/folio-browser.mjs
+      - name: Upload browser test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folio_browser_report
+          path: folio-browser-report/
+          if-no-files-found: warn
