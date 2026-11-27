@@ -3,8 +3,26 @@ const choiceTypes = ["single", "multi"];
 const questionTypes = [...choiceTypes, "definition", "short", "theory", "calculation", "programming", "scenario"];
 let attemptRows = [],
   openAttempt = null,
-  draftFailed = false,
   savingAttempt = false;
+
+// Track unresolved persistence failures by the existing, fully scoped storage key.
+// Failed writes retain the exact value in memory until that key is saved again.
+const failedDraftWrites = new Map();
+const failedDraftReads = new Set();
+function hasDraftFailures() {
+  return failedDraftWrites.size > 0 || failedDraftReads.size > 0;
+}
+function persistDraftValue(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    failedDraftWrites.delete(key);
+    failedDraftReads.delete(key);
+    return true;
+  } catch {
+    failedDraftWrites.set(key, structuredClone(value));
+    return false;
+  }
+}
 
 function download(name, text, type = "text/plain") {
   const url = URL.createObjectURL(new Blob([text], {
@@ -29,11 +47,7 @@ function putAnswer(el) {
   const value = el.type === "checkbox" ? Array.from(document.querySelectorAll('input[data-key="' + k +
     '"]:checked'), x => x.value) : el.value;
   draft[k] = value;
-  try {
-    localStorage.setItem(draftPrefix(test) + k, JSON.stringify(value));
-    draftFailed = false;
-  } catch {
-    draftFailed = true;
+  if (!persistDraftValue(draftPrefix(test) + k, value)) {
     toast("Draft save failed. Use Backup Answers or download a copy now.");
   }
   updateSaved();
@@ -43,7 +57,6 @@ function putAnswer(el) {
 function hydrateDrafts() {
   openAttempt = null;
   attemptRows = [];
-  draftFailed = false;
   for (const t of Object.values(state.tests)) restoreDraft(t);
   const scope = sessionKey;
   if (!scope) return;
@@ -76,13 +89,17 @@ function hydrateDrafts() {
 function restoreDraft(t) {
   const d = state.answers[t.id] || (state.answers[t.id] = {});
   for (const p of leaves(t)) {
-    const val = localStorage.getItem(draftPrefix(t) + p.key);
-    if (val !== null) {
-      try {
-        d[p.key] = JSON.parse(val);
-      } catch {
-        draftFailed = true;
-      }
+    const key = draftPrefix(t) + p.key;
+    if (failedDraftWrites.has(key)) {
+      d[p.key] = structuredClone(failedDraftWrites.get(key));
+      continue;
+    }
+    try {
+      const val = localStorage.getItem(key);
+      if (val !== null) d[p.key] = JSON.parse(val);
+      failedDraftReads.delete(key);
+    } catch {
+      failedDraftReads.add(key);
     }
   }
 }
@@ -423,11 +440,14 @@ document.addEventListener("change", async e => {
         "This backup belongs to a different assessment or version.");
       const vals = validateValues(t, b.answers);
       if (!confirm("Replace this assessment’s current draft with the answers from the backup?")) return;
-      for (const [k, v] of Object.entries(vals)) localStorage.setItem(draftPrefix(t) + k, JSON.stringify(v));
+      let restoredToStorage = true;
+      for (const [k, v] of Object.entries(vals)) {
+        if (!persistDraftValue(draftPrefix(t) + k, v)) restoredToStorage = false;
+      }
       state.answers[t.id] = vals;
       save();
       render();
-      toast("Answers restored.");
+      toast(restoredToStorage ? "Answers restored." : "Answers restored in memory; some could not be saved. Download a backup before closing or refreshing.");
     }
     if (el.id === "import-feedback" && el.files.length) {
       const b = JSON.parse(await el.files[0].text()),

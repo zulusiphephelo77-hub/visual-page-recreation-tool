@@ -64,7 +64,7 @@ function save() {
 function updateSaved() {
   const node = $("#saved");
   if (node) {
-    const ok=storageOK && !draftFailed;
+    const ok=storageOK && !hasDraftFailures();
     node.textContent = ok ? (navigator.onLine ? "Saved on this device" : "Offline · saved on this device") : "Save failed · back up answers";
     node.parentElement.classList.toggle("warn", !ok);
   }
