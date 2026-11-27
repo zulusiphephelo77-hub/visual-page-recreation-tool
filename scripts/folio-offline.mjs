@@ -1,0 +1,12 @@
+import {readFileSync,writeFileSync,mkdirSync} from "node:fs";
+import {resolve} from "node:path";
+const base=new URL("../public/exam-tutor/",import.meta.url);
+const read=name=>readFileSync(new URL(name,base),"utf8");
+let html=read("index.html");
+html=html.replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,name)=>"<style>"+read(name)+"</style>");
+html=html.replace(/<script defer src="([^"]+)"><\/script>/g,(_,name)=>"<!-- inline: "+name+" -->");
+const scripts=[...read("index.html").matchAll(/<script defer src="([^"]+)"><\/script>/g)].map(m=>m[1]);
+html=html.replace("</body>",'<p class="caption" style="padding:12px">Offline edition: keep this file at the same location and use Download JSON frequently. Browser storage is device/profile specific. Bundled study packs need no network; live AI and remote PDF extraction are unavailable offline.</p>'+scripts.map(name=>"<script>\n"+read(name).replace(/<\/script/gi,"<\\/script")+"\n</script>").join("\n")+"</body>");
+mkdirSync("folio-release",{recursive:true});
+writeFileSync(resolve("folio-release/Folio_SDS600_Offline.html"),html);
+console.log("Created folio-release/Folio_SDS600_Offline.html ("+Buffer.byteLength(html)+" bytes)");
