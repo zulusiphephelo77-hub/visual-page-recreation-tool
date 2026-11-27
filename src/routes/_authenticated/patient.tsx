@@ -50,7 +50,7 @@ function PatientPortal() {
     await qc.cancelQueries();
     qc.clear();
     await supabase.auth.signOut();
-    await navigate({ to: "/", replace: true });
+    await navigate({ to: "/smartmed", replace: true });
   }
 
   const run = (term: string) => { setQ(term); if (term.trim().length >= 2) search.mutate(term); };
@@ -128,3 +128,4 @@ function PatientPortal() {
     </div>
   );
 }
+

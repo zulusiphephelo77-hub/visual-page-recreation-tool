@@ -147,7 +147,7 @@ function Dashboard() {
             </div>
 
             <Button size="sm" variant="outline" asChild>
-              <Link to="/">Project page</Link>
+              <Link to="/smartmed">Project page</Link>
             </Button>
             <Button size="sm" variant="ghost" onClick={signOut}>
               <LogOut />
@@ -187,3 +187,4 @@ function Dashboard() {
     </div>
   );
 }
+

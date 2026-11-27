@@ -1,6 +1,10 @@
-# Visual Page Recreation Tool
+# Folio exam tutor
 
-Implement exactly the screenshot and nothing else
+The homepage is a subject-independent exam tutor. Complete the workspace check, then add study materials or open the built-in linear regression course. The original SmartMed project is available at `/smartmed`.
+
+Answers, source files and results are saved in the current browser. **Backup Answers** copies all parts, including unfinished ones. **Submit Answers for Marking** sends a snapshot to the site's study conversation. The sample course works without an AI credential.
+
+Custom courses and image transcription use Lovable AI. Enable AI in Lovable Cloud and provide `LOVABLE_API_KEY` in the server environment. An optional `LOVABLE_TUTOR_MODEL` selects the gateway model. The browser loads PDF.js when a PDF is first opened.
 
 This project was built with [Lovable](https://lovable.dev).
 
@@ -24,3 +28,4 @@ cd <repository-name>
 npm i
 npm run dev
 ```
+

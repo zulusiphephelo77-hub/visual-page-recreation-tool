@@ -18,7 +18,7 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
     <div className="min-h-screen bg-hero">
       <PrototypeBanner />
       <div className="mx-auto flex max-w-md flex-col px-4 py-10">
-        <Link to="/" className="mb-6 flex items-center gap-2 self-center font-bold text-foreground">
+        <Link to="/smartmed" className="mb-6 flex items-center gap-2 self-center font-bold text-foreground">
           <span className="grid h-9 w-9 place-items-center rounded-lg bg-primary text-primary-foreground">
             <Pill size={18} />
           </span>
@@ -39,3 +39,4 @@ export async function finishSignIn(tokenHash: string) {
   const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: "magiclink" });
   if (error) throw new Error("Could not start your session. Please try again.");
 }
+

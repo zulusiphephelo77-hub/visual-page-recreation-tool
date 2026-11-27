@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#111413">
+  <title>Folio · Exam tutor</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="course.js"></script>
+  <script defer src="materials.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="actions.js"></script>
+</head>
+
+<body><a class="skip" href="#main">Skip to study workspace</a>
+  <header class="top">
+    <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i><i></i></span><b>Folio</b><span
+        class="brandtag">Exam tutor</span></div><button class="chatbtn" data-action="chat"><span
+        data-icon="chat"></span>Conversation <span class="count" id="messages">0</span></button>
+  </header>
+  <div class="shell">
+    <aside class="rail">
+      <div class="over">Study workspace</div>
+      <nav id="nav" aria-label="Study workspace"></nav>
+      <div class="railsave"><span class="dot"></span><span id="saved">Saved on this device</span></div>
+    </aside>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <dialog id="drawer" aria-labelledby="drawer-title">
+    <div class="drawerhead">
+      <h2 id="drawer-title">Study conversation</h2><button autofocus class="square" data-action="close"
+        aria-label="Close conversation">×</button>
+    </div>
+    <div id="transcript"></div>
+  </dialog>
+  <div role="status" aria-live="polite" id="toast"></div>
+</body>
+
+</html>
