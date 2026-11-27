@@ -254,14 +254,16 @@ function markSample(test, answers) {
 }
 
 function makeBackup(test, answers) {
-  const ps = leaves(test);
-  return [test.subject, test.title, "Total marks: " + ps.reduce((n, p) => n + p.marks, 0), "",
-    ...ps.map(p => p.label + ". " + p.prompt + " (" + p.marks + " marks)\n" + (answered(answers[p.key]) ? [
-      answers[p.key]
-    ].flat().join(" | ") : "[Unanswered]")),
-    "",
-    "Mark my answers according to the allocated marks, explain my mistakes, update my cumulative performance and continue teaching the next lesson."
-  ].join("\n\n");
+  const parts=leaves(test);
+  const lines=[test.subject,test.title,"Total marks: "+parts.reduce((n,p)=>n+p.marks,0)];
+  for (const p of parts) {
+    const v=answers[p.key];
+    const value=Array.isArray(v)?v.join(" | "):String(v??"");
+    lines.push(p.label+". "+(p.stem!==p.prompt?p.stem+" — ":"")+p.prompt+" ("+p.marks+" marks)\n"+
+      (answered(v)?value:"[Unanswered]"+(value?"\n"+value:"")));
+  }
+  lines.push("Mark my answers according to the allocated marks, explain my mistakes, update my cumulative performance and continue teaching the next lesson.");
+  return lines.join("\n\n");
 }
 if (typeof module !== "undefined" && module.exports) module.exports = {
   Sample,

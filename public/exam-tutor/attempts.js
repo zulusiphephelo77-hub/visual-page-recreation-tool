@@ -1,0 +1,546 @@
+"use strict";
+const choiceTypes = ["single", "multi"];
+const questionTypes = [...choiceTypes, "definition", "short", "theory", "calculation", "programming", "scenario"];
+let attemptRows = [],
+  openAttempt = null,
+  draftFailed = false,
+  savingAttempt = false;
+
+function download(name, text, type = "text/plain") {
+  const url = URL.createObjectURL(new Blob([text], {
+      type
+    })),
+    a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
+function draftPrefix(test) {
+  return sessionKey + "/draft/" + encodeURIComponent(test.id) + "/";
+}
+
+function putAnswer(el) {
+  const test = currentTest();
+  if (!test) return;
+  const draft = state.answers[test.id] || (state.answers[test.id] = {}),
+    k = el.dataset.key;
+  const value = el.type === "checkbox" ? Array.from(document.querySelectorAll('input[data-key="' + k +
+    '"]:checked'), x => x.value) : el.value;
+  draft[k] = value;
+  try {
+    localStorage.setItem(draftPrefix(test) + k, JSON.stringify(value));
+    draftFailed = false;
+  } catch {
+    draftFailed = true;
+    toast("Draft save failed. Use Backup Answers or download a copy now.");
+  }
+  updateSaved();
+  updateProgress();
+}
+
+function hydrateDrafts() {
+  openAttempt = null;
+  attemptRows = [];
+  draftFailed = false;
+  for (const t of Object.values(state.tests)) restoreDraft(t);
+  const scope = sessionKey;
+  if (!scope) return;
+  Materials.attemptKeys(scope).then(async keys => {
+    const list = await Promise.all(keys.map(k => Materials.get(k)));
+    const items = await Promise.all(list.filter(Boolean).map(async a => ({
+      ...a,
+      result: (await Materials.get("grade/" + a.id))?.result
+    })));
+    if (scope === sessionKey) {
+      attemptRows = items.sort((a, b) => b.time - a.time);
+      for (const a of items) {
+        if (state.tests[a.k]?.id !== a.test.id) continue;
+        if (!a.result && (!state.pending || state.pending.id === a.id)) state.pending = {
+          k: a.k,
+          id: a.id
+        };
+        if (a.result && (!state.results[a.k] || state.results[a.k].time < a.time)) state.results[a.k] = {
+          ...a.result,
+          time: a.time
+        };
+      }
+      if (tab === "results") render();
+    }
+  }).catch(e => {
+    if (scope === sessionKey) report(e);
+  });
+}
+
+function restoreDraft(t) {
+  const d = state.answers[t.id] || (state.answers[t.id] = {});
+  for (const p of leaves(t)) {
+    const val = localStorage.getItem(draftPrefix(t) + p.key);
+    if (val !== null) {
+      try {
+        d[p.key] = JSON.parse(val);
+      } catch {
+        draftFailed = true;
+      }
+    }
+  }
+}
+
+function freezeAnswers(t) {
+  const d = answersFor(t.id);
+  return Object.fromEntries(leaves(t).map(p => [p.key, structuredClone(d[p.key] ?? (p.type === "multi" ? [] :
+    ""))]));
+}
+
+function unsignedTest(t) {
+  const clean = structuredClone(t);
+  for (const q of clean.questions)
+    for (const p of [q, ...q.parts || []]) {
+      delete p.correct;
+      delete p.model;
+      delete p.rubric;
+    }
+  return clean;
+}
+
+function draftFile(t) {
+  return {
+    schema: "folio-draft-v1",
+    scope: sessionKey,
+    assessment: unsignedTest(t),
+    answers: freezeAnswers(t)
+  };
+}
+
+function validateValues(t, input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("The backup contains no answers.");
+  const out = {};
+  for (const p of leaves(t)) {
+    const val = input[p.key] ?? (p.type === "multi" ? [] : "");
+    if (p.type === "multi") {
+      if (!Array.isArray(val) || val.some(x => !p.options.includes(x)) || new Set(val).size !== val.length)
+      throw Error("Invalid multiple-choice answer.");
+    } else if (typeof val !== "string" || (p.type === "single" && val && !p.options.includes(val))) throw Error(
+      "Invalid answer for question " + p.label + ".");
+    out[p.key] = val;
+  }
+  return out;
+}
+
+function submittedKeys() {
+  return new Set([...Object.keys(state.results), ...(state.submitted || [])]);
+}
+
+function assessmentTools() {
+  return '<div class="tools-row">' + localButton("download-txt", "Download TXT") + localButton("download-draft",
+      "Download JSON") +
+    '<label class="btn alt upload-label">Restore answers<input class="sr" type="file" id="restore-draft" accept=".json"></label></div>';
+}
+
+function assessmentView() {
+  const t = state.tests[activeKey()];
+  if (t) return renderTest();
+  if (!state.plan) return panel("Assessment", '<p>Choose a course scope in Teach to build this assessment.</p>' +
+    localButton("to-teach", "Open Teach", "primary"));
+  return panel("Assessment", '<p>' + esc(state.plan.lessons[state.current]?.title || "Final mock examination") +
+    '</p><div class="actionrow">' + localButton("begin-assessment", "Start Lesson Assessment", "primary") +
+    '</div>');
+}
+
+function showTab(t) {
+  tab = t;
+  if (!room) return;
+  const hash = new URLSearchParams({
+    kind: room.kind,
+    id: room.id,
+    tab: t
+  }).toString();
+  history.replaceState(null, "", "#" + hash);
+}
+async function startAssessment() {
+  if (!state.plan) return;
+  const k = activeKey();
+  message("You", "Start Lesson Assessment · " + (state.plan.lessons[state.current]?.title || "Mock exam"),
+    "start/" + state.plan.id + "/" + k);
+  await run("Opening the assessment…", async () => {
+    if (state.current < state.plan.lessons.length && !state.lessons[k]) await ensureLesson(state.current);
+    await ensureTest();
+    restoreDraft(state.tests[k]);
+    change("test");
+  });
+}
+
+function offlineScore(t, a) {
+  const objects = markSample(t, a.answers),
+    ps = leaves(t);
+  return objects.map((r, i) => {
+    const p = ps[i],
+      objective = p.correct !== undefined;
+    if (!answered(a.answers[p.key])) return {
+      ...r,
+      earned: 0,
+      feedback: "Unanswered.",
+      model: p.model || "Review the related lesson."
+    };
+    if (!objective) return {
+      ...r,
+      earned: null,
+      feedback: "External marking required for method, explanation or code.",
+      model: "Awaiting examiner feedback."
+    };
+    return r;
+  });
+}
+async function gradeAttempt(a) {
+  const t = state.tests[a.k];
+  if (!t || t.id !== a.test.id) throw Error(
+    "The original assessment is archived. Export this saved attempt for external marking.");
+  let rows, insights;
+  if (state.plan.offline || state.plan.sample) {
+    rows = offlineScore(t, a);
+    const complete = rows.filter(r => r.earned !== null);
+    insights = {
+      strengths: complete.filter(r => r.earned > 0).map(r => r.model),
+      weaknesses: rows.filter(r => r.earned === 0).map(r => r.feedback),
+      priorities: rows.filter(r => r.earned === null).length ? [
+        "Export the frozen submission for method marks and written feedback."
+      ] : ["Review marked parts and revisit the worked example."],
+      worked: ""
+    };
+  } else {
+    const res = await ask("mark", {
+      ...await contextFor(),
+      questions: leaves(a.test),
+      answers: a.answers,
+      lesson: state.lessons[a.k],
+      previous: resultList().map(r => r.weaknesses).slice(-4)
+    });
+    rows = gradeRows(a.test, a.answers, res.rows);
+    insights = {
+      strengths: list(res.strengths),
+      weaknesses: list(res.weaknesses),
+      priorities: list(res.priorities),
+      worked: typeof res.worked === "string" ? res.worked : ""
+    };
+  }
+  return finishGrade(a, rows, insights);
+}
+async function finishGrade(a, rows, insights) {
+  const ps = leaves(a.test),
+    markedMax = rows.reduce((n, r, i) => n + (r.earned === null ? 0 : ps[i].marks), 0);
+  const result = {
+    k: a.k,
+    time: a.time,
+    answers: a.answers,
+    rows,
+    earned: rows.reduce((n, r) => n + (r.earned ?? 0), 0),
+    max: total(a.test),
+    markedMax,
+    ...insights
+  };
+  await Materials.put({
+    id: "grade/" + a.id,
+    result
+  });
+  a.result = result;
+  state.results[a.k] = result;
+  state.last = a.k;
+  state.selectedAttempt = a.id;
+  state.pending = null;
+  save();
+  message("Tutor", a.test.title + " · " + result.earned + " / " + markedMax + " marked points" + (markedMax <
+      result.max ? " · written feedback pending" : "") +
+    "\n" + rows.map((r, i) => ps[i].label + ". " + (r.earned ?? "Pending") + " / " + ps[i].marks + " · " + r
+      .feedback).join("\n"), "feedback/" + a.id);
+  change("results");
+  if (a.k.startsWith("lesson-") && !state.plan.offline && !state.plan.sample) {
+    const index = Number(a.k.slice(7)) + 1;
+    if (index < state.plan.lessons.length) ensureLesson(index).then(() => {
+      if (tab === "results" && state.results[a.k] === result) render();
+    }).catch(() => {
+      /* The Continue button retries preparation on demand. */ });
+  }
+}
+async function submit() {
+  if (savingAttempt || busy) return;
+  savingAttempt = true;
+  try {
+    const t = currentTest();
+    if (!t) return;
+    if (state.pending && state.pending.k === activeKey()) {
+      const previous = await Materials.get(state.pending.id);
+      if (previous) {
+        await run("Retrying the saved submission…", () => gradeAttempt(previous).then(() => {
+          const row = attemptRows.find(x => x.id === previous.id);
+          if (row) row.result = previous.result;
+        }));
+        return;
+      }
+    }
+    const id = "attempt/" + sessionKey + "/" + uid(),
+      a = {
+        schema: "folio-attempt-v1",
+        id,
+        k: activeKey(),
+        time: Date.now(),
+        scope: sessionKey,
+        test: unsignedTest(t),
+        answers: freezeAnswers(t)
+      };
+    await Materials.add(a);
+    attemptRows.unshift(a);
+    state.pending = {
+      id,
+      k: a.k
+    };
+    state.selectedAttempt = id;
+    state.submitted = [...new Set([...(state.submitted || []), a.k])];
+    save();
+    message("You", makeBackup(a.test, a.answers), a.id);
+    await run("Marking the saved submission…", () => gradeAttempt(a));
+  } catch (e) {
+    report(new Error("Submission could not be saved or finished. Your draft is available for backup. " +
+      errorText(e)));
+  } finally {
+    savingAttempt = false;
+  }
+}
+
+function historyView() {
+  if (!attemptRows.length) {
+    return resultList().length ? renderResults() : panel("Results",
+      "<p>Your submissions and feedback will appear here.</p>");
+  }
+  const a = attemptRows.find(x => x.id === state.selectedAttempt) || attemptRows[0],
+    r = a.result,
+    p = leaves(a.test);
+  const picker =
+    '<label class="formlabel" for="attempt-picker">Submission history</label><select class="sel" id="attempt-picker">' +
+    attemptRows.map(x => '<option value="' + esc(x.id) + '" ' + (x.id === a.id ? "selected" : "") + '>' + esc(x.test
+      .title + " · " + new Date(x.time).toLocaleString()) + '</option>').join("") + '</select>';
+  const sum = resultList().reduce((n, x) => [n[0] + x.earned, n[1] + (x.markedMax ?? x.max)], [0, 0]);
+  const score = r ? (r.markedMax === r.max ? '<div class="score">' + r.earned + ' / ' + r.max + ' · ' + Math.round(r
+        .earned / r.max * 100) + '%</div>' : r.markedMax ? '<h3>' + r.earned + ' / ' + r.markedMax +
+      ' marked points · ' + (r.max - r.markedMax) + ' marks await review</h3>' :
+      '<h3>Submitted for external marking · ' + r.max + ' marks await review</h3>') :
+    '<h3>Submission saved · marking pending</h3>';
+  const details = p.map((q, i) => {
+    const row = r?.rows[i];
+    return '<details><summary>' + esc(q.label + ". " + q.prompt) + ' · ' + esc(row?.earned ?? "Pending") +
+      ' / ' + q.marks + '</summary><p class="feedback"><b>Your submitted answer</b>\n' + esc([a.answers[q.key]]
+        .flat().join(" | ") || "[Unanswered]") + '</p>' + (row ? '<p class="feedback"><b>Feedback</b>\n' + esc(
+        row.feedback) + '</p><p class="feedback"><b>Model answer</b>\n' + esc(row.model) + '</p>' : "") +
+      '</details>';
+  }).join("");
+  const next = a.k.startsWith("lesson-") ? Number(a.k.slice(7)) + 1 : null;
+  return hero("Submission feedback", a.test.title) + panel("", score + picker +
+      '<p class="caption">Cumulative marked points (latest graded submission per assessment): ' + sum[0] + ' / ' +
+      sum[1] + '.</p>') +
+    (a.k.startsWith("lesson-") && state.lessons["lesson-" + (Number(a.k.slice(7)) + 1)] ? nextPreview(r || {
+      k: a.k
+    }) : "") + panel("Question by question", '<div class="review">' + details + '</div>') +
+    (r ? panel("Revision feedback", '<h3>Strengths</h3>' + simpleList(r.strengths) + '<h3>To revisit</h3>' +
+      simpleList(r.weaknesses) + '<h3>Revision priorities</h3>' + simpleList(r.priorities) + '<p>' + esc(r
+      .worked) + '</p>') : "") +
+    panel("", '<div class="tools-row">' + localButton("export-attempt", "Export frozen submission") + localButton(
+        "export-marking-text", "Export for ChatGPT") +
+      '<label class="btn alt upload-label">Import feedback<input class="sr" id="import-feedback" type="file" accept=".json"></label>' +
+      (!r ? localButton("retry-mark", "Retry marking", "primary") : "") + localButton("retake",
+      "Retake assessment") + (next !== null ? localButton("next-lesson", next < state.plan.lessons.length ?
+        "Continue to next lesson" : "Open mock exams", "primary", 'data-index="' + next + '"') : "") + '</div>');
+}
+
+function chosenAttempt() {
+  return attemptRows.find(x => x.id === state.selectedAttempt) || attemptRows[0];
+}
+async function assessmentAction(a, el) {
+  const t = currentTest();
+  if (a === "download-txt") download("folio-answers.txt", makeBackup(t, answersFor(t.id)));
+  if (a === "download-draft") download("folio-answers.json", JSON.stringify(draftFile(t), null, 2),
+    "application/json");
+  if (a === "begin-assessment") await startAssessment();
+  if (a === "export-pack" && pack) download("folio-study-pack.json", JSON.stringify({
+    schema: "folio-pack-v1",
+    subject: pack.subject,
+    format: pack.format,
+    sources: pack.sources,
+    lessons: pack.lessons,
+    mocks: pack.mocks || [pack.mock]
+  }, null, 2), "application/json");
+  if (a === "export-attempt") download("folio-submission.json", JSON.stringify(chosenAttempt(), null, 2),
+    "application/json");
+  if (a === "export-marking-text") {
+    const at = chosenAttempt();
+    download("folio-marking.txt", makeBackup(at.test, at.answers) +
+      "\n\nReturn JSON with schema folio-feedback-v1, attemptId " + at.id +
+      ", rows [{key, earned, feedback, model}], strengths, weaknesses, priorities and worked.\nKeys: " + leaves(
+        at.test).map(p => p.label + "=" + p.key).join(", "));
+  }
+  if (a === "retry-mark") {
+    const saved = chosenAttempt();
+    await run("Marking the frozen answers…", () => gradeAttempt(saved));
+  }
+  if (a === "retake") {
+    const at = chosenAttempt();
+    setAssessmentKey(at.k);
+    state.pending = null;
+    change("test");
+    toast("Previous attempt preserved. Edit the draft and submit a new attempt.");
+  }
+  if (a === "next-lesson") {
+    const i = Number(el.dataset.index);
+    if (i >= state.plan.lessons.length) change("roadmap");
+    else await openLesson(i);
+  }
+  if (a === "mock-paper") {
+    state.current = state.plan.lessons.length;
+    state.mockIndex = Number(el.dataset.index);
+    await startAssessment();
+  }
+}
+
+function setAssessmentKey(k) {
+  if (k.startsWith("lesson-")) state.current = Number(k.slice(7));
+  else {
+    state.current = state.plan.lessons.length;
+    state.mockIndex = Number(k.split("-")[1] || 0);
+  }
+}
+document.addEventListener("change", async e => {
+  const el = e.target;
+  try {
+    if (el.id === "attempt-picker") {
+      state.selectedAttempt = el.value;
+      save();
+      render();
+    }
+    if (el.id === "restore-draft" && el.files.length) {
+      const b = JSON.parse(await el.files[0].text()),
+        t = currentTest();
+      if (b.schema !== "folio-draft-v1" || b.assessment?.id !== t.id || b.scope !== sessionKey || JSON
+        .stringify(unsignedTest(t)) !== JSON.stringify(b.assessment)) throw Error(
+        "This backup belongs to a different assessment or version.");
+      const vals = validateValues(t, b.answers);
+      if (!confirm("Replace this assessment’s current draft with the answers from the backup?")) return;
+      for (const [k, v] of Object.entries(vals)) localStorage.setItem(draftPrefix(t) + k, JSON.stringify(v));
+      state.answers[t.id] = vals;
+      save();
+      render();
+      toast("Answers restored.");
+    }
+    if (el.id === "import-feedback" && el.files.length) {
+      const b = JSON.parse(await el.files[0].text()),
+        a = chosenAttempt();
+      if (b.schema !== "folio-feedback-v1" || a.id !== b.attemptId) throw Error(
+        "Feedback must match this submission ID.");
+      const rows = gradeRows(a.test, a.answers, b.rows);
+      if (b.rows.some(raw => rows.find(r => r.key === raw.key).earned !== raw.earned)) throw Error(
+        "Feedback includes a score outside the allocation.");
+      if (!confirm("Apply this feedback to the selected submission?")) return;
+      await finishGrade(a, rows, {
+        strengths: list(b.strengths),
+        weaknesses: list(b.weaknesses),
+        priorities: list(b.priorities),
+        worked: typeof b.worked === "string" ? b.worked : ""
+      });
+    }
+  } catch (e) {
+    report(e);
+  }
+});
+
+function schemaPack(x) {
+  if (x?.schema !== "folio-pack-v1" || typeof x.subject !== "string" || !x.subject.trim() || !Array.isArray(x
+      .lessons) || !x.lessons.length || !Array.isArray(x.mocks) || !x.mocks.length) throw Error(
+    "Choose a folio-pack-v1 JSON file with lessons and mock assessments.");
+  const validSet = qs => {
+    if (!Array.isArray(qs) || !qs.length) throw Error("Every assessment needs questions.");
+    const ids = new Set();
+    const safeId = s => typeof s === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(s) && !["__proto__", "constructor",
+      "prototype"
+    ].includes(s);
+    for (const q of qs) {
+      if (!safeId(q?.id) || ids.has(q.id) || typeof q.prompt !== "string" || !q.prompt.trim()) throw Error(
+        "Invalid or repeated question ID or prompt.");
+      ids.add(q.id);
+      const parts = q.parts || [q],
+        seen = new Set();
+      if (!Array.isArray(parts) || !parts.length) throw Error("Empty subquestion group.");
+      for (const p of parts) {
+        if (!safeId(p.id) || seen.has(p.id) || typeof p.prompt !== "string" || !questionTypes.includes(p.type) ||
+          !Number.isSafeInteger(p.marks) || p.marks < 1) throw Error("Invalid assessment field or marks.");
+        seen.add(p.id);
+        if (choiceTypes.includes(p.type) && (!Array.isArray(p.options) || list(p.options).length !== p.options
+            .length || new Set(p.options).size < 2 || new Set(p.options).size !== p.options.length)) throw Error(
+          "Invalid choice options.");
+        if (p.correct !== undefined) {
+          if (p.type === "multi" ? (!Array.isArray(p.correct) || !p.correct.length || p.correct.some(v => !p
+              .options.includes(v)) || new Set(p.correct).size !== p.correct.length) : p.type === "single" ? !p
+            .options.includes(p.correct) : typeof p.correct !== "number" || !Number.isFinite(p.correct))
+          throw Error("Invalid objective answer key.");
+        }
+      }
+    }
+  };
+  for (const l of x.lessons) {
+    if (typeof l.title !== "string" || !Array.isArray(l.sections) || !l.sections.length || l.sections.some(s =>
+        typeof s?.title !== "string" || typeof s.text !== "string" || (s.table && !Array.isArray(s.table))))
+    throw Error("A lesson is missing its teaching sections.");
+    if (l.topics && !Array.isArray(l.topics) || l.refs && !Array.isArray(l.refs)) throw Error(
+      "References and topics must be lists.");
+    for (const section of l.sections) {
+      if (section.table && section.table.some(row => !Array.isArray(row) || row.some(cell => !["number", "string"]
+          .includes(typeof cell)))) throw Error("A section table contains an invalid row.");
+      if (section.explorer && (!Array.isArray(section.explorer.steps) || !section.explorer.steps.length || section
+          .explorer.steps.some(step => typeof step?.label !== "string" || typeof step.detail !== "string")))
+      throw Error("Invalid interactive example.");
+    }
+    validSet(l.questions);
+  }
+  for (const t of x.mocks) {
+    if (typeof t.title !== "string") throw Error("A mock exam needs a title.");
+    validSet(t.questions);
+  }
+  return x;
+}
+async function importPack(file) {
+  if (!file) return;
+  const pack = schemaPack(JSON.parse(await file.text())),
+    id = uid();
+  await Materials.put({
+    id: "pack/" + id,
+    pack
+  });
+  catalog.packs.push({
+    id,
+    name: pack.subject
+  });
+  catalogSave();
+  navigate("pack", id, "teach");
+}
+
+function visualSection(s) {
+  let out = s.math ? '<div class="formula" role="math">' + esc(s.math) + '</div>' : "";
+  if (s.mathLayout === "sample-variance") {
+    out =
+      '<math display="block" aria-label="Sample variance equals the sum of squared deviations divided by n minus one"><mrow><msup><mi>s</mi><mn>2</mn></msup><mo>=</mo><mfrac><mrow><mo>∑</mo><msup><mrow><mo>(</mo><msub><mi>x</mi><mi>i</mi></msub><mo>−</mo><mover><mi>x</mi><mo>¯</mo></mover><mo>)</mo></mrow><mn>2</mn></msup></mrow><mrow><mi>n</mi><mo>−</mo><mn>1</mn></mrow></mfrac></mrow></math>' +
+      out;
+  }
+  if (s.simulation === "population") out +=
+    '<figure class="population"><b>Population · 1,000 students</b><div aria-hidden="true">' + Array.from({
+      length: 50
+    }, (_, i) => '<i class="' + (i < 5 ? "selected" : "") + '"></i>').join("") +
+    '</div><figcaption>Each dot represents 20 students. The 5 highlighted dots represent the sample of 100 surveyed students.</figcaption></figure>';
+  if (s.simulation === "outlier") out +=
+    '<div class="sim"><label for="outlier">Largest observation</label><input id="outlier" type="range" min="4" max="100" value="18"><output id="outlier-value"></output></div>';
+  return out;
+}
+
+function updateOutlier() {
+  if ($("#outlier")) {
+    const x = Number($("#outlier").value);
+    $("#outlier-value").textContent = "2, 3, 3, 4, " + x + "  ·  Mean " + ((12 + x) / 5).toFixed(1) +
+      "  ·  Median 3";
+  }
+}

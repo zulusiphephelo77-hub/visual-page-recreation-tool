@@ -29,10 +29,10 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({
 const $ = s => document.querySelector(s);
 const list = v => Array.isArray(v) ? v.filter(x => typeof x === "string" && x.trim()) : [];
 const uid = () => crypto.randomUUID();
-const key = "folio.exam-workspace.v1";
+let sessionKey = "";
 const fresh = () => ({
-  view: "check",
-  ready: false,
+  view: "materials",
+  ready: true,
   files: [],
   notes: "",
   plan: null,
@@ -46,15 +46,6 @@ const fresh = () => ({
 });
 let state = fresh(),
   storageOK = true;
-try {
-  const old = localStorage.getItem(key);
-  if (old) state = {
-    ...fresh(),
-    ...JSON.parse(old)
-  };
-} catch {
-  storageOK = false;
-}
 let busy = "",
   problem = "",
   retry = null,
@@ -62,7 +53,7 @@ let busy = "",
 
 function save() {
   try {
-    localStorage.setItem(key, JSON.stringify(state));
+    if (sessionKey) localStorage.setItem(sessionKey, JSON.stringify({...state, answers: undefined, files: undefined}));
     storageOK = true;
   } catch {
     storageOK = false;
@@ -73,8 +64,9 @@ function save() {
 function updateSaved() {
   const node = $("#saved");
   if (node) {
-    node.textContent = storageOK ? "Saved on this device" : "Storage full · back up answers";
-    node.parentElement.classList.toggle("warn", !storageOK);
+    const ok=storageOK && !draftFailed;
+    node.textContent = ok ? (navigator.onLine ? "Saved on this device" : "Offline · saved on this device") : "Save failed · back up answers";
+    node.parentElement.classList.toggle("warn", !ok);
   }
 }
 
@@ -92,7 +84,6 @@ function message(who, text, id) {
     id: id || uid(),
     time: Date.now()
   });
-  $("#messages").textContent = state.chats.length;
   save();
 }
 const action = (id, label, kind = "alt", symbol = "") => '<button type="button" class="btn ' + kind +
@@ -103,7 +94,7 @@ const panel = (title, inner, cls = "") => '<section class="panel ' + cls + '">' 
   esc(title) + '</h2>' : "") + inner + '</section>';
 const sourceText = refs => list(refs).map(esc).join(" · ");
 const simpleList = xs => '<ul class="list">' + list(xs).map(x => '<li>' + esc(x) + '</li>').join("") + '</ul>';
-const activeKey = () => state.current === state.plan?.lessons.length ? "mock" : "lesson-" + state.current;
+const activeKey = () => state.current === state.plan?.lessons.length ? (state.mockIndex ? "mock-"+state.mockIndex : "mock") : "lesson-" + state.current;
 const currentTest = () => state.view === "check" ? SetupTest : state.tests[activeKey()];
 const answersFor = id => state.answers[id] || {};
 const total = test => leaves(test).reduce((n, p) => n + p.marks, 0);
@@ -115,6 +106,7 @@ function combo(body, side) {
 }
 
 function change(view) {
+  showTab(view==="test"?"assessment":view==="results"?"results":"teach");
   state.view = view;
   problem = "";
   retry = null;
@@ -143,7 +135,7 @@ async function run(label, fn) {
   } finally {
     busy = "";
     save();
-    render();
+    syncLocation();
   }
 }
 
@@ -164,9 +156,8 @@ async function ask(task, context, image) {
   if (image) data.image = image;
   if (data.context.length > 185000) throw Error(
     "This lesson contains too much material for one request. Narrow the exam pointers and try again.");
-  const r = await bridge({
-    data
-  });
+  let r;
+  try { r=await bridge({data}); } catch { throw Error("Live AI could not be reached with this account. Use an offline study pack or sign in with an authorised account and retry."); }
   if (!r?.ok) throw Error(r?.error || "The tutor service is unavailable. Please retry.");
   const result = JSON.parse(r.content);
   if (!result || typeof result !== "object") throw Error("The tutor returned an incomplete response.");
@@ -175,8 +166,7 @@ async function ask(task, context, image) {
   return result;
 }
 const navs = [
-  ["check", "Workspace check", "shield"],
-  ["materials", "Materials", "files"],
+  ["materials", "Course scope", "files"],
   ["roadmap", "Roadmap", "map"],
   ["lesson", "Study", "book"],
   ["results", "Results", "chart"]
@@ -184,7 +174,7 @@ const navs = [
 
 function canOpen(v) {
   if (v === "check") return true;
-  if (v === "materials") return state.ready;
+  if (v === "materials") return !state.plan?.offline;
   if (v === "results") return resultList().length > 0;
   return !!state.plan;
 }
@@ -193,31 +183,14 @@ function activeNav() {
   return ["test", "lesson", "mock"].includes(state.view) ? "lesson" : state.view;
 }
 
-function render() {
+function renderTeaching() {
   const nav = activeNav();
-  $("#nav").innerHTML = navs.map(([v, name, ico]) => '<button class="navbtn ' + (nav === v ? "active" : "") +
-    '" data-nav="' + v + '" ' + (canOpen(v) && !busy ? "" : "disabled") + (nav === v ? ' aria-current="page"' :
-      "") + '>' + icon(ico) + esc(name) + (!canOpen(v) ? icon("lock", "tail") : "") + '</button>').join("");
-  $("#messages").textContent = state.chats.length;
-  const screens = {
-    check: renderCheck,
-    materials: renderMaterials,
-    roadmap: renderRoadmap,
-    lesson: renderLesson,
-    test: renderTest,
-    results: renderResults
-  };
-  const crumb = navs.find(n => n[0] === nav)?.[1] || "Workspace";
-  const status = (busy ? '<div class="busy" id="activity" role="status">' + esc(busy) + '</div>' : "") + (problem ?
-    '<div class="error" role="alert">' + esc(problem) + (retry ?
-      ' <button data-action="retry"><u>Retry</u></button>' : "") + '</div>' : "");
-  $("#main").innerHTML = '<div class="crumb">' + icon("book") +
-    ' Workspace <span aria-hidden="true">/</span> <strong>' + esc(crumb) + '</strong></div>' + status + (screens[
-      state.view] || renderCheck)();
-  if (busy) $("#main").querySelectorAll("button,input,select,textarea").forEach(e => e.disabled = true);
-  if (state.view === "test" || state.view === "check") updateProgress();
-  updateSaved();
-  updateSim();
+  const steps = navs.filter(([id]) => id !== "results" && (id!=="materials" || !state.plan?.offline)).map(([id, label]) =>
+    '<button class="teach-step" data-nav="' + id + '"' + (id === nav ? ' aria-current="step"' : '') +
+    (canOpen(id) ? '' : ' disabled') + '>' + esc(label) + '</button>'
+  ).join("");
+  const screens = {materials: renderMaterials, roadmap: renderRoadmap, lesson: renderLesson, test: renderTest, results: renderResults};
+  return '<nav class="teach-steps" aria-label="Course stages">' + steps + '</nav>' + (screens[state.view] || renderMaterials)();
 }
 
 function progressCard(test) {
@@ -298,63 +271,24 @@ function submission(test) {
   return panel("",
     '<div class="submitbox"><h2 class="smalltitle">Your practice submission</h2><div class="actions">' + action(
       "backup", "Backup Answers", "alt", "copy") + action("submit", "Submit Answers for Marking", "primary",
-      "send") + '</div><p>' + (test.id === "setup" ? "Complete both questions to unlock your study materials." :
+      "send") + '</div><p>' + (test.id === "setup" ? "Complete both questions to start your course." :
       "Partial submissions are accepted. Your answers stay on this device.") + '</p></div>');
 }
 
-function renderCheck() {
-  return hero("Getting started", "Workspace check", "Try the answer tools before building your study roadmap.") +
-    combo(assessment(SetupTest) + submission(SetupTest), progressCard(SetupTest) + panel("", icon("bulb") +
-      '<h3>After the check</h3><p>Add your learning materials to build a course around your exam.</p>',
-      "side-note"));
-}
-
 function renderMaterials() {
-  const rows = state.files.map(f => '<div class="fileline">' + icon("files") + '<span class="filename">' + esc(f
-      .name) + '</span><select class="sel" aria-label="Role for ' + esc(f.name) + '" data-file="' + f.id + '">' +
-    ["Learning material", "Exam pointers", "Past paper"].map(r => '<option ' + (f.role === r ? "selected" : "") +
-      '>' + r + '</option>').join("") + '</select><button class="square" data-action="remove" data-id="' + f.id +
-    '" aria-label="Remove ' + esc(f.name) + '">×</button></div>').join("");
-  return hero("Course setup", "Study materials", "Add the notes, slides and past papers you want to study.") +
-    combo(panel("Your sources", '<label class="drop" id="drop">' + icon("upload") +
-      '<b>Choose files or drop them here</b><span class="caption">PDF, Word, PowerPoint, Excel, images and text</span><input id="uploads" type="file" multiple accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.tsv,.json,.py,.cpp,.h,.java,.js,.html,.log,image/*"></label><div class="files">' +
-      rows +
-      '</div><label class="formlabel" for="notes">Exam pointers and topics to skip</label><textarea class="answer" id="notes" rows="4" placeholder="For example, focus on linked lists. I have already covered arrays.">' +
-      esc(state.notes) +
-      '</textarea><p class="caption" style="margin-top:10px">Your files stay on this device. Building a course sends their study content to the tutor. Images and scanned pages use AI transcription during import.</p><div class="actionrow">' +
-      action("plan", "Build study roadmap", "primary", "arrow") + '</div>'), panel("", icon("book") +
-      '<h3>Try a sample course</h3><p>Explore linear regression with two lessons, worked examples and a mock exam.</p><div class="actionrow">' +
-      action("sample", "Open sample course") + '</div>', "side-note sample-card"));
-}
-async function addFiles(files) {
-  const chosen = Array.from(files);
-  if (!chosen.length) return;
-  const queue = chosen.slice();
-  return run("Reading your materials…", async () => {
-    while (queue.length) {
-      const f = queue[0];
-      progress("Reading " + f.name + "…");
-      const units = await Materials.read(f, ask, progress),
-        id = uid();
-      await Materials.put({
-        id,
-        units
-      });
-      state.files.push({
-        id,
-        name: f.name,
-        role: "Learning material"
-      });
-      queue.shift();
-      save();
-    }
-    toast("Materials added.");
-  });
+  if (room.kind === "sample") return hero("Course setup", "Linear regression") + panel("Sample course",
+    '<p>Two lessons, worked examples and a mock exam.</p><div class="actionrow">' + action("sample","Open sample course","primary","arrow") + '</div>');
+  const rows = state.files.map(f => '<div class="fileline">' + icon("files") + '<span class="filename">' + esc(f.name) +
+    '</span><select class="sel" aria-label="Role for ' + esc(f.name) + '" data-file="' + esc(f.id) + '">' +
+    roles.map(r => '<option' + (f.role === r ? " selected" : "") + '>' + r + '</option>').join("") + '</select>'+memoSelect(f)+'</div>').join("");
+  return hero("Course setup", "Choose your study scope") + panel("Course sources", rows +
+    '<label class="formlabel" for="notes">Exam pointers and topics to skip</label><textarea class="answer" id="notes" rows="4" placeholder="Which topics should your tutor cover or skip?">' + esc(state.notes) +
+    '</textarea>'+preferenceFields()+'<div class="actionrow">' + action("plan", "Build study roadmap","primary","arrow") + '</div>');
 }
 async function sourceBundle() {
   const entries = [];
   for (const f of state.files) {
-    const obj = await Materials.get(f.id);
+    const obj = await readableSource(f);
     if (!obj) throw Error("Please remove and re-add " + f.name + "; its local contents are unavailable.");
     let text = obj.digest;
     if (!text) {
@@ -389,10 +323,11 @@ async function sourceBundle() {
     entries.push({
       file: f.name,
       role: f.role,
+      linkedTest: state.files.find(x=>x.id===f.memoFor)?.name,
       text
     });
   }
-  let combined = entries.map(e => e.role + " · " + e.file + "\n" + e.text).join("\n\n");
+  let combined = entries.map(e => e.role + (e.linkedTest?" for "+e.linkedTest:"") + " · " + e.file + "\n" + e.text).join("\n\n");
   while (combined.length > 78000) {
     const chunks = [];
     for (let i = 0; i < combined.length; i += 27000) {
@@ -448,7 +383,7 @@ async function createPlan(sample) {
       const plan = await ask("roadmap", {
         sources,
         pointers: state.notes,
-        preferences: answersFor("setup")
+        preferences: state.preferences||answersFor("setup")
       });
       await installPlan({
         ...plan,
@@ -460,35 +395,33 @@ async function createPlan(sample) {
 }
 
 function renderRoadmap() {
-  const p = state.plan;
-  if (!p) return renderMaterials();
-  const done = Object.keys(state.results).filter(k => k !== "mock").length;
-  return hero("Study roadmap", p.subject, "Work through one lesson at a time, then take the mock exam.") + combo(
-    panel("Course outline", '<p class="caption" style="margin-bottom:14px">' + esc(p.format) + '</p>' + p.lessons
-      .map((l, i) => '<div class="road"><span class="number">' + String(i + 1).padStart(2, "0") +
-        '</span><div><b>' + esc(l.title) + '</b><p>' + esc(l.difficulty) + ' · ' + sourceText(l.refs) +
-        '</p><p>' + list(l.topics).map(esc).join(" · ") + '</p></div>' + (i <= done ?
-          '<button class="btn alt" data-action="openlesson" data-i="' + i + '">' + (state.results["lesson-" + i] ?
-            "Review" : "Study") + '</button>' : icon("lock")) + '</div>').join("") +
-      '<div class="road"><span class="number">' + icon("list") +
-      '</span><div><b>Final mock exam</b><p>Full course scope</p></div>' + (done === p.lessons.length ? action(
-        "openmock", state.results.mock ? "Review" : "Start") : icon("lock")) + '</div>'), panel("Course progress",
-      '<div class="tally">' + done + '<small> / ' + p.lessons.length +
-      ' lessons</small></div><div class="progress"><span style="width:' + 100 * done / p.lessons.length +
-      '%"></span></div><p class="caption">' + esc(p.sample ? "Built-in practice notes" : state.files.length +
-        " uploaded sources") + '</p>', "simple-side"));
+  const plan=state.plan;
+  if(!plan)return renderMaterials();
+  const done=[...submittedKeys()].filter(k=>k.startsWith("lesson-")).length, count=plan.lessons.length;
+  let chapter="";
+  const rows=plan.lessons.map((l,i)=>{
+    const heading=l.chapter && l.chapter!==chapter ? '<h3 class="chapter-title">'+esc(l.chapter)+'</h3>' : "";
+    chapter=l.chapter;
+    return heading+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+' · '+sourceText(l.refs)+'</p></div><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(submittedKeys().has("lesson-"+i)?"Review":"Study")+'</button></div>';
+  }).join("");
+  const mocks=(plan.mocks||[{title:"Final mock examination"}]).map((m,i)=>'<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+esc(m.title)+'</b><p>'+(m.questions?total(m)+" marks":"Full course scope")+'</p></div>'+localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>').join("");
+  const sources = plan.sources || state.files.map(f=>[f.name,f.role]);
+  const sourcePanel = sources.length ? panel("Study sources",'<div class="prose">'+table([["Document","Purpose"],...sources])+'</div>') : "";
+  return hero("Study roadmap",plan.subject,plan.format)+panel("Module completion",'<div class="tally">'+done+' / '+count+' lessons completed</div><div class="progress"><span style="width:'+100*done/count+'%"></span></div>'+rows+mocks)+sourcePanel;
 }
-async function contextFor() {
+async function contextFor(index=state.current) {
+  const extracts=relevantExtracts(index);
+  const preferences=state.preferences, revision=resultList().flatMap(r=>r.priorities||[]).slice(-10);
   const p = state.plan;
-  const index = await Materials.get("index-" + p.id);
-  if (!index?.digest) throw Error("The source index is missing. Re-add the materials and rebuild the roadmap.");
+  const sourceIndex = await Materials.get("index-" + p.id);
+  if (!sourceIndex?.digest) throw Error("The source index is missing. Re-add the materials and rebuild the roadmap.");
   return {
     subject: p.subject,
     scope: p.scope,
     format: p.format,
     roadmap: p.lessons,
-    sources: index.digest,
-    revision: resultList().flatMap(r => r.priorities || []).slice(-10)
+    sources: sourceIndex.digest,
+    originalExtracts: await extracts, preferences, revision
   };
 }
 
@@ -529,35 +462,32 @@ function normalizeTest(raw, id, title) {
     questions
   };
 }
+const lessonsInFlight=new Map();
 async function ensureLesson(i) {
-  const k = "lesson-" + i;
-  if (state.lessons[k]) return;
-  const info = state.plan.lessons[i];
-  const payload = state.plan.sample ? info : await ask("lesson", {
-    ...await contextFor(),
-    lesson: info
-  });
-  if (!Array.isArray(payload.sections) || !payload.sections.length || payload.sections.some(s => typeof s
-      ?.title !== "string" || typeof s?.text !== "string")) throw Error(
-    "The teaching material was incomplete. Retry this lesson.");
-  state.lessons[k] = {
-    ...info,
-    sections: payload.sections
-  };
-  save();
+  const k="lesson-"+i, scope=sessionKey, course=state.plan, info=course.lessons[i];
+  if(state.lessons[k])return;
+  const request=scope+"/"+course.id+"/"+k;
+  if(lessonsInFlight.has(request))return lessonsInFlight.get(request);
+  const work=(async()=>{
+    const payload=(course.offline||course.sample)?info:await ask("lesson",{...await contextFor(i),lesson:info});
+    if(!Array.isArray(payload.sections)||!payload.sections.length||payload.sections.some(s=>typeof s?.title!=="string"||typeof s.text!=="string"))
+      throw Error("The teaching material was incomplete. Retry this lesson.");
+    if(sessionKey===scope && state.plan===course){state.lessons[k]={...info,sections:payload.sections};save();}
+  })();
+  lessonsInFlight.set(request,work);
+  try{await work;}finally{lessonsInFlight.delete(request);}
 }
 async function ensureTest() {
   const k = activeKey();
   if (state.tests[k]) return;
-  const mock = k === "mock",
+  const mock = k.startsWith("mock"),
     info = state.plan.lessons[state.current];
-  const raw = state.plan.sample ? (mock ? Sample.mock : Sample.lessons[state.current]) : await ask(mock ? "mock" :
-    "test", {
-      ...await contextFor(),
-      lesson: mock ? "Full course" : state.lessons[k]
-    });
-  state.tests[k] = normalizeTest(raw, state.plan.id + "/" + k, mock ? "Final mock exam" : "Lesson " + (state
-    .current + 1) + " · " + info.title);
+  const local = state.plan.offline || state.plan.sample;
+  const raw = local ? (mock ? (state.plan.mocks||[Sample.mock])[state.mockIndex||0] : info) :
+    await ask(mock ? "mock" : "test", {...await contextFor(), lesson: mock ? "Full course" : state.lessons[k]});
+  const title=mock ? (raw.title||"Final mock examination") : "Lesson "+(state.current+1)+" · "+info.title;
+  state.tests[k]=local ? {id:state.plan.id+"/"+k,subject:state.plan.subject,title,questions:structuredClone(raw.questions)} :
+    normalizeTest(raw,state.plan.id+"/"+k,title);
   save();
 }
 
@@ -614,7 +544,7 @@ function updateSim() {
 
 function sections(lesson) {
   return lesson.sections.map((s, i) => '<section><h3>' + esc(s.title) + '</h3><p>' + esc(s.text) + '</p>' + (s
-      .code ? '<pre><code>' + esc(s.code) + '</code></pre>' : "") + table(s.table) + (s.simulation ===
+      .code ? '<pre><code>' + esc(s.code) + '</code></pre>' : "") + table(s.table) + visualSection(s) + (s.simulation ===
       "regression" ? simulation() : "") + (Array.isArray(s.explorer?.steps) && s.explorer.steps.length ?
       '<div class="sim"><b>' + esc(s.explorer.title) + '</b><label class="formlabel" for="step-' + i +
       '">Explore each step</label><select id="step-' + i + '" class="sel" data-explore="' + i + '">' + s.explorer
@@ -628,7 +558,7 @@ function renderLesson() {
   if (!lesson) return renderRoadmap();
   return hero("Stage A · Lesson " + (state.current + 1), lesson.title, sourceTextPlain(lesson.refs)) + combo(panel(
     "", '<div class="prose">' + sections(lesson) + '</div>') + panel("", '<div class="actions">' + action(
-    "starttest", state.results[activeKey()] ? "Review submitted assessment" : "Start Lesson Assessment",
+    "starttest", "Start Lesson Assessment",
     "primary", "arrow") + '</div>'), panel("Lesson scope", '<div class="metas"><span class="tag">' + esc(lesson
     .difficulty) + '</span></div>' + simpleList(lesson.topics), "simple-side"));
 }
@@ -641,7 +571,7 @@ function renderTest() {
   const t = currentTest();
   if (!t) return renderRoadmap();
   return hero(activeKey() === "mock" ? "Final examination" : "Stage B · Assessment", t.title, t.subject) + combo(
-    assessment(t) + submission(t), progressCard(t));
+    assessment(t) + submission(t) + assessmentTools(), progressCard(t));
 }
 
 function selectedResult() {

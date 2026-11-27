@@ -1,0 +1,641 @@
+/* A paper-coloured library opens into the focused, dark teaching view. */
+body {
+  --paper: #f6f2e9;
+  --surface: #fffcf5;
+  --border: #dbd2c3;
+  --brown: #2f261d;
+  --soft: #716456;
+  --rust: #a54a2c
+}
+
+body[data-surface=library],
+body[data-surface=chat],
+body[data-surface=documents] {
+  color-scheme: light;
+  --bg: var(--paper);
+  --card: var(--surface);
+  --deep: #f8f4ec;
+  --line: var(--border);
+  --ink: var(--brown);
+  --muted: var(--soft);
+  --dim: #776951;
+  --lime: #934326;
+  --green: #eee4d4;
+  background: var(--paper);
+  color: var(--ink)
+}
+
+.folio-header {
+  border-bottom: 1px solid var(--line);
+  background: var(--card)
+}
+
+.header-inner {
+  display: flex;
+  align-items: center;
+  max-width: 1330px;
+  margin: auto;
+  padding: 16px clamp(18px, 4vw, 62px);
+  gap: 10px
+}
+
+.folio-header .brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  color: var(--ink)
+}
+
+.folio-header .brandmark {
+  width: 32px;
+  height: 32px
+}
+
+.folio-header .brand b {
+  font-size: 30px
+}
+
+.save-state {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px
+}
+
+.save-state.warn {
+  color: #bc6d45
+}
+
+.save-state.warn .dot {
+  background: #bc6d45
+}
+
+#main {
+  max-width: 1330px;
+  padding: 24px clamp(18px, 4vw, 62px) 55px
+}
+
+.library-intro {
+  padding: 24px 0 30px
+}
+
+.library-intro h1 {
+  font-family: var(--sans);
+  font-weight: 650;
+  font-size: clamp(31px, 4.3vw, 62px);
+  letter-spacing: -.055em
+}
+
+.library-intro em {
+  color: var(--rust);
+  font: italic 1.06em var(--serif)
+}
+
+.library-intro p,
+.upload-zone p,
+.empty {
+  color: var(--soft)
+}
+
+.upload-zone {
+  border: 1.5px dashed #b4a38f;
+  border-radius: 18px;
+  min-height: 285px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  background: #f0e9dd;
+  padding: 26px 15px;
+  text-align: center
+}
+
+.upload-zone h2,
+.shelf h2,
+.reader h2,
+.chat-panel h2 {
+  font: 600 22px/1.3 var(--sans);
+  letter-spacing: -.035em
+}
+
+.upload-symbol,
+.chat-symbol {
+  display: grid;
+  place-items: center;
+  border: 1px solid #d8ae94;
+  border-radius: 13px;
+  background: #ead7c8;
+  color: var(--rust);
+  width: 48px;
+  height: 48px;
+  margin-bottom: 12px
+}
+
+.upload-symbol svg {
+  width: 24px;
+  height: 24px
+}
+
+.upload-label {
+  position: relative;
+  cursor: pointer
+}
+
+.upload-label:focus-within {
+  outline: 2px solid var(--rust);
+  outline-offset: 4px
+}
+
+.upload-zone .upload-label {
+  margin: 12px 0 8px
+}
+
+.file-help,
+.upload-target label,
+.reader-name,
+.doc-meta,
+.organise,
+.pack-card small,
+.folder-card span,
+.doc-format {
+  font-size: 12px;
+  color: var(--soft)
+}
+
+body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .btn.primary {
+  background: var(--rust);
+  color: white
+}
+
+body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .btn.alt {
+  border-color: var(--border);
+  color: var(--brown);
+  background: var(--surface)
+}
+
+body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .btn:hover {
+  filter: brightness(.94)
+}
+
+.upload-target,
+.shelf-toolbar,
+.shelf-title,
+.reader-head,
+.room-head,
+.pill-tabs,
+.room-tabs,
+.teach-steps,
+.suggestions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap
+}
+
+.upload-target {
+  margin-top: 12px;
+  justify-content: center
+}
+
+.linkbtn {
+  font-weight: 600;
+  color: var(--lime);
+  padding: 4px 8px;
+  min-height: 34px
+}
+
+.shelf {
+  margin-top: 29px
+}
+
+.shelf-title,
+.shelf-toolbar,
+.reader-head {
+  justify-content: space-between
+}
+
+.shelf-title {
+  margin: 19px 0 13px
+}
+
+.pill-tabs,
+.room-tabs {
+  padding: 3px;
+  background: var(--deep);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  gap: 3px;
+  width: fit-content
+}
+
+.pill-tabs button,
+.room-tabs button,
+.teach-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 7px;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-weight: 550;
+  font-size: 13px
+}
+
+.pill-tabs [aria-pressed=true],
+.room-tabs [aria-current=page] {
+  background: var(--card);
+  box-shadow: 0 1px 4px #0002;
+  color: var(--ink)
+}
+
+#search-library,
+.compact-form input,
+.upload-target .sel {
+  background: var(--surface);
+  color: var(--brown);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 11px
+}
+
+.empty {
+  font-size: 14px;
+  padding: 24px 16px;
+  background: var(--surface);
+  border-radius: 12px;
+  border: 1px solid var(--border)
+}
+
+.doc-grid,
+.pack-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 225px), 1fr))
+}
+
+.doc-card,
+.folder-card,
+.pack-card {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 12px;
+  color: var(--brown)
+}
+
+.doc-open,
+.folder-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  padding: 16px;
+  width: 100%
+}
+
+.doc-open strong,
+.pack-card strong {
+  overflow-wrap: anywhere
+}
+
+.doc-open:hover strong,
+.folder-card:hover strong,
+.pack-card:hover strong {
+  text-decoration: underline
+}
+
+.doc-format {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--rust);
+  font-weight: 600
+}
+
+.organise {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding: 9px 16px
+}
+
+.organise .sel {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1
+}
+
+.pack-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 14px
+}
+
+.pack-card small,
+.pack-card strong {
+  display: block
+}
+
+.pack-card>.icon:last-child {
+  margin-left: auto
+}
+
+.folder-card>.icon,
+.pack-card>.icon {
+  color: var(--rust)
+}
+
+.room-head {
+  margin-bottom: 14px
+}
+
+.room-head h1 {
+  font: 600 clamp(20px, 3vw, 31px)/1.25 var(--sans);
+  letter-spacing: -.035em;
+  margin: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0
+}
+
+.room-tabs {
+  margin-bottom: 22px
+}
+
+.room-columns {
+  display: grid;
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+  gap: 16px;
+  align-items: stretch
+}
+
+.chat-panel,
+.reader {
+  min-width: 0
+}
+
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 470px
+}
+
+.chat-scroll {
+  flex: 1;
+  min-height: 130px;
+  max-height: 49vh;
+  overflow: auto
+}
+
+.chat-symbol {
+  margin: 8px 0
+}
+
+.opening h3 {
+  font: normal 24px/1.2 var(--serif);
+  letter-spacing: -.02em;
+  margin: 8px 0 14px
+}
+
+.suggestions {
+  gap: 6px;
+  margin-bottom: 14px
+}
+
+.suggestions .btn {
+  padding: 6px 10px;
+  min-height: 32px;
+  font-size: 12px
+}
+
+.chat-panel .bubble {
+  margin-top: 8px;
+  color: var(--ink)
+}
+
+#chat-form {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  padding: 9px;
+  background: var(--deep)
+}
+
+#chat-input {
+  resize: vertical;
+  width: 100%;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  padding: 4px 6px;
+  min-height: 65px
+}
+
+.reader h3 {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 12px 0 4px
+}
+
+.reader-head select {
+  max-width: 70%
+}
+
+.reader-name {
+  margin: 12px 0
+}
+
+.reader object {
+  width: 100%;
+  height: 58vh
+}
+
+.reader img {
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain
+}
+
+.reader .excerpts {
+  max-height: 58vh;
+  overflow: auto
+}
+
+.excerpts p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere
+}
+
+.reader summary {
+  cursor: pointer;
+  padding: 10px 0
+}
+
+.compact-form {
+  display: grid;
+  gap: 8px
+}
+
+.teach-steps {
+  margin: 0 0 17px
+}
+
+.teach-step {
+  border: 1px solid var(--line)
+}
+
+.teach-step[aria-current=step] {
+  color: var(--lime);
+  background: var(--green)
+}
+
+.teach-step:disabled {
+  opacity: .45
+}
+
+.room-tabs [aria-current=page] {
+  color: var(--lime)
+}
+
+.chapter-title {
+  margin: 22px 0 5px;
+  font-size: 17px
+}
+
+.tools-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin: 12px 0
+}
+
+.tools-row input[type=file] {
+  max-width: 95%
+}
+
+.formula {
+  font-family: 'Cambria Math', 'STIX Two Text', serif;
+  font-size: 1.23em;
+  display: block;
+  margin: 10px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere
+}
+
+.population {
+  background: #232a23;
+  border: 1px dashed #637464;
+  border-radius: 10px;
+  padding: 16px;
+  max-width: 470px
+}
+
+.population>div {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 7px;
+  margin: 12px 0
+}
+
+.population i {
+  display: block;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #414b45;
+  max-width: 19px
+}
+
+.population .selected {
+  background: #84b975
+}
+
+.population figcaption {
+  font-size: 12px;
+  color: var(--muted)
+}
+
+.road .number {
+  width: 28px
+}
+
+.pending-card {
+  margin: 12px 0
+}
+
+.pending-card pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere
+}
+
+@media(max-width:750px) {
+  .room-columns {
+    grid-template-columns: 1fr
+  }
+
+  .chat-panel {
+    min-height: 320px
+  }
+
+  .room-tabs {
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow: auto
+  }
+
+  .room-tabs button {
+    padding: 7px 9px
+  }
+
+  .header-inner {
+    padding: 12px 16px
+  }
+
+  #main {
+    padding: 15px 13px 40px
+  }
+
+  .library-intro {
+    padding: 17px 0 22px
+  }
+
+  .shelf-title input {
+    max-width: 46%
+  }
+
+  .room-head .btn {
+    min-height: 32px
+  }
+
+  .upload-zone {
+    min-height: 266px
+  }
+
+  .save-state {
+    font-size: 10px
+  }
+
+  .brandtag {
+    display: none
+  }
+
+  .reader object {
+    height: 430px
+  }
+
+  .teach-step {
+    padding: 6px 9px
+  }
+
+  .room-head .icon {
+    width: 15px
+  }
+}
