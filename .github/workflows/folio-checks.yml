@@ -1,0 +1,27 @@
+name: Folio checks
+on:
+  pull_request:
+    paths:
+      - "public/exam-tutor/**"
+      - "src/lib/exam-tutor.functions.ts"
+      - "scripts/folio.test.mjs"
+      - ".github/workflows/folio-checks.yml"
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: node --test scripts/folio.test.mjs
+      - run: bun run test
+      - run: bun run build
+
