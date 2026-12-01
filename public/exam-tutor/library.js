@@ -88,7 +88,7 @@ function startLibrary() {
   try {
     catalog = migrateLibrary();
     if (!catalog.folders.some(f => f.id === sdsFolderId)) {
-      catalog.folders.push({id:sdsFolderId,name:"SDS600 · Study materials"});
+      catalog.folders.push({id:sdsFolderId,name:"SDS600 · Statistics for Data Science"});
       catalogSave();
     }
   } catch (e) {
@@ -118,6 +118,10 @@ function syncLocation() {
   const p = new URLSearchParams(location.hash.slice(1)),
     kind = p.get("kind"),
     id = p.get("id");
+  if (kind==="folder" && id===sdsFolderId) {
+    history.replaceState(null,"","#"+new URLSearchParams({kind:"pack",id:"sds600-training",tab:p.get("tab")||"teach"}).toString());
+    return syncLocation();
+  }
   let selection = null;
   if (kind === "doc") selection = catalog.files.find(f => f.id === id);
   if (kind === "folder") selection = catalog.folders.find(f => f.id === id);
@@ -329,44 +333,35 @@ function renderCollection() {
       "Your uploaded documents will appear here.") + '</p>');
 }
 
+// Subject folders are the primary entry points. Route the built-in subject
+// to its existing pack namespace so prior answers and history remain intact.
+function renderSubjectFolders() {
+  const folders=[{id:sdsFolderId,name:"SDS600 · Statistics for Data Science"},...catalog.folders.filter(f=>f.id!==sdsFolderId)];
+  return '<div class="doc-grid" aria-label="Subject folders">'+folders.map(f=>
+    '<button class="folder-card subject-card" data-library="folder" data-id="'+esc(f.id)+'">'+icon("folder")+
+    '<strong>'+esc(f.name)+'</strong><span>'+ (f.id===sdsFolderId?
+      '14 lessons · 114 theory MCQs · 2 mock exams · '+catalog.files.filter(d=>d.folder===f.id).length+' documents':
+      catalog.files.filter(d=>d.folder===f.id).length+' documents')+'</span></button>'
+  ).join("")+catalog.packs.map(p=>'<button class="folder-card subject-card" data-library="pack" data-id="'+esc(p.id)+'">'+icon("folder")+'<strong>'+esc(p.name)+'</strong><span>Imported study workspace</span></button>').join("")+'</div>';
+}
 function renderLibrary() {
-  return '<div class="library-page"><div class="library-intro"><h1>What are we learning <em>today?</em></h1><p>Add your material, then open a document or folder to chat and study.</p></div>' +
-    '<section class="upload-zone" id="drop"><span class="upload-symbol">' + icon("upload") +
-    '</span><h2>Upload documents</h2><p>Drag and drop your files here</p><label class="btn primary upload-label">' +
-    icon("upload") + 'Choose files<input id="library-upload" class="sr" type="file" multiple accept="' + accepts +
-    '"></label><span class="file-help">PDF, Word, PowerPoint, Excel, images, text and code</span>' +
-    '<div class="upload-target"><label for="destination">Add to</label><select class="sel" id="destination">' +
-    folderOptions(filterFolder) + '</select>' + localButton("newfolder", "New folder", "linkbtn") +
-    '</div></section>' +
-    '<section class="shelf"><div class="shelf-toolbar"><div class="pill-tabs">' + ["documents", "folders"].map(t =>
-      '<button data-library="list" data-id="' + t + '" aria-pressed="' + (listing === t) + '">' + icon(t ===
-        "folders" ? "folder" : "files") + t[0].toUpperCase() + t.slice(1) + '</button>').join("") + '</div>' +
-    localButton("paste", "Paste text", "linkbtn", "", "study") + '</div><div class="shelf-title"><h2>' + (
-      listing === "folders" ? "Your folders" : "Your documents") + '</h2>' + (listing === "folders" ? localButton(
-        "newfolder", "New folder") :
-      '<input id="search-library" aria-label="Search documents" type="search" placeholder="Search documents" value="' +
-      esc(search) + '">') + '</div>' + (filterFolder && listing === "documents" ? '<div class="source-line">' + esc(
-      catalog.folders.find(f => f.id === filterFolder)?.name || "") + ' ' + localButton("all",
-      "Show all documents", "linkbtn") + '</div>' : "") + '<div id="collection">' + renderCollection() +
-    '</div></section>' +
-    '<section class="shelf"><div class="shelf-title"><h2>Offline study packs</h2><label class="btn alt upload-label">Import pack<input class="sr" id="import-pack" type="file" accept=".json"></label></div><div class="pack-grid">' +
-    [{id:"sds600-training",name:"SDS600 · Statistics for Data Science",sub:"Study folder · 14 lessons · MCQ theory · Python, calculations and 2 full-format mocks"}, ...catalog.packs, {
-      id: "regression",
-      name: "Linear regression",
-      sub: "2 lessons · Sample course"
-    }].map(x => '<button class="pack-card" data-library="pack" data-id="' + esc(x.id) + '">' + icon("book") +
-      '<span><strong>' + esc(x.name) + '</strong><small>' + esc(x.sub || "Imported study pack") +
-      '</small></span>' + icon("arrow") + '</button>').join("") + '</div></section></div>';
+  return '<div class="library-page"><div class="library-intro"><h1>My learning library</h1><p>Choose a subject to open its lessons, documents, assessments and results in one workspace.</p></div>'+
+    '<section class="shelf"><div class="shelf-title"><h2>Your subject folders</h2>'+localButton("newfolder","New subject folder","primary")+'</div>'+renderSubjectFolders()+'</section>'+
+    '<section class="upload-zone" id="drop"><span class="upload-symbol">'+icon("upload")+'</span><h2>Add learning materials</h2><p>Choose the subject folder for your documents.</p><div class="upload-target"><label for="destination">Add to</label><select class="sel" id="destination">'+
+    folderOptions(filterFolder, "Choose a subject folder or keep separate")+'</select></div><label class="btn primary upload-label">'+icon("upload")+'Choose files<input id="library-upload" class="sr" type="file" multiple accept="'+accepts+'"></label><span class="file-help">PDF, Word, PowerPoint, Excel, images, text and code</span>'+
+    localButton("paste","Paste text","linkbtn")+'</section>'+
+    '<section class="shelf"><details><summary>Manage documents and imported study packs</summary><div class="shelf-title"><h2>All documents</h2><input id="search-library" aria-label="Search documents" type="search" placeholder="Search documents" value="'+esc(search)+'"></div>'+
+    '<div id="collection">'+renderCollection()+'</div><div class="actions"><label class="btn alt upload-label">Import study pack<input class="sr" id="import-pack" type="file" accept=".json"></label></div></details></section></div>';
 }
 
 function sdsFolderNav() {
-  if (room?.kind !== "pack" || !isSDSRoom(room.id)) return "";
+  if (room?.kind !== "pack" || (!isSDSRoom(room.id) && room.id!=="regression")) return "";
   const link=(id,label)=>localButton("pack",label,room.id===id?"primary":"alt",'data-id="'+id+'"');
   return '<section class="panel" aria-label="SDS600 study folder"><div class="section-label">SDS600 · Study folder</div><div class="actions">'+
     link("sds600-training","Lessons & training")+link("sds600-mode-mcq","MCQ quick revision")+
     '</div><details><summary>Previous assessments & saved answers</summary><div class="actions">'+
     link("sds600-v2","Previous revision v2")+link("sds600","Original v1")+
-    link("sds600-mode-math","Previous mathematics mode")+link("sds600-mode-python","Previous Python mode")+
+    link("sds600-mode-math","Previous mathematics mode")+link("sds600-mode-python","Previous Python mode")+link("regression","Linear regression sample (archive)")+
     '</div><p class="caption">Archived rooms retain their original questions, answers and results.</p></details></section>';
 }
 function roomNavigation() {
@@ -518,7 +513,8 @@ async function libraryAction(el) {
       navigate("doc", id);
       break;
     case "folder":
-      navigate("folder", id);
+      if (id===sdsFolderId) navigate("pack","sds600-training","teach");
+      else navigate("folder", id);
       break;
     case "pack":
       navigate("pack", id, "teach");
