@@ -23,9 +23,12 @@ const freshCatalog = () => ({
   packs: [],
   legacy: false
 });
+const sdsFolderId = "sds600-study-materials";
+const isSDSRoom = id => typeof id === "string" && (id === "sds600" || id.startsWith("sds600-"));
 const scopeTitle = () => room?.name || "My library";
 const visibleFiles = () => room?.kind === "doc" ? catalog.files.filter(f => f.id === room.id) :
-  room?.kind === "folder" ? catalog.files.filter(f => f.folder === room.id) : [];
+  room?.kind === "folder" ? catalog.files.filter(f => f.folder === room.id) :
+  room?.kind === "pack" && isSDSRoom(room.id) ? catalog.files.filter(f => f.folder === sdsFolderId) : [];
 
 function catalogSave() {
   localStorage.setItem(catalogKey, JSON.stringify(catalog));
@@ -84,6 +87,10 @@ function migrateLibrary() {
 function startLibrary() {
   try {
     catalog = migrateLibrary();
+    if (!catalog.folders.some(f => f.id === sdsFolderId)) {
+      catalog.folders.push({id:sdsFolderId,name:"SDS600 · Study materials"});
+      catalogSave();
+    }
   } catch (e) {
     catalog = freshCatalog();
     storageOK = false;
@@ -114,7 +121,7 @@ function syncLocation() {
   let selection = null;
   if (kind === "doc") selection = catalog.files.find(f => f.id === id);
   if (kind === "folder") selection = catalog.folders.find(f => f.id === id);
-  if (kind === "pack") selection = catalog.packs.find(f => f.id === id) || (Object.hasOwn(SDS600Modes.packs,id?.replace(/^sds600-mode-/,"")) && id.startsWith("sds600-mode-") ? {id,name:SDS600Modes.packs[id.slice(12)].subject} : id === "sds600-v2" ? { id, name: "SDS600 · Exam revision v2" } : id === "sds600" ? {
+  if (kind === "pack") selection = catalog.packs.find(f => f.id === id) || (Object.hasOwn(SDS600Modes.packs,id?.replace(/^sds600-mode-/,"")) && id.startsWith("sds600-mode-") ? {id,name:SDS600Modes.packs[id.slice(12)].subject} : id === "sds600-training" ? {id,name:SDS600Training.subject} : id === "sds600-v2" ? { id, name: "SDS600 · Exam revision v2" } : id === "sds600" ? {
     id,
     name: "SDS600 · Statistics for Data Science"
   } : id === "regression" ? {
@@ -143,6 +150,7 @@ function syncLocation() {
     }
     if (state.view === "check") state.view = "materials";
     if (kind === "pack" && id === "sds600") pack = SDS600Pack;
+    if (kind === "pack" && id === "sds600-training") pack = SDS600Training;
     if (kind === "pack" && id === "sds600-v2") pack = SDS600Expanded;
     if (kind === "pack" && id?.startsWith("sds600-mode-")) pack = SDS600Modes.packs[id.slice(12)];
     if (kind === "pack" && id === "regression") pack = {
@@ -342,13 +350,7 @@ function renderLibrary() {
       "Show all documents", "linkbtn") + '</div>' : "") + '<div id="collection">' + renderCollection() +
     '</div></section>' +
     '<section class="shelf"><div class="shelf-title"><h2>Offline study packs</h2><label class="btn alt upload-label">Import pack<input class="sr" id="import-pack" type="file" accept=".json"></label></div><div class="pack-grid">' +
-    [{
-      id: "sds600-v2", name: "SDS600 · Exam revision v2", sub: "14 expanded lessons · 2 independent mocks · No AI credits required"
-    }, {
-      id: "sds600",
-      name: "SDS600 · Original pack (v1)",
-      sub: "Previous lessons and saved answers"
-    }, ...Object.entries(SDS600Modes.packs).map(([mode,p])=>({id:"sds600-mode-"+mode,name:p.subject,sub:"Independent practice · Offline"})), ...catalog.packs, {
+    [{id:"sds600-training",name:"SDS600 · Statistics for Data Science",sub:"Study folder · 14 lessons · MCQ theory · Python, calculations and 2 full-format mocks"}, ...catalog.packs, {
       id: "regression",
       name: "Linear regression",
       sub: "2 lessons · Sample course"
@@ -357,9 +359,19 @@ function renderLibrary() {
       '</small></span>' + icon("arrow") + '</button>').join("") + '</div></section></div>';
 }
 
+function sdsFolderNav() {
+  if (room?.kind !== "pack" || !isSDSRoom(room.id)) return "";
+  const link=(id,label)=>localButton("pack",label,room.id===id?"primary":"alt",'data-id="'+id+'"');
+  return '<section class="panel" aria-label="SDS600 study folder"><div class="section-label">SDS600 · Study folder</div><div class="actions">'+
+    link("sds600-training","Lessons & training")+link("sds600-mode-mcq","MCQ quick revision")+
+    '</div><details><summary>Previous assessments & saved answers</summary><div class="actions">'+
+    link("sds600-v2","Previous revision v2")+link("sds600","Original v1")+
+    link("sds600-mode-math","Previous mathematics mode")+link("sds600-mode-python","Previous Python mode")+
+    '</div><p class="caption">Archived rooms retain their original questions, answers and results.</p></details></section>';
+}
 function roomNavigation() {
   return '<div class="room-head">' + localButton("home", "Library", "linkbtn", "", "back") + '<h1>' + esc(
-    scopeTitle()) + '</h1></div><nav aria-label="Workspace tabs" class="room-tabs">' + [
+    scopeTitle()) + '</h1></div>' + sdsFolderNav() + '<nav aria-label="Workspace tabs" class="room-tabs">' + [
     ["chat", "Chat"],
     ["documents", "Documents"],
     ["teach", "Teach"],
@@ -454,7 +466,8 @@ function render() {
   let body;
   if (!room) body = renderLibrary();
   else if (tab === "chat") body = renderChat();
-  else if (tab === "documents") body = readerPanel();
+  else if (tab === "documents") body = (room.kind==="pack" && isSDSRoom(room.id) ?
+    '<section class="panel"><h2>Shared SDS600 documents</h2><p>Upload your statistics guide, practice papers, memoranda and notes here. They stay in this folder across SDS600 modes.</p><label class="btn primary upload-label">Add SDS600 documents<input id="sds-upload" class="sr" type="file" multiple accept="'+accepts+'"></label></section>' : "") + readerPanel();
   else if (tab === "results") body = historyView();
   else if (tab === "assessment") body = assessmentView();
   else body = renderTeaching();
@@ -555,6 +568,7 @@ document.addEventListener("input", e => {
 document.addEventListener("change", e => {
   const el = e.target;
   if (el.id === "library-upload") addFiles(el.files, $("#destination").value).catch(report);
+  if (el.id === "sds-upload") addFiles(el.files, sdsFolderId).catch(report);
   if (el.dataset.move) {
     const f = catalog.files.find(d => d.id === el.dataset.move);
     if (f) {

@@ -96,3 +96,25 @@ test("all practice packs validate and all MCQ keys score correctly",()=>{
  assert.equal(run("SDS600Modes.choices.flat().length"),86);
  assert.equal(run("SDS600Modes.choices.every(qs=>qs.every(q=>markSample({questions:[q]},{[q.id]:q.correct})[0].earned===1))"),true);
 });
+
+test("new SDS600 training validates every theory choice and preserves older rooms",()=>{
+ const run=load();
+ assert.equal(run("schemaPack(SDS600Training).lessons.length"),14);
+ assert.equal(run("SDS600Training.lessons.every(l=>leaves(l).every(p=>validateTrainingPart(p)))"),true);
+ assert.equal(run("SDS600Training.lessons.flatMap(l=>leaves(l)).filter(p=>p.type==='single').length"),114);
+ assert.equal(run("SDS600Training.mocks.every(m=>total(m)===100)"),true);
+ assert.equal(run("SDS600Expanded.lessons[0].id"),"v2-sds-1");
+ assert.equal(run("SDS600Training.lessons.every(l=>leaves(l).filter(p=>p.type==='single').every(p=>offlineScore(l,{answers:{[p.key]:p.correct}}).find(r=>r.key===p.key).earned===p.marks))"),true);
+ assert.equal(run("SDS600Training.lessons.every(l=>leaves(l).filter(p=>p.type==='single').every(p=>{const wrong=p.options.find(v=>v!==p.correct);const r=offlineScore(l,{answers:{[p.key]:wrong}}).find(r=>r.key===p.key);return r.earned===0 && r.feedback.includes(p.correct)}))"),true);
+});
+test("new generated theory must have four options, validated keys and explanations",()=>{
+ const run=load();
+ run("state.plan={subject:'Any subject'};var q={id:'x',prompt:'Choose',marks:2,type:'single',options:['A','B','C','D'],correct:'B',model:'Reason'}");
+ assert.equal(run("normalizeTest({questions:[q]},'t','Training').training"),true);
+ assert.throws(()=>run("validateTrainingPart({...q,type:'theory'})"),/Theory must/);
+ assert.throws(()=>run("validateTrainingPart({...q,options:['A','B','C']})"),/four/);
+ assert.throws(()=>run("validateTrainingPart({...q,options:['A','a','C','D']})"),/distinct/);
+ assert.throws(()=>run("validateTrainingPart({...q,correct:'E'})"),/key/);
+ assert.throws(()=>run("validateTrainingPart({...q,model:''})"),/explanation/);
+ assert.throws(()=>run("validateTrainingPart({...q,type:'multi',correct:['B','B']})"),/key/);
+});

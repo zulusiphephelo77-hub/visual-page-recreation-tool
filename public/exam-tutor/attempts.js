@@ -190,10 +190,10 @@ async function startAssessment() {
 
 function bundledMemo(t,k) {
   if(typeof SDS600Memo==="undefined" || !t?.id) return null;
-  const match=t.id.match(/^pack-sds600-(v2|mode-(?:math|python|mcq))\/(lesson-(\d+)|mock(?:-(\d+))?)$/);
+  const match=t.id.match(/^pack-sds600-(v2|training|mode-(?:math|python|mcq))\/(lesson-(\d+)|mock(?:-(\d+))?)$/);
   if(!match)return null;
   const mode=match[1], index=Number(match[3]), mock=Number(match[4]||0);
-  if(mode==="mode-mcq")return null;
+  if(mode==="mode-mcq" || (mode==="training" && match[2].startsWith("lesson")))return null;
   const source=match[2].startsWith("lesson")?SDS600Expanded.lessons[index]:SDS600Expanded.mocks[mode==="mode-python"?1:mock];
   return SDS600Memo.map.get(source?.id)?.[k] || null;
 }
@@ -224,7 +224,7 @@ async function gradeAttempt(a) {
   if (!t || t.id !== a.test.id) throw Error(
     "The original assessment is archived. Export this saved attempt for external marking.");
   let rows, insights;
-  if (state.plan.offline || state.plan.sample) {
+  if (state.plan.offline || state.plan.sample || t.training) {
     rows = offlineScore(t, a);
     const complete = rows.filter(r => r.earned !== null);
     insights = {
@@ -250,6 +250,18 @@ async function gradeAttempt(a) {
       priorities: list(res.priorities),
       worked: typeof res.worked === "string" ? res.worked : ""
     };
+  }
+  // Generated training choices are scored locally, even if the marking service fails.
+  // If practical work exists, use authorised AI when available; otherwise keep it pending.
+  if (t.training && !state.plan.offline && !state.plan.sample && rows.some(r=>r.earned===null)) {
+    try {
+      const res=await ask("mark",{...await contextFor(),questions:leaves(a.test),answers:a.answers,lesson:state.lessons[a.k]});
+      const evaluated=gradeRows(a.test,a.answers,res.rows);
+      rows=rows.map((r,i)=>r.earned===null?evaluated[i]:r);
+      insights={strengths:list(res.strengths),weaknesses:list(res.weaknesses),priorities:list(res.priorities),worked:typeof res.worked==="string"?res.worked:""};
+    } catch {
+      // Local scores and exact submitted answers remain usable without a gateway.
+    }
   }
   return finishGrade(a, rows, insights);
 }
@@ -393,6 +405,7 @@ async function assessmentAction(a, el) {
     schema: "folio-pack-v1",
     subject: pack.subject,
     format: pack.format,
+    ...(pack.training ? {training:true} : {}),
     sources: pack.sources,
     lessons: pack.lessons,
     mocks: pack.mocks || [pack.mock]
@@ -486,7 +499,7 @@ function schemaPack(x) {
   if (x?.schema !== "folio-pack-v1" || typeof x.subject !== "string" || !x.subject.trim() || !Array.isArray(x
       .lessons) || !x.lessons.length || !Array.isArray(x.mocks) || !x.mocks.length) throw Error(
     "Choose a folio-pack-v1 JSON file with lessons and mock assessments.");
-  const validSet = qs => {
+  const validSet = (qs,training=false) => {
     if (!Array.isArray(qs) || !qs.length) throw Error("Every assessment needs questions.");
     const ids = new Set();
     const safeId = s => typeof s === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(s) && !["__proto__", "constructor",
@@ -503,6 +516,7 @@ function schemaPack(x) {
         if (!safeId(p.id) || seen.has(p.id) || typeof p.prompt !== "string" || !questionTypes.includes(p.type) ||
           !Number.isSafeInteger(p.marks) || p.marks < 1) throw Error("Invalid assessment field or marks.");
         seen.add(p.id);
+        if (training) validateTrainingPart(p);
         if (choiceTypes.includes(p.type) && (!Array.isArray(p.options) || list(p.options).length !== p.options
             .length || new Set(p.options).size < 2 || new Set(p.options).size !== p.options.length)) throw Error(
           "Invalid choice options.");
@@ -528,7 +542,7 @@ function schemaPack(x) {
           .explorer.steps.some(step => typeof step?.label !== "string" || typeof step.detail !== "string")))
       throw Error("Invalid interactive example.");
     }
-    validSet(l.questions);
+    validSet(l.questions,x.training===true);
   }
   for (const t of x.mocks) {
     if (typeof t.title !== "string") throw Error("A mock exam needs a title.");

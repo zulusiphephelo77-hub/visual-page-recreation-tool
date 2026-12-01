@@ -18,7 +18,13 @@ page.on("pageerror",e=>errors.push(e.message));
 page.on("dialog",d=>d.accept());
 const click=sel=>page.locator(sel).first().click();
 const visible=sel=>page.locator(sel).first().waitFor({state:"visible"});
-const room=id=>click('[data-library="pack"][data-id="'+id+'"]');
+const room=async id=>{
+ if(id==="sds600-training") return click('[data-library="pack"][data-id="'+id+'"]');
+ await click('[data-library="pack"][data-id="sds600-training"]');
+ await visible('[aria-label="SDS600 study folder"]');
+ if(id!=="sds600-mode-mcq") await click('[aria-label="SDS600 study folder"] summary');
+ await click('[data-library="pack"][data-id="'+id+'"]');
+};
 const roadmap=async()=>{await click('[data-nav="roadmap"]');await visible('[data-action="openlesson"]');};
 const step=async(name,fn)=>{try{await fn();results.push({name,status:"passed"});console.log("PASS "+name);}catch(e){results.push({name,status:"failed",error:String(e)});throw e;}};
 const download=async(sel)=>{const [d]=await Promise.all([page.waitForEvent("download"),click(sel)]);return readFile(await d.path(),"utf8");};
@@ -82,6 +88,34 @@ try{
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Mobile overflow");
  await click('[data-action="starttest"]');await visible("textarea[data-key]");await page.screenshot({path:resolve(report,"mobile-assessment.png"),fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Mobile assessment overflow");
+ });
+ await step("One SDS600 folder, mandatory MCQs and local marks",async()=>{
+ await page.setViewportSize({width:1440,height:1000});
+ await click('[data-library="home"]');
+ assert.equal(await page.locator('.pack-card[data-id^="sds600"]').count(),1);
+ await room("sds600-training");
+ await roadmap();
+ for(let i=0;i<14;i++){
+  await click('[data-action="openlesson"][data-i="'+i+'"]');
+  await click('[data-action="starttest"]');
+  await visible('input[type=radio][data-key]');
+  const counts=await page.locator('fieldset.choices').evaluateAll(fs=>fs.map(f=>f.querySelectorAll('input').length));
+  assert.ok(counts.length>=8 && counts.every(n=>n>=4));
+  await click('[data-library="tab"][data-id="teach"]');await roadmap();
+ }
+ await click('[data-action="openlesson"][data-i="0"]');await click('[data-action="starttest"]');
+ await visible('input[type=radio][data-key]');
+ const choices=page.locator('fieldset.choices').first().locator('input');await choices.nth(0).check();
+ await page.reload();await visible('input[type=radio][data-key]');assert.ok(await page.locator('fieldset.choices').first().locator('input').nth(0).isChecked());
+ await click('[data-action="submit"]');await visible('#attempt-picker');
+ const at=JSON.parse(await download('[data-library="export-attempt"]'));
+ assert.ok(at.result.rows.every(r=>r.earned!==null));
+ assert.ok(at.result.rows.some(r=>typeof r.model==="string" && r.model.length>0));
+ await click('[data-library="tab"][data-id="documents"]');await visible('#sds-upload');
+ await page.locator('#sds-upload').setInputFiles({name:"SDS600 test note.txt",mimeType:"text/plain",buffer:Buffer.from("Sample variance uses n-1.")});
+ await visible('.reader-name');
+ await click('[data-library="pack"][data-id="sds600-mode-mcq"]');
+ await click('[data-library="tab"][data-id="documents"]');await visible('.reader-name');assert.match(await page.locator('.reader-name').innerText(),/SDS600 test note/);
  });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
