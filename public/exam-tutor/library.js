@@ -346,10 +346,10 @@ function renderSubjectFolders() {
 }
 function renderLibrary() {
   return '<div class="library-page"><div class="library-intro"><h1>My learning library</h1><p>Choose a subject to open its lessons, documents, assessments and results in one workspace.</p></div>'+
-    '<section class="shelf"><div class="shelf-title"><h2>Your subject folders</h2>'+localButton("newfolder","New subject folder","primary")+'</div>'+renderSubjectFolders()+'</section>'+
     '<section class="upload-zone" id="drop"><span class="upload-symbol">'+icon("upload")+'</span><h2>Add learning materials</h2><p>Choose the subject folder for your documents.</p><div class="upload-target"><label for="destination">Add to</label><select class="sel" id="destination">'+
     folderOptions(filterFolder, "Choose a subject folder or keep separate")+'</select></div><label class="btn primary upload-label">'+icon("upload")+'Choose files<input id="library-upload" class="sr" type="file" multiple accept="'+accepts+'"></label><span class="file-help">PDF, Word, PowerPoint, Excel, images, text and code</span>'+
     localButton("paste","Paste text","linkbtn")+'</section>'+
+    '<section class="shelf"><div class="shelf-title"><h2>Your subject folders</h2>'+localButton("newfolder","New subject folder","primary")+'</div>'+renderSubjectFolders()+'</section>'+
     '<section class="shelf"><details><summary>Manage documents and imported study packs</summary><div class="shelf-title"><h2>All documents</h2><input id="search-library" aria-label="Search documents" type="search" placeholder="Search documents" value="'+esc(search)+'"></div>'+
     '<div id="collection">'+renderCollection()+'</div><div class="actions"><label class="btn alt upload-label">Import study pack<input class="sr" id="import-pack" type="file" accept=".json"></label></div></details></section></div>';
 }
