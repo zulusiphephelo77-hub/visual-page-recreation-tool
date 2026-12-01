@@ -114,7 +114,7 @@ function syncLocation() {
   let selection = null;
   if (kind === "doc") selection = catalog.files.find(f => f.id === id);
   if (kind === "folder") selection = catalog.folders.find(f => f.id === id);
-  if (kind === "pack") selection = catalog.packs.find(f => f.id === id) || (id === "sds600-v2" ? { id, name: "SDS600 · Exam revision v2" } : id === "sds600" ? {
+  if (kind === "pack") selection = catalog.packs.find(f => f.id === id) || (Object.hasOwn(SDS600Modes.packs,id?.replace(/^sds600-mode-/,"")) && id.startsWith("sds600-mode-") ? {id,name:SDS600Modes.packs[id.slice(12)].subject} : id === "sds600-v2" ? { id, name: "SDS600 · Exam revision v2" } : id === "sds600" ? {
     id,
     name: "SDS600 · Statistics for Data Science"
   } : id === "regression" ? {
@@ -144,6 +144,7 @@ function syncLocation() {
     if (state.view === "check") state.view = "materials";
     if (kind === "pack" && id === "sds600") pack = SDS600Pack;
     if (kind === "pack" && id === "sds600-v2") pack = SDS600Expanded;
+    if (kind === "pack" && id?.startsWith("sds600-mode-")) pack = SDS600Modes.packs[id.slice(12)];
     if (kind === "pack" && id === "regression") pack = {
       ...Sample,
       mocks: [Sample.mock]
@@ -347,7 +348,7 @@ function renderLibrary() {
       id: "sds600",
       name: "SDS600 · Original pack (v1)",
       sub: "Previous lessons and saved answers"
-    }, ...catalog.packs, {
+    }, ...Object.entries(SDS600Modes.packs).map(([mode,p])=>({id:"sds600-mode-"+mode,name:p.subject,sub:"Independent practice · Offline"})), ...catalog.packs, {
       id: "regression",
       name: "Linear regression",
       sub: "2 lessons · Sample course"
