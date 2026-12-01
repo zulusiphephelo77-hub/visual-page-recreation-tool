@@ -188,6 +188,16 @@ async function startAssessment() {
   });
 }
 
+function bundledMemo(t,k) {
+  if(typeof SDS600Memo==="undefined" || !t?.id) return null;
+  const match=t.id.match(/^pack-sds600-(v2|mode-(?:math|python|mcq))\/(lesson-(\d+)|mock(?:-(\d+))?)$/);
+  if(!match)return null;
+  const mode=match[1], index=Number(match[3]), mock=Number(match[4]||0);
+  if(mode==="mode-mcq")return null;
+  const source=match[2].startsWith("lesson")?SDS600Expanded.lessons[index]:SDS600Expanded.mocks[mode==="mode-python"?1:mock];
+  return SDS600Memo.map.get(source?.id)?.[k] || null;
+}
+
 function offlineScore(t, a) {
   const objects = markSample(t, a.answers),
     ps = leaves(t);
@@ -198,13 +208,13 @@ function offlineScore(t, a) {
       ...r,
       earned: 0,
       feedback: "Unanswered.",
-      model: p.model || "Review the related lesson."
+      model: bundledMemo(t,p.key) || p.model || "Review the related lesson."
     };
     if (!objective) return {
       ...r,
       earned: null,
       feedback: "External marking required for method, explanation or code.",
-      model: "Awaiting examiner feedback."
+      model: bundledMemo(t,p.key) || p.model || "Awaiting examiner feedback."
     };
     return r;
   });
@@ -261,10 +271,10 @@ async function finishGrade(a, rows, insights) {
     result
   });
   a.result = result;
-  state.results[a.k] = result;
+  if (!state.results[a.k] || state.results[a.k].time <= a.time) state.results[a.k] = result;
   state.last = a.k;
   state.selectedAttempt = a.id;
-  state.pending = null;
+  if (state.pending?.id === a.id) state.pending = null;
   save();
   message("Tutor", a.test.title + " · " + result.earned + " / " + markedMax + " marked points" + (markedMax <
       result.max ? " · written feedback pending" : "") +
@@ -336,7 +346,9 @@ function historyView() {
     '<label class="formlabel" for="attempt-picker">Submission history</label><select class="sel" id="attempt-picker">' +
     attemptRows.map(x => '<option value="' + esc(x.id) + '" ' + (x.id === a.id ? "selected" : "") + '>' + esc(x.test
       .title + " · " + new Date(x.time).toLocaleString()) + '</option>').join("") + '</select>';
-  const sum = resultList().reduce((n, x) => [n[0] + x.earned, n[1] + (x.markedMax ?? x.max)], [0, 0]);
+  const sum = resultList().reduce((n, x) => [n[0] + x.earned, n[1] + (x.markedMax ?? x.max), n[2]+x.max], [0, 0, 0]);
+  const weak = r ? p.filter((q,i)=>r.rows[i]?.earned!==null && r.rows[i]?.earned<q.marks) : [];
+  const revision = weak.length ? panel("Targeted revision", "<p>Revisit these parts before retaking; you may continue to the next lesson.</p>"+simpleList(weak.map(q=>q.label+". "+q.prompt))) : "";
   const score = r ? (r.markedMax === r.max ? '<div class="score">' + r.earned + ' / ' + r.max + ' · ' + Math.round(r
         .earned / r.max * 100) + '%</div>' : r.markedMax ? '<h3>' + r.earned + ' / ' + r.markedMax +
       ' marked points · ' + (r.max - r.markedMax) + ' marks await review</h3>' :
@@ -347,17 +359,17 @@ function historyView() {
     return '<details><summary>' + esc(q.label + ". " + q.prompt) + ' · ' + esc(row?.earned ?? "Pending") +
       ' / ' + q.marks + '</summary><p class="feedback"><b>Your submitted answer</b>\n' + esc([a.answers[q.key]]
         .flat().join(" | ") || "[Unanswered]") + '</p>' + (row ? '<p class="feedback"><b>Feedback</b>\n' + esc(
-        row.feedback) + '</p><p class="feedback"><b>Model answer</b>\n' + esc(row.model) + '</p>' : "") +
+        row.feedback) + '</p><p class="feedback"><b>Model answer</b>\n' + esc(bundledMemo(a.test,q.key) || row.model || "") + '</p>' : "") +
       '</details>';
   }).join("");
   const next = a.k.startsWith("lesson-") ? Number(a.k.slice(7)) + 1 : null;
   return hero("Submission feedback", a.test.title) + panel("", score + picker +
       '<p class="caption">Cumulative marked points (latest graded submission per assessment): ' + sum[0] + ' / ' +
-      sum[1] + '.</p>') +
+      sum[1] + ' marked points; '+sum[1]+' of '+sum[2]+' possible marks reviewed.</p>') +
     (a.k.startsWith("lesson-") && state.lessons["lesson-" + (Number(a.k.slice(7)) + 1)] ? nextPreview(r || {
       k: a.k
     }) : "") + panel("Question by question", '<div class="review">' + details + '</div>') +
-    (r ? panel("Revision feedback", '<h3>Strengths</h3>' + simpleList(r.strengths) + '<h3>To revisit</h3>' +
+    revision + (r ? panel("Revision feedback", '<h3>Strengths</h3>' + simpleList(r.strengths) + '<h3>To revisit</h3>' +
       simpleList(r.weaknesses) + '<h3>Revision priorities</h3>' + simpleList(r.priorities) + '<p>' + esc(r
       .worked) + '</p>') : "") +
     panel("", '<div class="tools-row">' + localButton("export-attempt", "Export frozen submission") + localButton(
