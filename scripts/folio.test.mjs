@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 const base=new URL("../public/exam-tutor/",import.meta.url);
 function load(globals={}){
   const context=vm.createContext({structuredClone,document:{addEventListener(){}},crypto:globalThis.crypto,...globals});
-  for(const file of ["course.js","sds600.js","sds600-v2.js","app.js","attempts.js"])
+  for(const file of ["course.js","sds600.js","sds600-v2.js","sds600-memo.js","sds600-modes.js","app.js","attempts.js"])
     vm.runInContext(readFileSync(new URL(file,base),"utf8"),context,{filename:file});
   return expression=>vm.runInContext(expression,context);
 }
@@ -83,4 +83,16 @@ test("corrupt or unreadable draft keys remain flagged until recovered",()=>{
  assert.equal(run("hasDraftFailures()"),true);
  run("persistDraftValue(draftPrefix(testDraft)+'a','replacement')");
  assert.equal(run("hasDraftFailures()"),false);
+});
+
+test("all expanded assessment leaves have marking guidance without awarding subjective marks",()=>{
+ const run=load();
+ assert.equal(run("[...SDS600Expanded.lessons,...SDS600Expanded.mocks].every(t=>leaves(t).every(q=>SDS600Memo.map.get(t.id)[q.key]?.length>20))"),true);
+ assert.equal(run("var t={...SDS600Expanded.lessons[1],id:'pack-sds600-v2/lesson-1'};offlineScore(t,{answers:{method:'my exact work'}}).find(r=>r.key==='method').earned"),null);
+});
+test("all practice packs validate and all MCQ keys score correctly",()=>{
+ const run=load();
+ assert.equal(run("Object.values(SDS600Modes.packs).every(p=>schemaPack(p))"),true);
+ assert.equal(run("SDS600Modes.choices.flat().length"),86);
+ assert.equal(run("SDS600Modes.choices.every(qs=>qs.every(q=>markSample({questions:[q]},{[q.id]:q.correct})[0].earned===1))"),true);
 });
