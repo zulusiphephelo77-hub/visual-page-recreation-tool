@@ -376,6 +376,27 @@ export type Database = {
         }
         Relationships: []
       }
+      smartmed_login_attempts: {
+        Row: {
+          attempt_key: string
+          attempts: number
+          locked_until: string | null
+          window_started_at: string
+        }
+        Insert: {
+          attempt_key: string
+          attempts?: number
+          locked_until?: string | null
+          window_started_at?: string
+        }
+        Update: {
+          attempt_key?: string
+          attempts?: number
+          locked_until?: string | null
+          window_started_at?: string
+        }
+        Relationships: []
+      }
       staff_accounts: {
         Row: {
           created_at: string
@@ -698,6 +719,18 @@ export type Database = {
       register_patient: {
         Args: { _area: string; _cell: string; _name: string; _pin: string }
         Returns: string
+      }
+      smartmed_clear_login_lock: {
+        Args: { _kind: string; _subject: string }
+        Returns: undefined
+      }
+      smartmed_login_is_locked: {
+        Args: { _ip: string; _kind: string; _subject: string }
+        Returns: boolean
+      }
+      smartmed_record_failed_login: {
+        Args: { _ip: string; _kind: string; _subject: string }
+        Returns: undefined
       }
       verify_patient_login: {
         Args: { _cell: string; _pin: string }

@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as SmartmedRouteImport } from './routes/smartmed'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedPatientRouteImport } from './routes/_authenticated/patient'
 import { Route as LoginFacilityRouteImport } from './routes/login.facility'
@@ -35,6 +36,11 @@ const AuthRoute = AuthRouteImport.update({
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SmartmedRoute = SmartmedRouteImport.update({
+  id: '/smartmed',
+  path: '/smartmed',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
@@ -62,6 +68,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/smartmed': typeof SmartmedRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/patient': typeof AuthenticatedPatientRoute
   '/login/facility': typeof LoginFacilityRoute
@@ -71,6 +78,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/smartmed': typeof SmartmedRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/patient': typeof AuthenticatedPatientRoute
   '/login/facility': typeof LoginFacilityRoute
@@ -82,6 +90,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/smartmed': typeof SmartmedRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/patient': typeof AuthenticatedPatientRoute
   '/login/facility': typeof LoginFacilityRoute
@@ -93,6 +102,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/reset-password'
+    | '/smartmed'
     | '/dashboard'
     | '/patient'
     | '/login/facility'
@@ -102,6 +112,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/reset-password'
+    | '/smartmed'
     | '/dashboard'
     | '/patient'
     | '/login/facility'
@@ -112,6 +123,7 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/auth'
     | '/reset-password'
+    | '/smartmed'
     | '/_authenticated/dashboard'
     | '/_authenticated/patient'
     | '/login/facility'
@@ -123,6 +135,7 @@ export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  SmartmedRoute: typeof SmartmedRoute
   LoginFacilityRoute: typeof LoginFacilityRoute
   LoginPatientRoute: typeof LoginPatientRoute
 }
@@ -155,6 +168,13 @@ declare module '@tanstack/react-router' {
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/smartmed': {
+      id: '/smartmed'
+      path: '/smartmed'
+      fullPath: '/smartmed'
+      preLoaderRoute: typeof SmartmedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/dashboard': {
@@ -206,6 +226,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  SmartmedRoute: SmartmedRoute,
   LoginFacilityRoute: LoginFacilityRoute,
   LoginPatientRoute: LoginPatientRoute,
 }
