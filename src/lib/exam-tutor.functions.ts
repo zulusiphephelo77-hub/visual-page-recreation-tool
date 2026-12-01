@@ -8,12 +8,12 @@ const input = z.object({
   image: z.string().max(3600000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/).optional(),
 });
 
-const assessment = `Return {title,questions:[{id,prompt,topic,origin,source,type,marks,options?}]}.
-Questions may have parts:[{id,prompt,type,marks,options?}] instead of marks/type. Each leaf has its own positive integer marks, unique id and prompt.
-Allowed types are definition, short, theory, calculation, programming, scenario, single, multi.
-For single and multi include distinct options. Never include solutions, rubrics or hints in a test.
-Use origin "Original exam question" only when the exact question appears in the supplied past paper and include the actual source location. Otherwise use "Tutor-created practice".
-Test all relevant taught concepts from easiest to hardest, using the supplied paper format, marks and exam pointers when available. Include practical and tracing questions for programming subjects.`;
+const assessment = `Return {title,questions:[{id,prompt,topic,origin,source,type,marks,options?,correct?,model?}]}.
+Questions may have parts:[{id,prompt,type,marks,options?,correct?,model?}] instead of marks/type. Each leaf has its own positive integer marks, unique id and prompt.
+Training types are ONLY single, multi, calculation and programming. ALL definitions, theory, conceptual explanations, comparisons, formula identification, result interpretation, hypothesis decisions and code-output prediction MUST be single or multi MCQs. Never disguise a theory prompt as a practical type. Calculation is for numerical working; programming is for actual code completion, debugging or writing. Split mixed tasks into appropriate leaves.
+For every MCQ include at least four distinct plausible options, vary correct positions, provide correct as the exact option string or nonempty array of correct strings for multi, and model as a detailed explanation for post-submission feedback. Never put hints or the answer in the prompt. The client marks choices locally and hides keys and explanations in the assessment UI; local keys are technically inspectable.
+Use origin "Original exam question" only when the exact question appears in the supplied past paper and include the actual source location. Otherwise use "Tutor-created practice". Authentic imported or bundled examination simulations retain their original format; generated assessments are adapted training.
+Test all relevant taught concepts from easiest to hardest, using supplied paper marks and pointers. For practical written tasks, omit correct and model unless providing an exact numeric answer; do not invent marks for subjective work.`;
 
 const instructions = {
   chat: `Answer the learner's current request about the selected document or folder. Use only its supplied source material. Cite actual filenames and available page, slide, sheet or section labels in the answer. Support follow-up questions using the supplied conversation. Distinguish your examples from source facts. If the sources do not contain an answer, explain what is missing. For a structured course, direct the learner to the Teach tab. For an assessment already in progress do not give its solutions before submission. Return {answer:string} in readable plain text.`,

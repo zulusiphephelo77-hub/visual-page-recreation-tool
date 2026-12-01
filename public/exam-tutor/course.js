@@ -246,8 +246,9 @@ function markSample(test, answers) {
       key: p.key,
       earned,
       model: p.model,
-      feedback: !answered(v) ? "This part was unanswered." : earned === p.marks ? "Correct." : earned > 0 ?
-        "Partial credit for the correct selection." : "Compare your answer with the worked solution.",
+      feedback: !answered(v) ? "This part was unanswered." : ["single","multi"].includes(p.type) && p.correct!==undefined ?
+        (earned===p.marks ? "Correct. " : "Your selection: "+(Array.isArray(v)?v.join(" | "):v)+". Correct answer: "+(Array.isArray(p.correct)?p.correct.join(" | "):p.correct)+". ") + (p.model||"") :
+        earned === p.marks ? "Correct." : earned > 0 ? "Partial credit for the correct selection." : "Compare your answer with the worked solution.",
       topic: p.topic
     };
   });

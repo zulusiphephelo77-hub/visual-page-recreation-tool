@@ -425,6 +425,20 @@ async function contextFor(index=state.current) {
   };
 }
 
+// Training-only policy. Legacy packs and authentic simulations keep their original format.
+function validateTrainingPart(p) {
+  if (!["single","multi","calculation","programming"].includes(p?.type)) throw Error("Theory must use MCQ controls. Retry assessment generation.");
+  if (["single","multi"].includes(p.type)) {
+    const options=p.options;
+    if (!Array.isArray(options) || options.length<4 || options.some(v=>typeof v!=="string" || !v.trim()) ||
+        new Set(options.map(v=>v.trim().toLowerCase())).size!==options.length) throw Error("Training MCQs need at least four distinct options.");
+    const key=p.correct;
+    if (p.type==="single" ? typeof key!=="string" || !options.includes(key) :
+        !Array.isArray(key) || !key.length || key.length>=options.length || new Set(key).size!==key.length || key.some(v=>!options.includes(v))) throw Error("Training MCQ answer key is invalid.");
+    if (typeof p.model!=="string" || !p.model.trim()) throw Error("Training MCQs need a post-submission explanation.");
+  }
+  return p;
+}
 function normalizeTest(raw, id, title) {
   if (!raw || !Array.isArray(raw.questions) || !raw.questions.length) throw Error(
     "The tutor returned an empty assessment. Retry generation.");
@@ -435,7 +449,7 @@ function normalizeTest(raw, id, title) {
     if (["single", "multi"].includes(p.type) && (!Array.isArray(p.options) || list(p.options).length < 2 || new Set(
         p.options).size !== p.options.length)) throw Error(
       "A choice question was missing options. Retry generation.");
-    return p;
+    return validateTrainingPart(p);
   }
   const questions = raw.questions.map((q, i) => {
     if (!q || typeof q.prompt !== "string") throw Error("A question was incomplete. Retry generation.");
@@ -459,6 +473,7 @@ function normalizeTest(raw, id, title) {
     id,
     title,
     subject: state.plan.subject,
+    training: true,
     questions
   };
 }
