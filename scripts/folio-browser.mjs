@@ -19,8 +19,8 @@ page.on("dialog",d=>d.accept());
 const click=sel=>page.locator(sel).first().click();
 const visible=sel=>page.locator(sel).first().waitFor({state:"visible"});
 const room=async id=>{
- if(id==="sds600-training") return click('[data-library="pack"][data-id="'+id+'"]');
- await click('[data-library="pack"][data-id="sds600-training"]');
+ if(id==="sds600-training") return click('.subject-card[data-library="folder"][data-id="sds600-study-materials"]');
+ await click('.subject-card[data-library="folder"][data-id="sds600-study-materials"]');
  await visible('[aria-label="SDS600 study folder"]');
  if(id!=="sds600-mode-mcq") await click('[aria-label="SDS600 study folder"] summary');
  await click('[data-library="pack"][data-id="'+id+'"]');
@@ -95,8 +95,12 @@ try{
  // Hash navigation renders asynchronously. Wait for the library itself before
  // counting cards; the assertion still requires exactly one SDS600 entry.
  await page.waitForFunction(()=>location.hash==="" && document.body.dataset.surface==="library");
- await visible('.pack-card[data-id="sds600-training"]');
- assert.equal(await page.locator('.pack-card[data-id^="sds600"]').count(),1);
+ await visible('.subject-card[data-library="folder"][data-id="sds600-study-materials"]');
+ assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),1);
+ assert.equal(await page.locator('[data-id="regression"]').count(),0,"Sample course must not be a separate homepage entry");
+ assert.equal(await page.getByRole("heading",{name:"Your subject folders",exact:true}).count(),1);
+ assert.equal(await page.getByRole("heading",{name:"Offline study packs",exact:true}).count(),0);
+ await page.screenshot({path:resolve(report,"subject-folders-home.png"),fullPage:true});
  await room("sds600-training");
  await roadmap();
  for(let i=0;i<14;i++){
