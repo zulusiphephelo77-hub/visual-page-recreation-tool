@@ -92,6 +92,10 @@ try{
  await step("One SDS600 folder, mandatory MCQs and local marks",async()=>{
  await page.setViewportSize({width:1440,height:1000});
  await click('[data-library="home"]');
+ // Hash navigation renders asynchronously. Wait for the library itself before
+ // counting cards; the assertion still requires exactly one SDS600 entry.
+ await page.waitForFunction(()=>location.hash==="" && document.body.dataset.surface==="library");
+ await visible('.pack-card[data-id="sds600-training"]');
  assert.equal(await page.locator('.pack-card[data-id^="sds600"]').count(),1);
  await room("sds600-training");
  await roadmap();
