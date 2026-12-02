@@ -29,6 +29,12 @@ export const DEMO_STAFF = [
 
 export const DEMO_PATIENT = { cell: "0820000001", pin: "1234" };
 
+export type AccountKind = "patient" | "staff" | "other";
+
+export function accountDestination(kind: AccountKind): "/patient" | "/dashboard" {
+  return kind === "patient" ? "/patient" : "/dashboard";
+}
+
 export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
   const r = (d: number) => (d * Math.PI) / 180;
   const dLat = r(b.lat - a.lat);
