@@ -25,10 +25,28 @@ const freshCatalog = () => ({
 });
 const sdsFolderId = "sds600-study-materials";
 const isSDSRoom = id => typeof id === "string" && (id === "sds600" || id.startsWith("sds600-"));
-const scopeTitle = () => room?.name || "My library";
+const packSubject = pack => pack.subject || pack.name || "Imported subject";
+const subjectKey = value => String(value || "").toLowerCase()
+  .replace(/\b(?:previous\s+)?(?:course\s+)?(?:revision|version)\s+v?\d+\b/g, " ")
+  .replace(/\bv\d+\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+function workspaceFolderId() {
+  if (room?.kind === "folder") return room.id;
+  if (room?.kind === "pack" && isSDSRoom(room.id)) return sdsFolderId;
+  if (room?.kind === "pack" && catalog.packs.some(p => p.id === room.id)) return room.id;
+  return "";
+}
+function editableFolder() {
+  const id = workspaceFolderId();
+  if (!id) return null;
+  return catalog.folders.find(f => f.id === id) || catalog.packs.find(p => p.id === id) || null;
+}
+const scopeTitle = () => {
+  if (room?.kind === "pack" && isSDSRoom(room.id))
+    return catalog.folders.find(f => f.id === sdsFolderId)?.name || room.name || "SDS600 · Statistics for Data Science";
+  return room?.name || "My library";
+};
 const visibleFiles = () => room?.kind === "doc" ? catalog.files.filter(f => f.id === room.id) :
-  room?.kind === "folder" ? catalog.files.filter(f => f.folder === room.id) :
-  room?.kind === "pack" && isSDSRoom(room.id) ? catalog.files.filter(f => f.folder === sdsFolderId) : [];
+  workspaceFolderId() ? catalog.files.filter(f => f.folder === workspaceFolderId()) : [];
 
 function catalogSave() {
   localStorage.setItem(catalogKey, JSON.stringify(catalog));
@@ -40,8 +58,9 @@ function localButton(id, label, cls = "alt", extra = "", symbol = "") {
 }
 
 function folderOptions(chosen, lead = "Keep separate") {
-  return '<option value="">' + esc(lead) + '</option>' + catalog.folders.map(f => '<option value="' + esc(f.id) +
-    '" ' + (f.id === chosen ? "selected" : "") + '>' + esc(f.name) + '</option>').join("");
+  const folders = [...catalog.folders, ...catalog.packs.filter(p => !catalog.folders.some(f => f.id === p.id))];
+  return '<option value="">' + esc(lead) + '</option>' + folders.map(f => '<option value="' + esc(f.id) +
+    '" ' + (f.id === chosen ? "selected" : "") + '>' + esc(f.name || packSubject(f)) + '</option>').join("");
 }
 
 function migrateLibrary() {
@@ -168,7 +187,9 @@ function syncLocation() {
   } : null;
   area = room ? "workspace" : "library";
   if (room) state.files = visibleFiles();
-  tab = ["chat", "teach", "documents", "assessment", "results"].includes(p.get("tab")) ? p.get("tab") : "chat";
+  const requestedTab = p.get("tab");
+  tab = ["overview", "chat", "documents", "roadmap", "teach", "assessment", "assessments", "results",
+    "mock-exams", "revision"].includes(requestedTab) ? requestedTab : "overview";
   if (changed) {
     problem = "";
     retry = null;
@@ -190,10 +211,12 @@ function syncLocation() {
     }
   }
   if (room?.kind === "pack") initPack();
-  if (room && tab === "assessment" && state.view !== "test" && state.tests[activeKey()]) state.view = "test";
+  if (room && ["assessment", "assessments"].includes(tab) && state.view !== "test" && state.tests[activeKey()]) state.view = "test";
   if (room && tab === "results" && resultList().length) state.view = "results";
-  if (room && tab === "teach" && ["results", "test"].includes(state.view)) state.view = state.lessons[activeKey()] ?
+  if (room && tab === "roadmap") state.view = "roadmap";
+  if (room && ["teach", "roadmap"].includes(tab) && ["results", "test"].includes(state.view)) state.view = state.lessons[activeKey()] ?
     "lesson" : state.plan ? "roadmap" : "materials";
+  if (room && tab === "teach" && state.view === "roadmap" && state.lessons[activeKey()]) state.view = "lesson";
   if (changed) hydrateDrafts();
   render();
   const selected = visibleFiles()[readerIndex];
@@ -308,7 +331,8 @@ async function addFiles(files, folder) {
 }
 
 function groupForm() {
-  return '<form id="folder-form" class="compact-form"><label for="folder-name">Folder name</label><input id="folder-name" maxlength="100" required placeholder="e.g. Statistics for Data Science"><button class="btn primary">Create folder</button></form>';
+  const folder = arguments[0];
+  return '<form id="folder-form" class="compact-form" data-folder-id="' + esc(folder?.id || '') + '"><label for="folder-name">Subject name</label><input id="folder-name" maxlength="100" required placeholder="e.g. Statistics for Data Science" value="' + esc(folder?.name || '') + '"><button class="btn primary">' + (folder ? 'Save name' : 'Create subject folder') + '</button></form>';
 }
 
 function docCard(f) {
@@ -336,16 +360,27 @@ function renderCollection() {
 // Subject folders are the primary entry points. Route the built-in subject
 // to its existing pack namespace so prior answers and history remain intact.
 function renderSubjectFolders() {
-  const folders=[{id:sdsFolderId,name:"SDS600 · Statistics for Data Science"},...catalog.folders.filter(f=>f.id!==sdsFolderId)];
+  const sdsFolder = catalog.folders.find(f => f.id === sdsFolderId) || {id:sdsFolderId,name:"SDS600 · Statistics for Data Science"};
+  const folders=[sdsFolder,...catalog.folders.filter(f=>f.id!==sdsFolderId)];
+  const seen = new Set(folders.map(f => subjectKey(f.name)));
+  const packs = [];
+  for (const pack of catalog.packs) {
+    const key = subjectKey(packSubject(pack));
+    const isSDS = /sds\s*600/i.test(packSubject(pack)) || /sds600/i.test(pack.id);
+    if (!isSDS && key && !seen.has(key)) {
+      seen.add(key);
+      packs.push(pack);
+    }
+  }
   return '<div class="doc-grid" aria-label="Subject folders">'+folders.map(f=>
     '<button class="folder-card subject-card" data-library="folder" data-id="'+esc(f.id)+'">'+icon("folder")+
     '<strong>'+esc(f.name)+'</strong><span>'+ (f.id===sdsFolderId?
       '14 lessons · 114 theory MCQs · 2 mock exams · '+catalog.files.filter(d=>d.folder===f.id).length+' documents':
       catalog.files.filter(d=>d.folder===f.id).length+' documents')+'</span></button>'
-  ).join("")+catalog.packs.map(p=>'<button class="folder-card subject-card" data-library="pack" data-id="'+esc(p.id)+'">'+icon("folder")+'<strong>'+esc(p.name)+'</strong><span>Imported study workspace</span></button>').join("")+'</div>';
+  ).join("")+packs.map(p=>'<button class="folder-card subject-card" data-library="pack" data-id="'+esc(p.id)+'">'+icon("folder")+'<strong>'+esc(packSubject(p))+'</strong><span>Imported subject workspace</span></button>').join("")+'</div>';
 }
 function renderLibrary() {
-  return '<div class="library-page"><div class="library-intro"><h1>My learning library</h1><p>Choose a subject to open its lessons, documents, assessments and results in one workspace.</p></div>'+
+  return '<div class="library-page"><div class="library-intro"><h1>My Learning Library</h1><p>Choose a subject to open its lessons, documents, assessments and results in one workspace.</p></div>'+
     '<section class="upload-zone" id="drop"><span class="upload-symbol">'+icon("upload")+'</span><h2>Add learning materials</h2><p>Choose the subject folder for your documents.</p><div class="upload-target"><label for="destination">Add to</label><select class="sel" id="destination">'+
     folderOptions(filterFolder, "Choose a subject folder or keep separate")+'</select></div><label class="btn primary upload-label">'+icon("upload")+'Choose files<input id="library-upload" class="sr" type="file" multiple accept="'+accepts+'"></label><span class="file-help">PDF, Word, PowerPoint, Excel, images, text and code</span>'+
     localButton("paste","Paste text","linkbtn")+'</section>'+
@@ -357,23 +392,98 @@ function renderLibrary() {
 function sdsFolderNav() {
   if (room?.kind !== "pack" || (!isSDSRoom(room.id) && room.id!=="regression")) return "";
   const link=(id,label)=>localButton("pack",label,room.id===id?"primary":"alt",'data-id="'+id+'"');
+  const importedVersions = catalog.packs.filter(p => /sds\s*600/i.test(packSubject(p)) || /sds600/i.test(p.id));
   return '<section class="panel" aria-label="SDS600 study folder"><div class="section-label">SDS600 · Study folder</div><div class="actions">'+
     link("sds600-training","Lessons & training")+link("sds600-mode-mcq","MCQ quick revision")+
     '</div><details><summary>Previous assessments & saved answers</summary><div class="actions">'+
     link("sds600-v2","Previous revision v2")+link("sds600","Original v1")+
     link("sds600-mode-math","Previous mathematics mode")+link("sds600-mode-python","Previous Python mode")+link("regression","Linear regression sample (archive)")+
+    importedVersions.map(p=>localButton("pack",p.name || packSubject(p),"alt",'data-id="'+esc(p.id)+'"')).join("")+
     '</div><p class="caption">Archived rooms retain their original questions, answers and results.</p></details></section>';
 }
+function previousPackVersions() {
+  if (!room || room.kind === "doc") return "";
+  const current = catalog.packs.find(p => p.id === room.id);
+  const key = subjectKey(current ? packSubject(current) : scopeTitle());
+  if (!key) return "";
+  const versions = catalog.packs.filter(p => p.id !== current?.id && subjectKey(packSubject(p)) === key);
+  if (!versions.length) return "";
+  return '<details class="panel"><summary>Previous course versions</summary><div class="actions">' +
+    versions.map(p => localButton("pack", p.name || packSubject(p), "alt", 'data-id="' + esc(p.id) + '"')).join("") +
+    '</div></details>';
+}
 function roomNavigation() {
+  const folder = editableFolder();
   return '<div class="room-head">' + localButton("home", "Library", "linkbtn", "", "back") + '<h1>' + esc(
-    scopeTitle()) + '</h1></div>' + sdsFolderNav() + '<nav aria-label="Workspace tabs" class="room-tabs">' + [
+    scopeTitle()) + '</h1>' + (folder ? localButton("renamefolder", "Rename folder", "linkbtn", 'data-id="' + esc(folder.id) + '"') : '') + '</div>' + sdsFolderNav() + previousPackVersions() + '<nav aria-label="Workspace tabs" class="room-tabs">' + [
+    ["overview", "Overview"],
     ["chat", "Chat"],
     ["documents", "Documents"],
+    ["roadmap", "Roadmap"],
     ["teach", "Teach"],
-    ["assessment", "Assessment"],
-    ["results", "Results"]
+    ["assessments", "Assessments"],
+    ["results", "Results"],
+    ["mock-exams", "Mock Exams"],
+    ["revision", "Revision"]
   ].map(([id, name]) => '<button data-library="tab" data-id="' + id + '" ' + (tab === id ? 'aria-current="page"' :
     "") + '>' + esc(name) + '</button>').join("") + '</nav>';
+}
+
+function renderOverview() {
+  const files = visibleFiles();
+  const lessons = state.plan?.lessons?.length || 0;
+  const attempts = resultList().length;
+  const summary = '<div class="tally">' + files.length + '<small> documents</small></div><div class="tally">' +
+    lessons + '<small> lessons</small></div><div class="tally">' + attempts + '<small> marked results</small></div>';
+  const next = state.plan ? localButton("tab", "Continue studying", "primary", 'data-id="teach"', "arrow") :
+    localButton("tab", "Build a study roadmap", "primary", 'data-id="roadmap"', "map");
+  return '<div class="library-page"><div class="library-intro"><p class="section-label">Subject workspace</p><h2>' +
+    esc(scopeTitle()) + '</h2><p>' + (state.plan ? 'Your lessons, assessments, documents, and results stay together here.' :
+      'Add course materials, then build a roadmap for this subject.') + '</p><div class="actions">' + next +
+      localButton("tab", "Open documents", "alt", 'data-id="documents"', "files") + '</div></div>' +
+    panel("Workspace overview", summary + (state.plan ? '<p class="caption">' + esc(state.plan.format || "Study roadmap ready") + '</p>' :
+      '<p class="caption">No roadmap has been saved for this subject yet.</p>')) + '</div>';
+}
+
+function renderDocuments() {
+  const folderId = workspaceFolderId();
+  let upload = "";
+  if (folderId) {
+    const sds = room.kind === "pack" && isSDSRoom(room.id);
+    upload = '<section class="panel"><h2>Subject documents</h2><p>Add or move learning materials within this subject folder.</p><label class="btn primary upload-label">' +
+      icon("upload") + 'Add documents<input id="' + (sds ? 'sds-upload' : 'folder-upload') + '" class="sr" type="file" multiple accept="' + accepts + '"></label></section>';
+  }
+  return upload + readerPanel();
+}
+
+function renderMockExams() {
+  if (!state.plan) return hero("Mock Exams", "Prepare for an exam") + panel("Start with a roadmap",
+    '<p>Add this subject’s learning materials and generate a roadmap before opening a mock exam.</p>' +
+    localButton("tab", "Open roadmap", "primary", 'data-id="roadmap"', "map"));
+  const mocks = state.plan.mocks || [];
+  if (!mocks.length) return hero("Mock Exams", "No mock exams yet") + panel("Course materials",
+    '<p>Generate a course plan from this subject’s documents to see its mock examinations here.</p>' +
+    localButton("tab", "Open roadmap", "primary", 'data-id="roadmap"', "map"));
+  return hero("Mock Exams", state.plan.subject || scopeTitle(), "Choose a saved mock examination.") +
+    panel("Available exams", mocks.map((mock, index) => '<div class="road"><span class="number">' +
+      icon("list") + '</span><div><b>' + esc(mock.title || ("Mock exam " + (index + 1))) + '</b><p>' +
+      (mock.questions ? total(mock) + " marks" : "Full course scope") + '</p></div>' +
+      localButton("mock-paper", "Open exam", "alt", 'data-index="' + index + '"') + '</div>').join(""));
+}
+
+function renderRevision() {
+  const priorities = [...new Set(resultList().flatMap(result => [...(result.priorities || []), ...(result.weaknesses || [])]))];
+  const lessons = Object.entries(state.lessons || {}).filter(([key, lesson]) => /^lesson-\d+$/.test(key) && lesson);
+  const priorityList = priorities.length ? '<ul class="list">' + priorities.map(item => '<li>' + esc(item) + '</li>').join("") + '</ul>' :
+    '<p class="caption">Complete an assessment to build a revision list from your results.</p>';
+  const lessonRows = lessons.map(([key, lesson]) => {
+    const index = Number(key.slice("lesson-".length));
+    return '<div class="road"><span class="number">' + String(index + 1).padStart(2, "0") +
+      '</span><div><b>' + esc(lesson.title) + '</b><p>Saved lesson</p></div><button class="btn alt" data-action="openlesson" data-i="' + index + '">Review lesson</button></div>';
+  }).join("");
+  return hero("Revision", "Review what you’ve learned", "Use your saved results and lessons to focus your next study session.") +
+    panel("Revision priorities", priorityList) + (lessonRows ? panel("Saved lessons", lessonRows) : "") +
+    localButton("tab", "View results", "alt", 'data-id="results"', "chart");
 }
 
 function readerPanel() {
