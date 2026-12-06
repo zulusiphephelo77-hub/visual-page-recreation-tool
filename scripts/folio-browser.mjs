@@ -99,6 +99,7 @@ try{
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),1);
  assert.equal(await page.locator('[data-id="regression"]').count(),0,"Sample course must not be a separate homepage entry");
  assert.equal(await page.getByRole("heading",{name:"Your subject folders",exact:true}).count(),1);
+ assert.equal(await page.getByRole("heading",{name:"My Learning Library",exact:true}).count(),1);
  assert.equal(await page.getByRole("heading",{name:"Offline study packs",exact:true}).count(),0);
  await page.screenshot({path:resolve(report,"subject-folders-home.png"),fullPage:true});
  await room("sds600-training");
@@ -124,6 +125,32 @@ try{
  await visible('.reader-name');
  await click('[data-library="pack"][data-id="sds600-mode-mcq"]');
  await click('[data-library="tab"][data-id="documents"]');await visible('.reader-name');assert.match(await page.locator('.reader-name').innerText(),/SDS600 test note/);
+ });
+ await step("Create, rename, upload to, and reopen an independent subject folder",async()=>{
+  await click('[data-library="home"]');
+  await page.waitForFunction(()=>location.hash==="" && document.body.dataset.surface==="library");
+  await click('[data-library="newfolder"]');await visible('#folder-name');
+  await page.locator('#folder-name').fill('Browser acceptance subject');
+  await click('#folder-form button');
+  await page.waitForFunction(()=>new URLSearchParams(location.hash.slice(1)).get('kind')==='folder');
+  const params=()=>new URLSearchParams(location.hash.slice(1));
+  const folderId=params().get('id');
+  assert.ok(folderId);
+  assert.equal(await page.locator('.room-head h1').innerText(),'Browser acceptance subject');
+  assert.deepEqual(await page.locator('.room-tabs button').allTextContents(),['Overview','Chat','Documents','Roadmap','Teach','Assessments','Results','Mock Exams','Revision']);
+  await click('[data-library="renamefolder"]');await visible('#folder-name');
+  await page.locator('#folder-name').fill('Renamed acceptance subject');
+  await click('#folder-form button');
+  assert.equal(params().get('id'),folderId,'Renaming must preserve the stable subject identifier');
+  assert.equal(await page.locator('.room-head h1').innerText(),'Renamed acceptance subject');
+  await click('[data-library="tab"][data-id="documents"]');await visible('#folder-upload');
+  await page.locator('#folder-upload').setInputFiles({name:'subject source.txt',mimeType:'text/plain',buffer:Buffer.from('A subject-specific source note.')});
+  await visible('.reader-name');assert.match(await page.locator('.reader-name').innerText(),/subject source/);
+  await page.reload();await visible('.reader-name');assert.match(await page.locator('.reader-name').innerText(),/subject source/);
+  assert.equal(params().get('id'),folderId);
+  await click('[data-library="home"]');
+  await page.waitForFunction(()=>location.hash==="" && document.body.dataset.surface==="library");
+  assert.equal(await page.locator('.subject-card[data-id="'+folderId+'"]').count(),1);
  });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}

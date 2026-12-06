@@ -330,8 +330,7 @@ async function addFiles(files, folder) {
   });
 }
 
-function groupForm() {
-  const folder = arguments[0];
+function groupForm(folder = null) {
   return '<form id="folder-form" class="compact-form" data-folder-id="' + esc(folder?.id || '') + '"><label for="folder-name">Subject name</label><input id="folder-name" maxlength="100" required placeholder="e.g. Statistics for Data Science" value="' + esc(folder?.name || '') + '"><button class="btn primary">' + (folder ? 'Save name' : 'Create subject folder') + '</button></form>';
 }
 
@@ -425,8 +424,9 @@ function roomNavigation() {
     ["results", "Results"],
     ["mock-exams", "Mock Exams"],
     ["revision", "Revision"]
-  ].map(([id, name]) => '<button data-library="tab" data-id="' + id + '" ' + (tab === id ? 'aria-current="page"' :
-    "") + '>' + esc(name) + '</button>').join("") + '</nav>';
+  ].map(([id, name]) => '<button data-library="tab" data-id="' + id + '" ' +
+    ((tab === id || (id === "assessments" && tab === "assessment")) ? 'aria-current="page"' : "") + '>' +
+    esc(name) + '</button>').join("") + '</nav>';
 }
 
 function renderOverview() {
@@ -570,12 +570,15 @@ function render() {
   document.body.dataset.surface = area === "library" ? "library" : tab;
   let body;
   if (!room) body = renderLibrary();
+  else if (tab === "overview") body = renderOverview();
   else if (tab === "chat") body = renderChat();
-  else if (tab === "documents") body = (room.kind==="pack" && isSDSRoom(room.id) ?
-    '<section class="panel"><h2>Shared SDS600 documents</h2><p>Upload your statistics guide, practice papers, memoranda and notes here. They stay in this folder across SDS600 modes.</p><label class="btn primary upload-label">Add SDS600 documents<input id="sds-upload" class="sr" type="file" multiple accept="'+accepts+'"></label></section>' : "") + readerPanel();
+  else if (tab === "documents") body = renderDocuments();
+  else if (tab === "roadmap" || tab === "teach") body = renderTeaching();
   else if (tab === "results") body = historyView();
-  else if (tab === "assessment") body = assessmentView();
-  else body = renderTeaching();
+  else if (["assessment", "assessments"].includes(tab)) body = assessmentView();
+  else if (tab === "mock-exams") body = renderMockExams();
+  else if (tab === "revision") body = renderRevision();
+  else body = renderOverview();
   $("#main").innerHTML = (room ? roomNavigation() : "") + status + body;
   if (busy) $("#main").querySelectorAll("button,input,select,textarea").forEach(el => el.disabled = true);
   updateProgress();
@@ -612,8 +615,13 @@ async function libraryAction(el) {
       render();
       break;
     case "newfolder":
-      modal("New folder", groupForm());
+      modal("New subject folder", groupForm());
       break;
+    case "renamefolder": {
+      const target = catalog.folders.find(f => f.id === id) || catalog.packs.find(p => p.id === id);
+      if (target) modal("Rename subject folder", groupForm(target));
+      break;
+    }
     case "paste":
       modal("Paste study material",
         '<form class="compact-form" id="paste-form"><label for="paste-title">Document name</label><input id="paste-title" required maxlength="100"><label for="paste-body">Text</label><textarea id="paste-body" class="answer" rows="8" required></textarea><button class="btn primary">Save document</button></form>'
@@ -675,6 +683,7 @@ document.addEventListener("change", e => {
   const el = e.target;
   if (el.id === "library-upload") addFiles(el.files, $("#destination").value).catch(report);
   if (el.id === "sds-upload") addFiles(el.files, sdsFolderId).catch(report);
+  if (el.id === "folder-upload") addFiles(el.files, workspaceFolderId()).catch(report);
   if (el.dataset.move) {
     const f = catalog.files.find(d => d.id === el.dataset.move);
     if (f) {
@@ -706,26 +715,47 @@ document.addEventListener("submit", e => {
   if (f.id === "folder-form") {
     const name = $("#folder-name").value.trim();
     if (!name) return;
-    if (catalog.folders.some(x => x.name.toLowerCase() === name.toLowerCase())) {
-      toast("That folder already exists.");
+    const folderId = f.dataset.folderId;
+    const duplicate = [...catalog.folders, ...catalog.packs].some(x => x.id !== folderId &&
+      subjectKey(x.name || packSubject(x)) === subjectKey(name));
+    if (duplicate) {
+      toast("A subject folder with that name already exists.");
       return;
     }
-    const id = uid();
-    catalog.folders.push({
-      id,
-      name
-    });
+    if (folderId) {
+      const target = catalog.folders.find(x => x.id === folderId) || catalog.packs.find(x => x.id === folderId);
+      if (!target) {
+        toast("That subject folder could not be found.");
+        return;
+      }
+      const prior = target.name;
+      target.name = name;
+      try {
+        catalogSave();
+      } catch (err) {
+        target.name = prior;
+        report(err);
+        return;
+      }
+      $("#drawer").close();
+      syncLocation();
+      toast("Subject folder renamed.");
+      return;
+    }
+    let id = uid();
+    while (catalog.folders.some(x => x.id === id) || catalog.packs.some(x => x.id === id)) id = uid();
+    const folder = { id, name };
+    catalog.folders.push(folder);
     try {
       catalogSave();
-      filterFolder = id;
     } catch (err) {
       catalog.folders.pop();
       report(err);
       return;
     }
     $("#drawer").close();
-    render();
-    toast("Folder created.");
+    navigate("folder", id, "overview");
+    toast("Subject folder created.");
     return;
   }
   const file = new File([$("#paste-body").value], $("#paste-title").value.trim() + ".txt", {

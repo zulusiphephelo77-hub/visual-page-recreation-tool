@@ -12,8 +12,11 @@ export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "Folio · Interactive exam tutor" },
-      { name: "description", content: "Turn learning materials into lessons, practise exam questions, and get feedback on your answers." },
+      { name: "description", content: "Organize learning by subject, study from your materials, practise exam questions, and review your results." },
       { property: "og:title", content: "Folio · Interactive exam tutor" },
+      { property: "og:description", content: "Organize learning by subject, study from your materials, practise exam questions, and review your results." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: TutorWorkspace,
