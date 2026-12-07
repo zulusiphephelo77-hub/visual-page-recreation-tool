@@ -294,6 +294,50 @@ try{
   assert.equal(await page.evaluate(async id=>(await Materials.get(id)).units[0].text,id),"Recover this source exactly.");
   assert.deepEqual(await page.evaluate(()=>catalog.files.map(f=>f.id)),[...before,id]);
  });
+
+ await step("Study pack catalog failure, retry, load recovery and assessment reload",async()=>{
+  await click('[data-library="home"]');
+  await page.waitForFunction(()=>location.hash==="" && document.body.dataset.surface==="library");
+  const before=await page.evaluate(()=>catalog.packs.map(p=>p.id));
+  await page.evaluate(()=>{
+    const originalSave=catalogSave,originalAdd=Materials.add,originalGet=Materials.get;
+    window.packImportIds=[];
+    Materials.add=async record=>{if(record.id.startsWith("pack/"))window.packImportIds.push(record.id);return originalAdd(record);};
+    let failCommit=true,failLoad=true;
+    catalogSave=()=>{if(failCommit){failCommit=false;throw Error("Injected pack catalog quota");}return originalSave();};
+    Materials.get=async id=>{if(id.startsWith("pack/")&&failLoad){failLoad=false;throw Error("Injected pack read failure");}return originalGet(id);};
+  });
+  function exampleImportedPack(){
+ const q={id:"q1",type:"single",prompt:"Choose the correct value",options:["A","B","C","D"],correct:"A",marks:2,model:"A is correct."};
+ return {schema:"folio-pack-v1",subject:"Import acceptance subject",format:"Training",training:true,
+  lessons:[{id:"l1",title:"First imported lesson",topics:["Example"],refs:[],sections:[{title:"Example",text:"Choose A."}],questions:[q]}],
+  mocks:[{id:"m1",title:"Mock paper",questions:[q]}]};
+}
+  await page.locator("#import-pack").setInputFiles({name:"example-pack.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(exampleImportedPack()))});
+  await page.getByRole("alert").filter({hasText:"Injected pack catalog quota"}).waitFor();
+  const key=await page.evaluate(()=>window.packImportIds[0]);
+  assert.ok(key);
+  assert.deepEqual(await page.evaluate(()=>catalog.packs.map(p=>p.id)),before);
+  // Use native IDB through the unmodified read path after the injected read failure is consumed on load.
+  await click('[data-action="retry"]');
+  await page.getByRole("alert").filter({hasText:"Injected pack read failure"}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.packImportIds),[key,key]);
+  assert.deepEqual(await page.evaluate(()=>catalog.packs.map(p=>p.id)),[...before,key.slice(5)]);
+  await click('[data-library="retry-pack"]');
+  await visible('[data-action="openlesson"]');
+  await page.waitForFunction(()=>historyOwner?.workspace===state && historyLoad!==null);
+  await click('[data-action="openlesson"][data-i="0"]');
+  await click('[data-action="starttest"]');
+  await visible('input[type=radio][data-key]');
+  await page.locator('fieldset.choices').first().locator('input').first().check();
+  await click('[data-action="submit"]');await visible("#attempt-picker");
+  const at=JSON.parse(await download('[data-library="export-attempt"]'));
+  assert.equal(at.result.earned,2);assert.equal(at.result.max,2);
+  await page.reload();await visible("#attempt-picker");
+  const restored=JSON.parse(await download('[data-library="export-attempt"]'));
+  assert.equal(restored.id,at.id);assert.deepEqual(restored.answers,at.answers);
+  assert.equal(restored.result.earned,2);
+ });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
 finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests},null,2));await browser.close();}

@@ -683,20 +683,58 @@ function schemaPack(x) {
   }
   return x;
 }
+async function registerPackImport(item,owner) {
+  requireUploadCatalog(owner,"");
+  const {id}=item;
+  if (owner.packs.some(p=>p.id===id) || owner.folders.some(f=>f.id===id))
+    throw Error("Study pack ID already exists. Choose the file again.");
+  if (!item.pack) {
+    item.pack=schemaPack(JSON.parse(await item.file.text()));
+    item.meta={id,name:item.pack.subject};
+  }
+  requireUploadCatalog(owner,"");
+  const key="pack/"+id;
+  if (!item.stored) {
+    await Materials.add({id:key,pack:item.pack});
+    item.stored=true;
+  }
+  try {
+    requireUploadCatalog(owner,"");
+    if (owner.packs.some(p=>p.id===id) || owner.folders.some(f=>f.id===id))
+      throw Error("Study pack ID already exists.");
+    owner.packs.push(item.meta);
+    try {catalogSave();}
+    catch(error) {
+      const index=owner.packs.indexOf(item.meta);
+      if(index!==-1) owner.packs.splice(index,1);
+      throw error;
+    }
+  } catch(error) {
+    if (catalog===owner && !catalogRestoreError &&
+        !owner.packs.some(p=>p.id===id) && !owner.folders.some(f=>f.id===id)) {
+      try {
+        await Materials.remove(key);
+        item.stored=false;
+      } catch(cleanupError) {
+        throw Error("Could not register the study pack; rollback also failed. Retry to register the same stored pack. "+
+          errorText(error)+" ("+errorText(cleanupError)+")");
+      }
+    }
+    throw Error("Could not register the study pack. Retry this import. "+errorText(error));
+  }
+}
 async function importPack(file) {
-  if (!file) return;
-  const pack = schemaPack(JSON.parse(await file.text())),
-    id = uid();
-  await Materials.put({
-    id: "pack/" + id,
-    pack
+  if (!file || busy || catalogRestoreError || workspaceRecoveryActive()) return;
+  const owner=catalog, originHash=location.hash;
+  const item={id:uid(),file,pack:null,meta:null,stored:false};
+  return run("Importing your study pack…",async()=>{
+    await registerPackImport(item,owner);
+    // navigate() is intentionally locked during run(). Publish the route
+    // only after successful registration and respect browser navigation.
+    if (location.hash===originHash)
+      location.hash=new URLSearchParams({kind:"pack",id:item.id,tab:"teach"}).toString();
+    toast("Study pack imported.");
   });
-  catalog.packs.push({
-    id,
-    name: pack.subject
-  });
-  catalogSave();
-  navigate("pack", id, "teach");
 }
 
 function visualSection(s) {

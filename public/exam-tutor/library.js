@@ -17,6 +17,7 @@ let readerIndex = 0,
   readToken = 0,
   pack = null,
   signature = "";
+let packLoad=null;
 const freshCatalog = () => ({
   files: [],
   folders: [],
@@ -201,6 +202,7 @@ function syncLocation(options={}) {
     readToken++;
     clearPreview();
     pack = null;
+    packLoad = null;
     readerIndex = 0;
     if (sessionKey) save();
     const original=recovering ? workspaceRestoreError : null;
@@ -249,16 +251,7 @@ function syncLocation(options={}) {
   if (room?.kind === "pack" && !pack) {
     if (state.plan?.offline) pack = state.plan;
     else {
-      render();
-      const k = sessionKey;
-      Materials.get("pack/" + id).then(record => {
-        if (k === sessionKey) {
-          pack = record?.pack;
-          if (!pack) throw Error("The imported study pack could not be found.");
-          initPack();
-          render();
-        }
-      }).catch(report);
+      loadImportedPack(id);
       return;
     }
   }
@@ -276,6 +269,38 @@ function syncLocation(options={}) {
     loadReader(selected);
 }
 
+// A read belongs to one exact workspace visit. Repeated hash updates
+// cannot create duplicate reads or publish another visit's result/error.
+function loadImportedPack(id) {
+  if (packLoad?.workspace===state && packLoad.scope===sessionKey && packLoad.id===id) {
+    render();
+    return packLoad.promise;
+  }
+  const request={workspace:state,scope:sessionKey,id,error:null,promise:null};
+  packLoad=request;
+  const owns=()=>packLoad===request && state===request.workspace &&
+    sessionKey===request.scope && room?.kind==="pack" && room.id===id &&
+    !catalogRestoreError && !workspaceRecoveryActive();
+  request.promise=Promise.resolve().then(()=>Materials.get("pack/"+id)).then(record=>{
+    if (!owns()) return false;
+    if (!record?.pack || record.id!=="pack/"+id) throw Error("The imported study pack could not be found.");
+    const validated=schemaPack(record.pack);
+    pack=validated;
+    initPack();
+    hydrateDrafts();
+    packLoad=null;
+    syncLocation();
+    return true;
+  }).catch(error=>{
+    if (owns()) {
+      request.error=errorText(error);
+      render();
+    }
+    return false;
+  });
+  render();
+  return request.promise;
+}
 function initPack() {
   if (workspaceRecoveryActive() || !pack || state.plan) return;
   state.plan = {
@@ -676,6 +701,18 @@ function render() {
     updateSaved();
     return;
   }
+  if (packLoad && !pack && packLoad.workspace===state && packLoad.scope===sessionKey) {
+    const failed=packLoad.error!==null;
+    document.body.dataset.surface=failed?"pack-recovery":"pack-loading";
+    $("#main").innerHTML=hero("Study pack",scopeTitle(),
+      failed?"The study pack could not be loaded. Your saved records have not been deleted.":"Loading your saved study pack…")+
+      panel(failed?"Recover study pack":"Preparing your course",
+        (failed?'<p role="alert">'+esc(packLoad.error)+'</p>':'<p role="status">Reading course content from this device.</p>')+
+        '<div class="actions">'+(failed?localButton("retry-pack","Retry loading","primary"):"")+
+        localButton("home","Return to library")+'</div>');
+    updateSaved();
+    return;
+  }
   const status = (busy ? '<div class="busy" id="activity" role="status">' + esc(busy) + '</div>' : "") + (problem ?
     '<div class="error" role="alert">' + esc(problem) + (retry ?
       ' <button data-action="retry"><u>Retry</u></button>' : "") + '</div>' : "");
@@ -722,7 +759,15 @@ async function libraryAction(el) {
     return;
   }
   if (workspaceRecoveryActive() && !["home","retry-restore","export-unreadable-workspace"].includes(a)) return;
+  if (packLoad && !pack && packLoad.workspace===state && packLoad.scope===sessionKey &&
+      !["home","retry-pack"].includes(a)) return;
   switch (a) {
+    case "retry-pack":
+      if (packLoad?.error!==null && packLoad?.workspace===state && room?.kind==="pack") {
+        packLoad=null;
+        loadImportedPack(room.id);
+      }
+      break;
     case "retry-restore":
       if (workspaceRecoveryActive()) syncLocation({retryRestore:true});
       break;

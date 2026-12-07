@@ -597,3 +597,120 @@ test("upload ID collision cannot overwrite or delete a pre-existing source",asyn
  assert.equal(records.get("existing").blob,"keep me");
  assert.equal(events.some(e=>e[0]==="remove"),false);
 });
+
+function exampleImportedPack(){
+ const q={id:"q1",type:"single",prompt:"Choose the correct value",options:["A","B","C","D"],correct:"A",marks:2,model:"A is correct."};
+ return {schema:"folio-pack-v1",subject:"Import acceptance subject",format:"Training",training:true,
+  lessons:[{id:"l1",title:"First imported lesson",topics:["Example"],refs:[],sections:[{title:"Example",text:"Choose A."}],questions:[q]}],
+  mocks:[{id:"m1",title:"Mock paper",questions:[q]}]};
+}
+
+function packImportHarness(){
+ const records=new Map([["pack/existing",{id:"pack/existing",pack:exampleImportedPack()}]]);
+ const events=[],failures={catalog:false,add:false,remove:false};
+ const run=load({
+   localStorage:{getItem(){return null;},setItem(k){if(k==="folio.library.v2"&&failures.catalog)throw Error("Catalog quota");}},
+   Materials:{
+     add:async r=>{events.push(["add",r.id]);if(failures.add||records.has(r.id))throw Error("Insert failed");records.set(r.id,r);},
+     remove:async id=>{events.push(["remove",id]);if(failures.remove)throw Error("Cleanup failed");records.delete(id);},
+     get:async id=>records.get(id)
+   },
+   location:{hash:""},URLSearchParams,
+   document:{addEventListener(){},querySelector(){return null;}}
+ },true);
+ run(`catalog=freshCatalog();catalog.packs.push({id:'existing',name:'Existing'});
+ var raw=${JSON.stringify(JSON.stringify(exampleImportedPack()))};
+ var item={id:'new',file:{text:async()=>raw},pack:null,meta:null,stored:false};
+ render=()=>{};syncLocation=()=>{};save=()=>{};toast=()=>{};`);
+ return {run,records,events,failures};
+}
+test("invalid study pack import writes neither a blob nor metadata",async()=>{
+ const {run,records,events}=packImportHarness();
+ run("item.file={text:async()=>'{\"schema\":\"wrong\"}'}");
+ await assert.rejects(run("registerPackImport(item,catalog)"),/folio-pack-v1/);
+ assert.equal(records.size,1);
+ assert.equal(run("catalog.packs.length"),1);
+ assert.equal(events.length,0);
+});
+test("failed pack catalog registration rolls back and preserves the import identity",async()=>{
+ const {run,records,events,failures}=packImportHarness();
+ failures.catalog=true;
+ await assert.rejects(run("registerPackImport(item,catalog)"),/Could not register/);
+ assert.equal(records.has("pack/new"),false);
+ assert.equal(run("catalog.packs.length"),1);
+ failures.catalog=false;
+ await run("registerPackImport(item,catalog)");
+ assert.deepEqual(events,[["add","pack/new"],["remove","pack/new"],["add","pack/new"]]);
+ assert.equal(run("catalog.packs[1].id"),"new");
+ assert.equal(records.size,2);
+});
+test("failed pack rollback retains its exact blob for retry",async()=>{
+ const {run,records,events,failures}=packImportHarness();
+ failures.catalog=true;failures.remove=true;
+ await assert.rejects(run("registerPackImport(item,catalog)"),/rollback also failed/);
+ assert.equal(run("item.stored"),true);
+ const retained=records.get("pack/new");
+ failures.catalog=false;failures.remove=false;
+ await run("registerPackImport(item,catalog)");
+ assert.equal(records.get("pack/new"),retained);
+ assert.equal(events.filter(e=>e[0]==="add").length,1);
+ assert.equal(run("catalog.packs.length"),2);
+});
+test("pack ID collision never overwrites or removes the existing pack",async()=>{
+ const {run,records,events}=packImportHarness();
+ const existing=records.get("pack/existing");
+ run("item.id='existing'");
+ await assert.rejects(run("registerPackImport(item,catalog)"),/already exists/);
+ assert.equal(events.length,0);
+ run("catalog.packs=[]");
+ await assert.rejects(run("registerPackImport(item,catalog)"),/Insert failed/);
+ assert.equal(records.get("pack/existing"),existing);
+ assert.deepEqual(events,[["add","pack/existing"]]);
+});
+test("pack import retries retain their identity and route only after successful registration",async()=>{
+ const {run,records,events,failures}=packImportHarness();
+ failures.catalog=true;
+ await run("importPack(item.file)");
+ assert.equal(run("location.hash"),"");
+ assert.equal(run("catalog.packs.length"),1);
+ assert.match(run("problem"),/Catalog quota/);
+ failures.catalog=false;
+ await run("retry()");
+ const id=run("catalog.packs[1].id");
+ assert.equal(new URLSearchParams(run("location.hash")).get("id"),id);
+ assert.equal(records.has("pack/"+id),true);
+ assert.deepEqual(events,[["add","pack/"+id],["remove","pack/"+id],["add","pack/"+id]]);
+});
+test("imported pack reads deduplicate, ignore prior visits and hydrate only the current visit",async()=>{
+ const {run}=packImportHarness();
+ run(`var pending=[],hydrated=0;
+ Materials.get=id=>new Promise(resolve=>pending.push(resolve));
+ hydrateDrafts=()=>{hydrated++};
+ room={kind:'pack',id:'new',name:'New'};sessionKey='folio.room.pack.new';state=fresh();
+ var first=loadImportedPack('new');var duplicate=loadImportedPack('new');`);
+ assert.equal(run("first===duplicate"),true);
+ await Promise.resolve();await Promise.resolve();
+ run("var old=state;state=fresh();packLoad=null;var second=loadImportedPack('new')");
+ await Promise.resolve();await Promise.resolve();
+ run("pending[0]({id:'pack/new',pack:JSON.parse(raw)})");
+ assert.equal(await run("first"),false);
+ assert.equal(run("pack"),null);
+ assert.equal(run("hydrated"),0);
+ run("pending[1]({id:'pack/new',pack:JSON.parse(raw)})");
+ assert.equal(await run("second"),true);
+ assert.equal(run("state.plan.id"),"pack-new");
+ assert.equal(run("old.plan"),null);
+ assert.equal(run("hydrated"),1);
+});
+test("missing imported pack remains recoverable and cannot publish an empty course",async()=>{
+ const {run}=packImportHarness();
+ run("room={kind:'pack',id:'new',name:'New'};sessionKey='folio.room.pack.new';state=fresh();var hydrated=0;hydrateDrafts=()=>{hydrated++}");
+ assert.equal(await run("loadImportedPack('new')"),false);
+ assert.match(run("packLoad.error"),/could not be found/);
+ assert.equal(run("state.plan"),null);
+ assert.equal(run("hydrated"),0);
+ run("Materials.get=async()=>({id:'pack/new',pack:JSON.parse(raw)});packLoad=null");
+ assert.equal(await run("loadImportedPack('new')"),true);
+ assert.equal(run("state.plan.id"),"pack-new");
+ assert.equal(run("hydrated"),1);
+});
