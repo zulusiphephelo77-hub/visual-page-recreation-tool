@@ -338,3 +338,59 @@ test("retry cannot replace a previously unreadable catalog with an empty library
  assert.equal(run("catalogRestoreError.raw"),"{broken");
  assert.equal(writes.length,0);
 });
+
+test("marked summaries use submission time and immutable ID, not grading order",()=>{
+ const run=load();
+ run(`state.tests={'lesson-0':{id:'t'},'lesson-1':{id:'other'}};
+   var earlier={id:'a',time:10,k:'lesson-0',test:{id:'t'},result:{earned:1,time:10}};
+   var tied={...earlier,id:'z',result:{earned:3,time:10}};
+   var pending={...earlier,id:'pending',time:11,result:undefined};
+   var archived={...earlier,id:'archive',time:12,test:{id:'archived'},result:{earned:9,time:12}};
+   var other={id:'other',time:2,k:'lesson-1',test:{id:'other'},result:{earned:4,time:2}};
+   state.results['lesson-0']=earlier.result;
+   refreshLatestMarkedResults(state,[earlier,other,pending,archived,tied]);`);
+ assert.equal(run("state.results['lesson-0'].earned"),3);
+ assert.equal(run("state.results['lesson-1'].earned"),4);
+ run("refreshLatestMarkedResults(state,[tied,earlier])");
+ assert.equal(run("state.results['lesson-0'].earned"),3);
+ assert.equal(run("mergeAttemptHistory([earlier,tied],[])[0].id"),"z");
+ run("state.results['lesson-0']={earned:5,time:20};refreshLatestMarkedResults(state,[earlier,tied])");
+ assert.equal(run("state.results['lesson-0'].earned"),5);
+});
+test("feedback on a previous attempt cannot replace the latest marked retake",async()=>{
+ const records=[];
+ const run=load({localStorage:{setItem(){}},document:{addEventListener(){},querySelector(){return null;}},Materials:{put:async a=>records.push(a)}});
+ run(`change=()=>{};sessionKey='A';state.plan={id:'course',offline:true,lessons:[]};
+   var test={id:'t',title:'Test',questions:[{id:'q',marks:5,type:'short',prompt:'Question'}]};
+   state.tests={'lesson-0':test};
+   var first={id:'a',scope:'A',time:10,k:'lesson-0',test,answers:{q:'first'}};
+   var retaken={...first,id:'z',answers:{q:'retake'}};
+   var later={...first,id:'later',time:11,answers:{q:'later'}};
+   var insights={strengths:[],weaknesses:[],priorities:[],worked:''};
+   var row=n=>[{key:'q',earned:n,feedback:'feedback',model:'model'}];`);
+ await run("finishGrade(retaken,row(4),insights)");
+ await run("finishGrade(first,row(1),insights)");
+ assert.equal(run("state.results['lesson-0'].earned"),4);
+ assert.equal(run("state.results['lesson-0'].answers.q"),"retake");
+ assert.equal(run("state.selectedAttempt"),"a");
+ assert.equal(run("attemptRows.find(a=>a.id==='a').result.earned"),1);
+ await run("finishGrade(later,row(2),insights)");
+ await run("finishGrade(retaken,row(5),insights)");
+ assert.equal(run("state.results['lesson-0'].earned"),2);
+ assert.equal(run("state.results['lesson-0'].answers.q"),"later");
+ assert.equal(records.length,4);
+});
+test("hydration repairs a cached tied summary from persisted history",async()=>{
+ const testRecord={id:"t",title:"Test",questions:[]};
+ const records={
+   a:{id:"a",scope:"A",time:10,k:"lesson-0",test:testRecord,answers:{}},
+   z:{id:"z",scope:"A",time:10,k:"lesson-0",test:testRecord,answers:{}},
+   "grade/a":{result:{time:10,earned:1}},
+   "grade/z":{result:{time:10,earned:4}}
+ };
+ const run=load({localStorage:{getItem(){return null;}},Materials:{attemptKeys:async()=>["a","z"],get:async id=>records[id]}});
+ run("var tab='teach';sessionKey='A';state.tests={'lesson-0':{id:'t',questions:[]}};state.results={'lesson-0':{time:10,earned:1}}");
+ assert.equal(await run("hydrateDrafts()"),true);
+ assert.equal(run("state.results['lesson-0'].earned"),4);
+ assert.equal(run("attemptRows[0].id"),"z");
+});
