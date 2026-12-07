@@ -11,9 +11,13 @@ const Materials = (() => {
       req.onupgradeneeded = () => req.result.createObjectStore("sources", {
         keyPath: "id"
       });
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const database=req.result;
+        database.onversionchange=()=>{database.close();dbPromise=undefined;};
+        resolve(database);
+      };
       req.onerror = () => reject(new Error("Your browser could not open study storage."));
-    });
+    }).catch(error=>{dbPromise=undefined;throw error;});
     return dbPromise;
   }
   async function storage(mode, run) {

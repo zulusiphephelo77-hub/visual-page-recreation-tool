@@ -118,3 +118,36 @@ test("new generated theory must have four options, validated keys and explanatio
  assert.throws(()=>run("validateTrainingPart({...q,model:''})"),/explanation/);
  assert.throws(()=>run("validateTrainingPart({...q,type:'multi',correct:['B','B']})"),/key/);
 });
+
+test("history merge preserves live submissions and newer grades",()=>{
+ const run=load();
+ assert.deepEqual(JSON.parse(run(`JSON.stringify(mergeAttemptHistory([{id:'new',time:3},{id:'same',time:2,result:{earned:5}}],[{id:'same',time:2,result:{earned:1}},{id:'old',time:1}]).map(a=>[a.id,a.result?.earned??null]))`)),[["new",null],["same",5],["old",null]]);
+ assert.equal(run("belongsToCurrentAssessment({tests:{'lesson-0':{id:'new-course'}}},{k:'lesson-0',test:{id:'old-course'}})"),false);
+});
+test("returning to a room rejects history from its earlier visit",async()=>{
+ const waiting=[];
+ const run=load({Materials:{attemptKeys(){return new Promise(resolve=>waiting.push(resolve));},get(id){return Promise.resolve(id.startsWith('grade/')?null:{id,time:1,k:'lesson-0',test:{id:'t'}});}}});
+ run("var tab='teach';sessionKey='A';state=fresh();var first=hydrateDrafts();sessionKey='B';state=fresh();var second=hydrateDrafts();sessionKey='A';state=fresh();var third=hydrateDrafts()");
+ waiting[2](["recent"]);await run("third");
+ waiting[0](["stale"]);await run("first");
+ waiting[1](["other"]);await run("second");
+ assert.equal(run("attemptRows.map(a=>a.id).join(',')"),"recent");
+});
+test("replacing a course resets active progress but preserves original answers",async()=>{
+ const run=load({localStorage:{setItem(){}},document:{addEventListener(){},querySelector(){return null;}},Materials:{put:async()=>{}}});
+ run("change=()=>{};state.plan={id:'old'};state.submitted=['lesson-0'];state.pending={id:'old',k:'lesson-0'};state.mockIndex=1;state.selectedAttempt='old';state.answers.old={a:'exact answer'}");
+ await run("installPlan({id:'new',subject:'New',lessons:[{title:'One',topics:[],refs:[]}]},null)");
+ assert.equal(run("submittedKeys().size"),0);
+ assert.equal(run("state.pending"),null);
+ assert.equal(run("state.mockIndex"),0);
+ assert.equal(run("state.answers.old.a"),"exact answer");
+});
+test("archived grades remain in history and cannot contaminate active totals",async()=>{
+ const records=[];
+ const run=load({localStorage:{setItem(){}},document:{addEventListener(){},querySelector(){return null;}},Materials:{put:async a=>records.push(a)}});
+ run("change=()=>{};sessionKey='A';state.plan={id:'new',lessons:[]};state.tests={'lesson-0':{id:'new/lesson-0'}};var old={id:'old',scope:'A',time:1,k:'lesson-0',test:{id:'old/lesson-0',title:'Old',questions:[{id:'q',marks:2,type:'short',prompt:'Question'}]},answers:{q:'Answer'}}");
+ await run("finishGrade(old,[{key:'q',earned:2,feedback:'Correct',model:'Answer'}],{strengths:[],weaknesses:[],priorities:[],worked:''})");
+ assert.equal(records.length,1);
+ assert.equal(run("resultList().length"),0);
+ assert.equal(run("attemptRows[0].result.earned"),2);
+});

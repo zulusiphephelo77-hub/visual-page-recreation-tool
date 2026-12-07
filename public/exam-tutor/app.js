@@ -123,6 +123,7 @@ function errorText(err) {
 }
 async function run(label, fn) {
   if (busy) return;
+  const owner=state, scope=sessionKey;
   busy = label;
   problem = "";
   retry = null;
@@ -131,7 +132,10 @@ async function run(label, fn) {
     await fn();
   } catch (e) {
     problem = errorText(e);
-    retry = () => run(label, fn);
+    retry = () => {
+      if (state!==owner || sessionKey!==scope) return;
+      return run(label, fn);
+    };
   } finally {
     busy = "";
     save();
@@ -359,6 +363,10 @@ async function installPlan(plan, source) {
   state.lessons = {};
   state.tests = {};
   state.results = {};
+  state.submitted = [];
+  state.pending = null;
+  state.selectedAttempt = null;
+  state.mockIndex = 0;
   state.last = null;
   // Keep all original answers in the transcript. New tests use course-specific identities.
   message("Tutor", "Your " + plan.subject + " roadmap has " + plan.lessons.length + " lessons.");

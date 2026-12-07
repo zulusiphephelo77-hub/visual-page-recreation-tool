@@ -48,11 +48,11 @@ try{
  await click('[data-action="openlesson"][data-i="0"]');await click('[data-action="starttest"]');await visible('textarea[data-key]');
  await input().nth(0).fill(original);await input().nth(1).fill("Second answer");assert.equal(await input().nth(0).inputValue(),original);
  await page.reload();await visible('textarea[data-key]');assert.equal(await input().nth(0).inputValue(),original);
- await click('[data-library="tab"][data-id="documents"]');await click('[data-library="tab"][data-id="assessment"]');await visible('textarea[data-key]');assert.equal(await input().nth(0).inputValue(),original);
+ await click('[data-library="tab"][data-id="documents"]');await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');assert.equal(await input().nth(0).inputValue(),original);
  await click('[data-library="home"]');await room("sds600");await visible('[data-action="openlesson"]');await click('[data-action="openlesson"][data-i="0"]');await click('[data-action="starttest"]');await visible('textarea[data-key]');await input().first().fill("Legacy draft");
- await click('[data-library="home"]');await room("sds600-v2");await click('[data-library="tab"][data-id="assessment"]');await visible('textarea[data-key]');assert.equal(await input().first().inputValue(),original);
- await click('[data-library="home"]');await room("sds600");await click('[data-library="tab"][data-id="assessment"]');await visible('textarea[data-key]');assert.equal(await input().first().inputValue(),"Legacy draft");
- await click('[data-library="home"]');await room("sds600-v2");await click('[data-library="tab"][data-id="assessment"]');await visible('textarea[data-key]');
+ await click('[data-library="home"]');await room("sds600-v2");await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');assert.equal(await input().first().inputValue(),original);
+ await click('[data-library="home"]');await room("sds600");await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');assert.equal(await input().first().inputValue(),"Legacy draft");
+ await click('[data-library="home"]');await room("sds600-v2");await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');
  });
  let backup, frozen;
  await step("Download backup, restore exact content, clipboard fallback",async()=>{
