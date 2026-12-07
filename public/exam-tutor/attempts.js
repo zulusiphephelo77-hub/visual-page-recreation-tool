@@ -255,17 +255,22 @@ function showTab(t) {
   }).toString();
   history.replaceState(null, "", "#" + hash);
 }
-async function startAssessment() {
-  if (!state.plan) return;
-  const k = activeKey();
-  message("You", "Start Lesson Assessment · " + (state.plan.lessons[state.current]?.title || "Mock exam"),
-    "start/" + state.plan.id + "/" + k);
-  await run("Opening the assessment…", async () => {
-    if (state.current < state.plan.lessons.length && !state.lessons[k]) await ensureLesson(state.current);
-    await ensureTest();
-    restoreDraft(state.tests[k]);
+async function startAssessment(index=state.current,mockIndex=state.mockIndex||0) {
+  if (busy || !state.plan) return;
+  const request=studyRequest(index,mockIndex), guard=selectionGuardFor(request);
+  const {course,k}=request;
+  await run("Opening the assessment…",async()=>{
+    requireSelection(guard);
+    if (!request.mock && !request.workspace.lessons[k]) await ensureLesson(index,request);
+    requireSelection(guard);
+    await ensureTest(request);
+    requireSelection(guard);
+    restoreDraft(request.workspace.tests[k]);
+    commitStudySelection(request);
+    message("You","Start Lesson Assessment · "+(course.lessons[index]?.title||"Mock exam"),
+      "start/"+course.id+"/"+k);
     change("test");
-  });
+  },{selectionGuard:guard});
 }
 
 function bundledMemo(t,k) {
@@ -560,9 +565,7 @@ async function assessmentAction(a, el) {
     else await openLesson(i);
   }
   if (a === "mock-paper") {
-    state.current = state.plan.lessons.length;
-    state.mockIndex = Number(el.dataset.index);
-    await startAssessment();
+    await startAssessment(state.plan.lessons.length,Number(el.dataset.index));
   }
 }
 

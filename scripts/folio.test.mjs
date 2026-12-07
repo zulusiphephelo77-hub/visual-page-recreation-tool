@@ -437,3 +437,75 @@ test("a matching assessment ID with changed question content cannot supply objec
  run("published.questions[0].prompt='Changed question'");
  assert.throws(()=>run("verifyObjectiveFeedback(state,at,rows)"),/no longer matches/);
 });
+
+function selectionHarness(){
+ const run=load({localStorage:{getItem(){return null;},setItem(){}},document:{addEventListener(){},querySelector(){return null;}}});
+ run(`var tab='teach',renders=0;sessionKey='room';state=fresh();
+ state.plan={id:'course',subject:'Subject',lessons:[{title:'First'},{title:'Second'}],mocks:[{title:'Paper 1'},{title:'Paper 2'}]};
+ state.current=0;state.view='lesson';state.mockIndex=0;
+ state.lessons['lesson-0']={title:'First',sections:[{title:'First',text:'Existing lesson'}]};
+ render=()=>{renders++};syncLocation=()=>{};save=()=>{};
+ change=v=>{state.view=v;problem='';retry=null};
+ contextFor=async i=>({index:i});
+ var fail=true,calls=[];
+ ask=async(task,context)=>{calls.push([task,context.index]);if(fail)throw Error('Temporary failure');return {sections:[{title:'Second',text:'New lesson'}],title:'Paper 2',questions:[{prompt:'Choose',type:'single',marks:1,options:['A','B','C','D'],correct:'A',model:'Reason'}]};};
+ `);
+ return run;
+}
+test("lesson load failure preserves selection and retry opens only the requested lesson",async()=>{
+ const run=selectionHarness();
+ await run("openLesson(1)");
+ assert.equal(run("state.current"),0);
+ assert.equal(run("state.view"),"lesson");
+ assert.match(run("problem"),/Temporary failure/);
+ assert.equal(run("state.lessons['lesson-1']"),undefined);
+ run("fail=false");
+ await run("retry()");
+ assert.equal(run("state.current"),1);
+ assert.equal(run("state.lessons['lesson-1'].title"),"Second");
+ assert.equal(run("state.view"),"lesson");
+ assert.equal(run("JSON.stringify(calls)"),'[["lesson",1],["lesson",1]]');
+});
+test("mock failure retains prior selection and retry opens the correct paper",async()=>{
+ const run=selectionHarness();
+ await run("startAssessment(2,1)");
+ assert.equal(run("state.current"),0);
+ assert.equal(run("state.mockIndex"),0);
+ assert.equal(run("state.view"),"lesson");
+ run("fail=false");
+ await run("retry()");
+ assert.equal(run("state.current"),2);
+ assert.equal(run("state.mockIndex"),1);
+ assert.equal(run("state.tests['mock-1'].id"),"course/mock-1");
+ assert.equal(run("state.tests.mock"),undefined);
+ assert.equal(run("state.view"),"test");
+});
+test("lesson retry cannot escape its original course or selection",async()=>{
+ const run=selectionHarness();
+ await run("openLesson(1)");
+ run("var oldRetry=retry;state.plan={...state.plan,id:'replacement'};fail=false");
+ await run("oldRetry()");
+ assert.equal(run("calls.length"),1);
+ assert.equal(run("state.current"),0);
+ assert.equal(run("retry"),null);
+ assert.match(run("problem"),/no longer active/);
+});
+test("stale lesson response cannot populate a returning workspace",async()=>{
+ const run=selectionHarness();
+ run("var resolveLesson;ask=()=>new Promise(resolve=>resolveLesson=resolve);var oldWorkspace=state;var oldCourse=state.plan;var pendingLoad=ensureLesson(1)");
+ // Flush request setup before swapping the visit.
+ await Promise.resolve();await Promise.resolve();await Promise.resolve();
+ run("state=fresh();state.plan=oldCourse;resolveLesson({sections:[{title:'Stale',text:'Old'}]})");
+ await assert.rejects(run("pendingLoad"),/original course/);
+ assert.equal(run("state.lessons['lesson-1']"),undefined);
+ assert.equal(run("oldWorkspace.lessons['lesson-1']"),undefined);
+});
+test("assessment generation deduplicates and rejects a superseded course response",async()=>{
+ const run=selectionHarness();
+ run("var resolveTest;ask=()=>{calls.push('request');return new Promise(resolve=>resolveTest=resolve)};var one=ensureTest();var two=ensureTest()");
+ await Promise.resolve();await Promise.resolve();await Promise.resolve();
+ assert.equal(run("calls.length"),1);
+ run("state.plan={...state.plan,id:'replacement'};resolveTest({questions:[{prompt:'Choose',type:'single',marks:1,options:['A','B','C','D'],correct:'A',model:'Reason'}]})");
+ await Promise.all([assert.rejects(run("one"),/original course/),assert.rejects(run("two"),/original course/)]);
+ assert.equal(run("state.tests['lesson-0']"),undefined);
+});
