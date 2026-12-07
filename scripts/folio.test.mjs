@@ -151,3 +151,41 @@ test("archived grades remain in history and cannot contaminate active totals",as
  assert.equal(run("resultList().length"),0);
  assert.equal(run("attemptRows[0].result.earned"),2);
 });
+
+test("pending submissions are isolated by assessment version, including legacy migration",()=>{
+ const run=load();
+ run(`state.tests={'lesson-0':{id:'test-a'},'lesson-1':{id:'test-b'}};
+ var aa={id:'a1',k:'lesson-0',test:{id:'test-a'},time:1};
+ var bb={id:'b1',k:'lesson-1',test:{id:'test-b'},time:2};
+ state.pending={id:'a1',k:'lesson-0'};
+ reconcilePending(state,[bb,aa]);`);
+ assert.equal(run("pendingFor(state,'lesson-0','test-a')"),"a1");
+ assert.equal(run("pendingFor(state,'lesson-1','test-b')"),"b1");
+ run("startRetake(state,aa,[bb,aa]);reconcilePending(state,[bb,aa])");
+ assert.equal(run("pendingFor(state,'lesson-0','test-a')"),null);
+ assert.equal(run("pendingFor(state,'lesson-1','test-b')"),"b1");
+ run("var aa2={...aa,id:'a2',time:3};reconcilePending(state,[aa2,bb,aa])");
+ assert.equal(run("pendingFor(state,'lesson-0','test-a')"),"a2");
+ run("aa2.result={earned:1};reconcilePending(state,[aa2,bb,aa])");
+ assert.equal(run("pendingFor(state,'lesson-0','test-a')"),null);
+ assert.equal(run("pendingFor(state,'lesson-1','test-b')"),"b1");
+});
+test("previously awarded marks survive partial-marking retries",()=>{
+ const run=load();
+ const result=run(`JSON.stringify(preserveMarkedRows({rows:[{key:'a',earned:2,feedback:'original'},{key:'b',earned:null}]},[{key:'a',earned:0,feedback:'wrong'},{key:'b',earned:3}]))`);
+ assert.deepEqual(JSON.parse(result),[{key:"a",earned:2,feedback:"original"},{key:"b",earned:3}]);
+});
+test("a partial AI retry failure preserves its persisted grade and retries the correct lesson",async()=>{
+ const run=load({Materials:{get:async()=>null}});
+ run(`var calls=[],writes=0;state.plan={lessons:[{},{}]};state.current=0;
+ state.tests['lesson-1']={id:'t',training:true,questions:[{id:'a',type:'single',prompt:'Choose',marks:2,options:['A','B','C','D'],correct:'A',model:'Reason'},{id:'b',type:'programming',prompt:'Write code',marks:3}]};
+ var attempt={id:'x',k:'lesson-1',test:unsignedTest(state.tests['lesson-1']),answers:{a:'A',b:'exact code'},result:{max:5,markedMax:2,rows:[{key:'a',earned:2,feedback:'Original',model:'A'},{key:'b',earned:null,feedback:'Pending'}]}};
+ contextFor=async i=>{calls.push(i);return {}};
+ ask=async()=>{throw Error('AI unavailable')};
+ finishGrade=async()=>{writes++};`);
+ await assert.rejects(run("gradeAttempt(attempt)"),/AI unavailable/);
+ assert.equal(run("calls.join(',')"),"1");
+ assert.equal(run("writes"),0);
+ assert.equal(run("attempt.result.rows[0].earned"),2);
+ assert.equal(run("attempt.answers.b"),"exact code");
+});

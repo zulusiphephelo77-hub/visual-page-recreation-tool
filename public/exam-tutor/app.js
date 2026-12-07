@@ -41,6 +41,8 @@ const fresh = () => ({
   tests: {},
   answers: {},
   results: {},
+  pendingByTest: {},
+  retakeFromByTest: {},
   chats: [],
   last: null
 });
@@ -272,10 +274,12 @@ function assessment(test) {
 }
 
 function submission(test) {
+  const pending=test.id!=="setup" && pendingFor(state,activeKey(),test.id);
   return panel("",
     '<div class="submitbox"><h2 class="smalltitle">Your practice submission</h2><div class="actions">' + action(
-      "backup", "Backup Answers", "alt", "copy") + action("submit", "Submit Answers for Marking", "primary",
+      "backup", "Backup Answers", "alt", "copy") + action("submit", pending ? "Retry saved submission" : "Submit Answers for Marking", "primary",
       "send") + '</div><p>' + (test.id === "setup" ? "Complete both questions to start your course." :
+      pending ? "A saved submission awaits marking. Retrying uses its original answers, not your current draft. Open Results and choose Retake assessment to start a new attempt." :
       "Partial submissions are accepted. Your answers stay on this device.") + '</p></div>');
 }
 
@@ -365,6 +369,8 @@ async function installPlan(plan, source) {
   state.results = {};
   state.submitted = [];
   state.pending = null;
+  state.pendingByTest = {};
+  state.retakeFromByTest = {};
   state.selectedAttempt = null;
   state.mockIndex = 0;
   state.last = null;
