@@ -50,6 +50,7 @@ let state = fresh(),
   storageOK = true;
 // Only the active failed restoration owns this write guard.
 let workspaceRestoreError = null;
+let catalogRestoreError = null;
 const workspaceRecoveryActive = () => workspaceRestoreError !== null &&
   workspaceRestoreError.key === sessionKey;
 
@@ -74,7 +75,7 @@ let busy = "",
   toastTimer;
 
 function save() {
-  if (workspaceRecoveryActive()) {
+  if (catalogRestoreError || workspaceRecoveryActive()) {
     storageOK=false;
     updateSaved();
     return;
@@ -91,7 +92,7 @@ function save() {
 function updateSaved() {
   const node = $("#saved");
   if (node) {
-    const recovery=workspaceRecoveryActive();
+    const recovery=workspaceRecoveryActive() || catalogRestoreError!==null;
     const ok=!recovery && storageOK && !hasDraftFailures();
     node.textContent = recovery ? "Restore failed · original protected" : ok ? (navigator.onLine ? "Saved on this device" : "Offline · saved on this device") : "Save failed · back up answers";
     node.parentElement.classList.toggle("warn", !ok);

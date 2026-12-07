@@ -201,6 +201,33 @@ try{
   await page.evaluate(({key,original})=>localStorage.setItem(key,original),{key,original});
   await room("sds600-training");await visible('[aria-label="SDS600 study folder"]');
  });
+ await step("Corrupt library catalog is preserved, exported and recovered without resetting subjects",async()=>{
+  await click('[data-library="home"]');
+  await page.waitForFunction(()=>location.hash==="" && document.body.dataset.surface==="library");
+  const original=await page.evaluate(()=>localStorage.getItem("folio.library.v2"));
+  const corrupt='  {"folders": [';
+  await page.evaluate(raw=>localStorage.setItem("folio.library.v2",raw),corrupt);
+  await page.reload();await visible('[data-library="retry-catalog"]');
+  assert.match(await page.locator("#saved").innerText(),/Restore failed/);
+  assert.equal(await page.locator('[data-library="newfolder"]').count(),0);
+  assert.equal(await download('[data-library="export-unreadable-catalog"]'),corrupt);
+  await click('[data-library="retry-catalog"]');
+  await visible('[data-library="retry-catalog"]');
+  await page.evaluate(()=>{location.hash="kind=pack&id=sds600-training&tab=teach"});
+  await page.waitForFunction(()=>document.body.dataset.surface==="catalog-recovery");
+  assert.equal(await page.evaluate(()=>localStorage.getItem("folio.library.v2")),corrupt);
+  await page.evaluate(()=>localStorage.setItem("folio.library.v2",'{"files":[],"folders":null,"packs":[]}'));
+  await click('[data-library="retry-catalog"]');
+  await visible('[data-library="retry-catalog"]');
+  assert.equal(await page.evaluate(()=>localStorage.getItem("folio.library.v2")),'{"files":[],"folders":null,"packs":[]}');
+  await page.evaluate(raw=>localStorage.setItem("folio.library.v2",raw),original);
+  await click('[data-library="retry-catalog"]');
+  await visible('[aria-label="SDS600 study folder"]');
+  await click('[data-library="home"]');
+  await page.waitForFunction(()=>location.hash==="" && document.body.dataset.surface==="library");
+  assert.equal(await page.evaluate(()=>localStorage.getItem("folio.library.v2")),original);
+  assert.ok(await page.getByRole("button",{name:/Renamed acceptance subject/}).count());
+ });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
 finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests},null,2));await browser.close();}

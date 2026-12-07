@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import {readFileSync} from "node:fs";
 const base=new URL("../public/exam-tutor/",import.meta.url);
-function load(globals={}){
+function load(globals={},withLibrary=false){
   const context=vm.createContext({structuredClone,document:{addEventListener(){}},crypto:globalThis.crypto,...globals});
-  for(const file of ["course.js","sds600.js","sds600-v2.js","sds600-memo.js","sds600-modes.js","app.js","attempts.js"])
+  for(const file of ["course.js","sds600.js","sds600-v2.js","sds600-memo.js","sds600-modes.js","app.js","attempts.js",...(withLibrary?["library.js"]:[])])
     vm.runInContext(readFileSync(new URL(file,base),"utf8"),context,{filename:file});
   return expression=>vm.runInContext(expression,context);
 }
@@ -281,4 +281,60 @@ test("workspace restoration failure blocks saving only for its owning record",()
  assert.equal(writes.length,1);
  assert.equal(writes[0][0],"healthy");
  assert.equal(run("storageOK"),true);
+});
+
+function catalogHarness(initial={},shouldFail=()=>false) {
+ const records=new Map(Object.entries(initial));
+ const writes=[];
+ const run=load({localStorage:{
+   getItem:k=>records.get(k)??null,
+   setItem:(k,v)=>{if(shouldFail(k))throw Error("Quota exceeded");records.set(k,v);writes.push(k);}
+ },document:{addEventListener(){},querySelector(){return null;}}},true);
+ return {run,records,writes};
+}
+test("catalog restoration preserves malformed and structurally invalid records",()=>{
+ for(const raw of ["", "{broken", "null", '{"files":null,"folders":[],"packs":[]}', '{"files":[null],"folders":[],"packs":[]}']){
+   const {run,records,writes}=catalogHarness({"folio.library.v2":raw});
+   assert.equal(run("restoreCatalog()"),false);
+   assert.equal(run("catalogRestoreError.raw"),raw);
+   assert.throws(()=>run("catalogSave()"),/restoration is required/);
+   run("sessionKey='protected';save()");
+   assert.equal(writes.length,0);
+   assert.equal(records.get("folio.library.v2"),raw);
+   assert.equal(run("storageOK"),false);
+ }
+});
+test("catalog restoration accepts a repaired record and preserves unknown fields",()=>{
+ const {run,records}=catalogHarness({"folio.library.v2":"{broken"});
+ assert.equal(run("restoreCatalog()"),false);
+ const repaired=JSON.stringify({files:[],folders:[{id:"sds600-study-materials",name:"My SDS600"}],packs:[],unknown:"keep"});
+ records.set("folio.library.v2",repaired);
+ assert.equal(run("restoreCatalog()"),true);
+ assert.equal(run("catalogRestoreError"),null);
+ assert.equal(run("catalog.unknown"),"keep");
+ assert.equal(records.get("folio.library.v2"),repaired);
+});
+test("legacy migration retry does not overwrite an existing workspace or newer draft",()=>{
+ const legacyKey="folio.exam-workspace.v1", dest="folio.room.folder.imported-workspace", draft=dest+"/draft/t/q";
+ const legacy=JSON.stringify({notes:"legacy",tests:{"lesson-0":{id:"t",questions:[]}},answers:{t:{q:"old answer"}}});
+ let fail=true;
+ const {run,records}=catalogHarness({[legacyKey]:legacy},k=>fail && k==="folio.library.v2");
+ assert.equal(run("restoreCatalog()"),false);
+ assert.equal(records.get(legacyKey),legacy);
+ const newer=JSON.stringify({notes:"newer workspace",tests:{"lesson-0":{id:"t",questions:[]}}});
+ records.set(dest,newer);records.set(draft,JSON.stringify("newer draft"));
+ fail=false;
+ assert.equal(run("restoreCatalog()"),true);
+ assert.equal(records.get(dest),newer);
+ assert.equal(records.get(draft),JSON.stringify("newer draft"));
+ assert.equal(records.get(legacyKey),legacy);
+ assert.equal(run("catalog.folders.filter(f=>f.id==='imported-workspace').length"),1);
+});
+test("retry cannot replace a previously unreadable catalog with an empty library",()=>{
+ const {run,records,writes}=catalogHarness({"folio.library.v2":"{broken"});
+ assert.equal(run("restoreCatalog()"),false);
+ records.delete("folio.library.v2");
+ assert.equal(run("restoreCatalog()"),false);
+ assert.equal(run("catalogRestoreError.raw"),"{broken");
+ assert.equal(writes.length,0);
 });
