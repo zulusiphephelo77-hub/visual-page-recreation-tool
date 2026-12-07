@@ -261,3 +261,24 @@ test("submission waits for a successful pending-history read",async()=>{
  assert.equal(writes.length,1);
  assert.equal(run("graded[0].answers.q"),"  original code\n");
 });
+
+test("workspace validation rejects incompatible shapes without requiring new legacy fields",()=>{
+ const run=load();
+ assert.throws(()=>run("validateWorkspaceRecord(null)"),/invalid structure/);
+ assert.throws(()=>run("validateWorkspaceRecord([])"),/invalid structure/);
+ assert.throws(()=>run("validateWorkspaceRecord({tests:null})"),/invalid structure/);
+ assert.throws(()=>run("validateWorkspaceRecord({plan:{lessons:null}})"),/invalid structure/);
+ assert.throws(()=>run("validateWorkspaceRecord({current:-1})"),/invalid structure/);
+ assert.equal(run("validateWorkspaceRecord({notes:'old workspace',unknownField:42}).unknownField"),42);
+});
+test("workspace restoration failure blocks saving only for its owning record",()=>{
+ const writes=[];
+ const run=load({localStorage:{setItem:(k,v)=>writes.push([k,v])},document:{addEventListener(){},querySelector(){return null;}}});
+ run("sessionKey='bad';workspaceRestoreError={key:'bad',raw:'{broken'};save()");
+ assert.equal(writes.length,0);
+ assert.equal(run("storageOK"),false);
+ run("sessionKey='healthy';save()");
+ assert.equal(writes.length,1);
+ assert.equal(writes[0][0],"healthy");
+ assert.equal(run("storageOK"),true);
+});

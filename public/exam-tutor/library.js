@@ -132,7 +132,7 @@ function navigate(kind, id = "", next = "chat") {
   else location.hash = hash;
 }
 
-function syncLocation() {
+function syncLocation(options={}) {
   if (busy) return;
   const p = new URLSearchParams(location.hash.slice(1)),
     kind = p.get("kind"),
@@ -152,23 +152,32 @@ function syncLocation() {
     name: "Linear regression"
   } : null);
   const nextKey = selection ? "folio.room." + kind + "." + id : "";
-  const changed = nextKey !== sessionKey;
+  const recovering=options.retryRestore===true && workspaceRecoveryActive() && nextKey===sessionKey;
+  const changed = nextKey !== sessionKey || recovering;
   if (changed) {
     readToken++;
     clearPreview();
     pack = null;
     readerIndex = 0;
     if (sessionKey) save();
+    const original=recovering ? workspaceRestoreError : null;
     sessionKey = nextKey;
+    workspaceRestoreError = null;
+    problem = "";
+    retry = null;
     state = fresh();
-    state.view = "materials";
-    state.ready = true;
     if (nextKey) {
+      let raw=null;
       try {
-        const raw = localStorage.getItem(nextKey);
-        if (raw) Object.assign(state, JSON.parse(raw));
+        raw=localStorage.getItem(nextKey);
+        if (raw===null && original)
+          throw Error("The original workspace record is no longer readable.");
+        if (raw!==null) state={...state,...validateWorkspaceRecord(JSON.parse(raw))};
+        if (recovering) storageOK=true;
       } catch (e) {
-        problem = "Could not restore this study session. " + errorText(e);
+        workspaceRestoreError={key:nextKey,raw:raw ?? original?.raw ?? null,message:errorText(e)};
+        storageOK=false;
+        problem="Could not restore this study session.";
       }
     }
     if (state.view === "check") state.view = "materials";
@@ -190,9 +199,9 @@ function syncLocation() {
   const requestedTab = p.get("tab");
   tab = ["overview", "chat", "documents", "roadmap", "teach", "assessment", "assessments", "results",
     "mock-exams", "revision"].includes(requestedTab) ? requestedTab : "overview";
-  if (changed) {
-    problem = "";
-    retry = null;
+  if (workspaceRecoveryActive()) {
+    render();
+    return;
   }
   if (room?.kind === "pack" && !pack) {
     if (state.plan?.offline) pack = state.plan;
@@ -225,7 +234,7 @@ function syncLocation() {
 }
 
 function initPack() {
-  if (!pack || state.plan) return;
+  if (workspaceRecoveryActive() || !pack || state.plan) return;
   state.plan = {
     ...pack,
     id: "pack-" + room.id,
@@ -564,6 +573,21 @@ async function sendChat() {
 }
 
 function render() {
+  if (workspaceRecoveryActive()) {
+    const error=workspaceRestoreError;
+    const drawer=$("#drawer");
+    if (drawer?.open) drawer.close();
+    document.body.dataset.surface="workspace-recovery";
+    $("#main").innerHTML=hero("Workspace recovery",scopeTitle(),
+      "This saved workspace could not be restored. Folio has stopped writing to its original record.")+
+      panel("Your original record is protected",
+        '<p role="alert">'+esc(error.message)+'</p><p>Retry restoration, or download the original record before seeking help. Your separately stored answers and submissions have not been deleted. Do not clear browser data.</p>'+
+        '<div class="actions">'+localButton("retry-restore","Retry restoration","primary")+
+        (error.raw!==null?localButton("export-unreadable-workspace","Download original record"):"")+
+        localButton("home","Return to library")+'</div>');
+    updateSaved();
+    return;
+  }
   const status = (busy ? '<div class="busy" id="activity" role="status">' + esc(busy) + '</div>' : "") + (problem ?
     '<div class="error" role="alert">' + esc(problem) + (retry ?
       ' <button data-action="retry"><u>Retry</u></button>' : "") + '</div>' : "");
@@ -601,7 +625,15 @@ async function libraryAction(el) {
   const a = el.dataset.library,
     id = el.dataset.id;
   if (busy) return;
+  if (workspaceRecoveryActive() && !["home","retry-restore","export-unreadable-workspace"].includes(a)) return;
   switch (a) {
+    case "retry-restore":
+      if (workspaceRecoveryActive()) syncLocation({retryRestore:true});
+      break;
+    case "export-unreadable-workspace":
+      if (workspaceRecoveryActive() && workspaceRestoreError.raw!==null)
+        download("Folio-original-workspace.txt",workspaceRestoreError.raw);
+      break;
     case "home":
       navigate("library");
       break;
