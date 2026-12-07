@@ -56,16 +56,36 @@ function putAnswer(el) {
 
 // Each visit owns its async history reads, even when returning to the same room.
 let hydrationGeneration = 0;
+// Submission order never depends on when marking or feedback arrives.
+function compareAttemptOrder(a,b) {
+  return a.time-b.time || (a.id===b.id ? 0 : a.id>b.id ? 1 : -1);
+}
 function mergeAttemptHistory(existing, loaded) {
   const merged=new Map(loaded.map(a=>[a.id,a]));
   for(const a of existing) {
     const stored=merged.get(a.id);
     merged.set(a.id,a.result || !stored?.result ? a : {...a,result:stored.result});
   }
-  return [...merged.values()].sort((a,b)=>b.time-a.time || b.id.localeCompare(a.id));
+  return [...merged.values()].sort((a,b)=>compareAttemptOrder(b,a));
 }
 function belongsToCurrentAssessment(workspace, a) {
   return workspace.tests[a.k]?.id === a.test.id;
+}
+// The persisted grade attached to the latest marked snapshot is authoritative.
+// Keep a newer cached summary if its snapshot is not yet in the loaded history;
+// equal timestamps are resolved by immutable ID, not cached arrival order.
+function refreshLatestMarkedResults(workspace,history) {
+  const latest=new Map();
+  for (const a of history) {
+    if (!a.result || !belongsToCurrentAssessment(workspace,a)) continue;
+    const previous=latest.get(a.k);
+    if (!previous || compareAttemptOrder(a,previous)>0) latest.set(a.k,a);
+  }
+  for (const [k,a] of latest) {
+    const cached=workspace.results[k];
+    if (!cached || cached.time<=a.time)
+      workspace.results[k]=a.result.time===a.time ? a.result : {...a.result,time:a.time};
+  }
 }
 // Persist only the lookup and explicit retake decision; frozen attempts
 // and grades remain the source of truth in IndexedDB.
@@ -82,7 +102,7 @@ function reconcilePending(workspace,history) {
   for(const a of history) {
     if(!belongsToCurrentAssessment(workspace,a)) continue;
     const previous=latest.get(a.test.id);
-    if(!previous || a.time>previous.time || (a.time===previous.time && a.id>previous.id)) latest.set(a.test.id,a);
+    if(!previous || compareAttemptOrder(a,previous)>0) latest.set(a.test.id,a);
   }
   for(const a of latest.values()) {
     setPending(workspace,a.test.id,!a.result && workspace.retakeFromByTest?.[a.test.id]!==a.id ? a.id : null);
@@ -121,13 +141,7 @@ function hydrateDrafts({preserveHistory=false}={}) {
     if (scope===sessionKey && workspace===state && generation===hydrationGeneration) {
       attemptRows=mergeAttemptHistory(attemptRows,items);
       reconcilePending(state,attemptRows);
-      for (const a of attemptRows) {
-        if (!belongsToCurrentAssessment(state,a)) continue;
-        if (a.result && (!state.results[a.k] || state.results[a.k].time < a.time)) state.results[a.k] = {
-          ...a.result,
-          time: a.time
-        };
-      }
+      refreshLatestMarkedResults(state,attemptRows);
       if (tab === "results") render();
       return true;
     }
@@ -362,7 +376,7 @@ async function finishGrade(a, rows, insights) {
   if (sessionKey!==scope || state!==workspace || a.scope!==scope) return;
   attemptRows=mergeAttemptHistory([a,...attemptRows.filter(x=>x.id!==a.id)],[]);
   const current=belongsToCurrentAssessment(state,a);
-  if (current && (!state.results[a.k] || state.results[a.k].time <= a.time)) state.results[a.k]=result;
+  if (current) refreshLatestMarkedResults(state,attemptRows);
   if (current) state.last=a.k;
   state.selectedAttempt = a.id;
   if (pendingFor(state,a.k,a.test.id)===a.id) setPending(state,a.test.id,null);

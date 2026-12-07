@@ -76,7 +76,18 @@ try{
  await step("Retake and preserve previous submission",async()=>{
  await click('[data-library="retake"]');await visible('textarea[data-key]');await input().first().fill("Retake draft");await click('[data-action="submit"]');await visible("#attempt-picker");
  assert.ok(await page.locator("#attempt-picker option").count()>=2);
+ const cumulative=()=>page.locator(".caption").filter({hasText:"Cumulative marked points (latest graded submission per assessment)"}).innerText();
+ const latestSummary=await cumulative();
  await page.locator("#attempt-picker").selectOption(frozen.id);const prior=JSON.parse(await download('[data-library="export-attempt"]'));assert.deepEqual(prior.answers,frozen.answers);
+ const historicalRows=prior.result.rows.map(r=>({key:r.key,earned:r.earned??0,feedback:"Historical feedback correction",model:"Historical model"}));
+ await page.locator("#import-feedback").setInputFiles({name:"historical-feedback.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({schema:"folio-feedback-v1",attemptId:prior.id,rows:historicalRows}))});
+ await page.waitForFunction(()=>document.querySelector(".review")?.textContent.includes("Historical feedback correction"));
+ assert.equal(await cumulative(),latestSummary);
+ await page.reload();await visible("#attempt-picker");
+ await page.waitForFunction(()=>document.querySelector(".review")?.textContent.includes("Historical feedback correction"));
+ assert.equal(await cumulative(),latestSummary);
+ const archivedFeedback=JSON.parse(await download('[data-library="export-attempt"]'));
+ assert.deepEqual(archivedFeedback.answers,frozen.answers);
  await click('[data-library="next-lesson"]');await visible('[data-action="starttest"]');
  });
  await step("Academic theme at desktop and mobile widths",async()=>{
