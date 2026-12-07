@@ -48,12 +48,37 @@ const fresh = () => ({
 });
 let state = fresh(),
   storageOK = true;
+// Only the active failed restoration owns this write guard.
+let workspaceRestoreError = null;
+const workspaceRecoveryActive = () => workspaceRestoreError !== null &&
+  workspaceRestoreError.key === sessionKey;
+
+function validateWorkspaceRecord(record) {
+  const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  const invalid = () => { throw Error("The saved workspace has an invalid structure."); };
+  if (!isRecord(record)) invalid();
+  // Old workspace versions may omit fields. Reject incompatible shapes,
+  // but keep unknown fields and existing IDs intact.
+  for (const key of ["lessons","tests","answers","results","pendingByTest","retakeFromByTest"])
+    if (Object.hasOwn(record,key) && !isRecord(record[key])) invalid();
+  for (const key of ["files","chats"])
+    if (Object.hasOwn(record,key) && !Array.isArray(record[key])) invalid();
+  if (Object.hasOwn(record,"current") && (!Number.isSafeInteger(record.current) || record.current<0)) invalid();
+  if (record.plan != null && (!isRecord(record.plan) || !Array.isArray(record.plan.lessons))) invalid();
+  if (record.tests && Object.values(record.tests).some(t=>!isRecord(t) || typeof t.id!=="string" || !Array.isArray(t.questions))) invalid();
+  return record;
+}
 let busy = "",
   problem = "",
   retry = null,
   toastTimer;
 
 function save() {
+  if (workspaceRecoveryActive()) {
+    storageOK=false;
+    updateSaved();
+    return;
+  }
   try {
     if (sessionKey) localStorage.setItem(sessionKey, JSON.stringify({...state, answers: undefined, files: undefined}));
     storageOK = true;
@@ -66,8 +91,9 @@ function save() {
 function updateSaved() {
   const node = $("#saved");
   if (node) {
-    const ok=storageOK && !hasDraftFailures();
-    node.textContent = ok ? (navigator.onLine ? "Saved on this device" : "Offline · saved on this device") : "Save failed · back up answers";
+    const recovery=workspaceRecoveryActive();
+    const ok=!recovery && storageOK && !hasDraftFailures();
+    node.textContent = recovery ? "Restore failed · original protected" : ok ? (navigator.onLine ? "Saved on this device" : "Offline · saved on this device") : "Save failed · back up answers";
     node.parentElement.classList.toggle("warn", !ok);
   }
 }
