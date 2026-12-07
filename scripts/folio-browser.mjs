@@ -270,6 +270,30 @@ try{
   await page.waitForFunction(i=>state.current===i && state.view==="lesson" && !busy,target);
   assert.equal(await page.getByRole("alert").filter({hasText:"Injected lesson preparation failure"}).count(),0);
  });
+ await step("Document catalog write failure rolls back and retries the same upload",async()=>{
+  await click('[data-library="tab"][data-id="documents"]');await visible("#sds-upload");
+  const before=await page.evaluate(()=>catalog.files.map(f=>f.id));
+  await page.evaluate(()=>{
+    const originalSave=catalogSave, originalAdd=Materials.add;
+    window.uploadIds=[];
+    Materials.add=async record=>{window.uploadIds.push(record.id);return originalAdd(record);};
+    let fail=true;
+    catalogSave=()=>{if(fail){fail=false;throw Error("Injected catalog quota");}return originalSave();};
+  });
+  await page.locator("#sds-upload").setInputFiles({name:"recovery source.txt",mimeType:"text/plain",buffer:Buffer.from("Recover this source exactly.")});
+  await page.getByRole("alert").filter({hasText:"Injected catalog quota"}).waitFor();
+  const id=await page.evaluate(()=>window.uploadIds[0]);
+  assert.ok(id);
+  assert.deepEqual(await page.evaluate(()=>catalog.files.map(f=>f.id)),before);
+  assert.equal(await page.evaluate(async id=>Boolean(await Materials.get(id)),id),false);
+  await click('[data-action="retry"]');
+  await page.waitForFunction(id=>!busy && catalog.files.some(f=>f.id===id),id);
+  assert.deepEqual(await page.evaluate(()=>window.uploadIds),[id,id]);
+  assert.deepEqual(await page.evaluate(()=>catalog.files.map(f=>f.id)),[...before,id]);
+  await page.reload();await visible("#sds-upload");
+  assert.equal(await page.evaluate(async id=>(await Materials.get(id)).units[0].text,id),"Recover this source exactly.");
+  assert.deepEqual(await page.evaluate(()=>catalog.files.map(f=>f.id)),[...before,id]);
+ });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
 finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests},null,2));await browser.close();}

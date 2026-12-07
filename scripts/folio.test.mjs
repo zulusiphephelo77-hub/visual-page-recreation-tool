@@ -509,3 +509,91 @@ test("assessment generation deduplicates and rejects a superseded course respons
  await Promise.all([assert.rejects(run("one"),/original course/),assert.rejects(run("two"),/original course/)]);
  assert.equal(run("state.tests['lesson-0']"),undefined);
 });
+
+function uploadHarness(){
+ const records=new Map([["existing",{id:"existing",blob:"keep me",units:[]}]]);
+ const events=[], failures={read:false,add:false,catalog:false,remove:false};
+ const run=load({
+   localStorage:{getItem(){return null;},setItem(k){if(k==="folio.library.v2" && failures.catalog)throw Error("Catalog quota");}},
+   Materials:{
+     read:async f=>{events.push(["read",f.name]);if(failures.read)throw Error("Extraction failed");return [{ref:"Section 1",text:f.name}];},
+     add:async d=>{events.push(["add",d.id]);if(failures.add || records.has(d.id))throw Error("Insert failed");records.set(d.id,d);},
+     remove:async id=>{events.push(["remove",id]);if(failures.remove)throw Error("Cleanup failed");records.delete(id);}
+   },
+   document:{addEventListener(){},querySelector(){return null;}}
+ },true);
+ run(`catalog=freshCatalog();catalog.folders.push({id:'subject',name:'Subject'});
+ catalog.files.push({id:'existing',name:'Existing',folder:'subject'});
+ var files=[{name:'one.txt',size:3},{name:'two.txt',size:4}];
+ var queue=uploadQueue(files,'subject');
+ render=()=>{};syncLocation=()=>{};save=()=>{};toast=()=>{};`);
+ return {run,records,events,failures};
+}
+test("upload extraction and insert failure leave the same queued identity available",async()=>{
+ const {run,records,events,failures}=uploadHarness();
+ const id=run("queue[0].meta.id");
+ failures.read=true;
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/Extraction failed/);
+ assert.equal(records.size,1);
+ failures.read=false;failures.add=true;
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/Insert failed/);
+ assert.equal(records.size,1);
+ failures.add=false;
+ await run("registerUpload(queue[0],catalog)");
+ assert.equal(run("catalog.files[1].id"),id);
+ assert.equal(events.filter(e=>e[0]==="read").length,2);
+ assert.deepEqual(events.filter(e=>e[0]==="add").map(e=>e[1]),[id,id]);
+ assert.equal(records.get("existing").blob,"keep me");
+});
+test("failed catalog commit rolls back only the newly inserted source and retries with its original ID",async()=>{
+ const {run,records,events,failures}=uploadHarness();
+ const id=run("queue[0].meta.id");
+ failures.catalog=true;
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/Could not register/);
+ assert.equal(run("catalog.files.length"),1);
+ assert.equal(records.has(id),false);
+ assert.equal(run("queue[0].stored"),false);
+ assert.deepEqual(events.filter(e=>e[0]==="remove"),[["remove",id]]);
+ failures.catalog=false;
+ await run("registerUpload(queue[0],catalog)");
+ assert.equal(run("catalog.files[1].id"),id);
+ assert.equal(events.filter(e=>e[0]==="read").length,1);
+ assert.equal(records.get("existing").blob,"keep me");
+});
+test("failed rollback retains the exact stored source for registration retry",async()=>{
+ const {run,records,events,failures}=uploadHarness();
+ const id=run("queue[0].meta.id");
+ failures.catalog=true;failures.remove=true;
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/rollback also failed/);
+ assert.equal(records.has(id),true);
+ assert.equal(run("queue[0].stored"),true);
+ assert.equal(run("catalog.files.length"),1);
+ failures.catalog=false;failures.remove=false;
+ await run("registerUpload(queue[0],catalog)");
+ assert.equal(run("catalog.files[1].id"),id);
+ assert.equal(events.filter(e=>e[0]==="add").length,1);
+ assert.equal(records.size,2);
+});
+test("multi-file upload retries the failed item without duplicating completed documents",async()=>{
+ const {run,records,events}=uploadHarness();
+ run("var realRegister=registerUpload, failed=false;registerUpload=async(item,owner)=>{if(item.file.name==='two.txt'&&!failed){failed=true;throw Error('Second document failed')}return realRegister(item,owner)}");
+ await run("addFiles(files,'subject')");
+ assert.match(run("problem"),/Second document failed/);
+ assert.equal(run("catalog.files.length"),2);
+ const firstId=run("catalog.files[1].id");
+ await run("retry()");
+ assert.equal(run("catalog.files.length"),3);
+ assert.equal(run("catalog.files[1].id"),firstId);
+ assert.equal(records.size,3);
+ assert.equal(events.filter(e=>e[0]==="add").length,2);
+});
+test("upload ID collision cannot overwrite or delete a pre-existing source",async()=>{
+ const {run,records,events}=uploadHarness();
+ run("queue[0].meta.id='existing'");
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/already exists/);
+ assert.equal(events.length,0);
+ run("catalog.files=[]");
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/Insert failed/);
+ assert.equal(records.get("existing").blob,"keep me");
+ assert.equal(events.some(e=>e[0]==="remove"),false);
+});

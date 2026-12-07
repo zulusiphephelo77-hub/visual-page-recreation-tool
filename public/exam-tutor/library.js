@@ -340,44 +340,75 @@ function hintsFor(file) {
   if (/notes/.test(n)) return roles[6];
   return roles[0];
 }
-async function addFiles(files, folder) {
-  const queue = Array.from(files);
-  if (!queue.length) return;
-  return run("Saving your documents…", async () => {
-    while (queue.length) {
-      const f = queue[0],
-        ext = "." + f.name.split(".").at(-1).toLowerCase();
-      if (!accepts.split(",").includes(ext)) throw Error("Unsupported file: " + f.name +
-        ". Choose a PDF, modern Office file, text, code or image.");
-      const id = uid(),
-        meta = {
-          id,
-          name: f.name,
-          role: hintsFor(f.name),
-          folder,
-          created: Date.now(),
-          size: f.size
-        };
-      let units = [];
-      if (![".pdf", ".jpg", ".jpeg", ".gif", ".webp", ".png", ".bmp"].includes(ext)) units = await Materials
-        .read(f, ask, progress);
-      await Materials.put({
-        id,
-        blob: f,
-        units
-      });
-      catalog.files.push(meta);
-      try {
-        catalogSave();
-      } catch (e) {
-        catalog.files.pop();
-        throw e;
-      }
-      queue.shift();
-      progress("Saving documents · " + queue.length + " remaining");
+// One queued file owns one new ID for the lifetime of its retryable operation.
+function uploadQueue(files,folder) {
+  return Array.from(files,file=>({
+    file,
+    meta:{id:uid(),name:file.name,role:hintsFor(file.name),folder,created:Date.now(),size:file.size},
+    units:null,
+    stored:false
+  }));
+}
+function requireUploadCatalog(owner,folder) {
+  if (catalogRestoreError || catalog!==owner) throw Error("The original library is no longer active.");
+  if (folder && !owner.folders.some(f=>f.id===folder) && !owner.packs.some(p=>p.id===folder))
+    throw Error("The destination subject is no longer available.");
+}
+async function registerUpload(item,owner) {
+  const {file,meta}=item, id=meta.id;
+  requireUploadCatalog(owner,meta.folder);
+  // Never treat a pre-existing ID as a document owned by this upload.
+  if (owner.files.some(f=>f.id===id)) throw Error("Document ID already exists. Choose the file again.");
+  const ext="."+file.name.split(".").at(-1).toLowerCase();
+  if (!accepts.split(",").includes(ext)) throw Error("Unsupported file: "+file.name+
+    ". Choose a PDF, modern Office file, text, code or image.");
+  if (item.units===null) {
+    item.units=[".pdf",".jpg",".jpeg",".gif",".webp",".png",".bmp"].includes(ext)
+      ? [] : await Materials.read(file,ask,progress);
+  }
+  requireUploadCatalog(owner,meta.folder);
+  if (!item.stored) {
+    // add, not put: an unexpected collision must not overwrite an existing source.
+    await Materials.add({id,blob:file,units:item.units});
+    item.stored=true;
+  }
+  try {
+    requireUploadCatalog(owner,meta.folder);
+    if (owner.files.some(f=>f.id===id)) throw Error("Document ID already exists.");
+    owner.files.push(meta);
+    try {catalogSave();}
+    catch(error) {
+      const index=owner.files.indexOf(meta);
+      if(index!==-1) owner.files.splice(index,1);
+      throw error;
     }
-    listing = "documents";
-    filterFolder = folder;
+  } catch(error) {
+    // Only remove our own newly inserted, unregistered record. If cleanup
+    // fails, keep the ID and stored flag so a retry registers that same blob.
+    if (catalog===owner && !catalogRestoreError && !owner.files.some(f=>f.id===id)) {
+      try {
+        await Materials.remove(id);
+        item.stored=false;
+      } catch(cleanupError) {
+        throw Error("Could not register "+file.name+"; rollback also failed. Retry to register the same stored document. "+
+          errorText(error)+" ("+errorText(cleanupError)+")");
+      }
+    }
+    throw Error("Could not register "+file.name+". Retry this upload. "+errorText(error));
+  }
+}
+async function addFiles(files, folder) {
+  if (busy || catalogRestoreError || workspaceRecoveryActive()) return;
+  const queue=uploadQueue(files,folder), owner=catalog;
+  if (!queue.length) return;
+  return run("Saving your documents…",async()=>{
+    while (queue.length) {
+      await registerUpload(queue[0],owner);
+      queue.shift();
+      progress("Saving documents · "+queue.length+" remaining");
+    }
+    listing="documents";
+    filterFolder=folder;
     toast("Documents added.");
   });
 }
