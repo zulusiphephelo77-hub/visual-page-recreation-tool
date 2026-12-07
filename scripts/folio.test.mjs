@@ -394,3 +394,46 @@ test("hydration repairs a cached tied summary from persisted history",async()=>{
  assert.equal(run("state.results['lesson-0'].earned"),4);
  assert.equal(run("attemptRows[0].id"),"z");
 });
+
+function feedbackHarness(){
+ const run=load();
+ run(`var published={id:'t',title:'Test',questions:[
+   {id:'mcq',type:'single',prompt:'Pick',options:['A','B','C','D'],correct:'A',marks:2},
+   {id:'multi',type:'multi',prompt:'Pick two',options:['A','B','C','D'],correct:['A','B'],marks:4},
+   {id:'num',type:'calculation',prompt:'Calculate',correct:2.5,marks:3},
+   {id:'code',type:'programming',prompt:'Write code',marks:5}
+ ]};
+ state.tests['lesson-0']=published;
+ var at={id:'a',k:'lesson-0',test:unsignedTest(published),answers:{mcq:'A',multi:['A'],num:'2.5',code:'  exact code\\n'}};
+ var rows=[{key:'mcq',earned:2},{key:'multi',earned:2},{key:'num',earned:3},{key:'code',earned:4}];`);
+ return run;
+}
+test("feedback may assess written code but cannot alter deterministic choice or numerical marks",()=>{
+ const run=feedbackHarness();
+ assert.doesNotThrow(()=>run("verifyObjectiveFeedback(state,at,rows)"));
+ for(const [key,value] of [["mcq",0],["multi",4],["num",1]]) {
+   assert.throws(()=>run(`verifyObjectiveFeedback(state,at,rows.map(r=>r.key===${JSON.stringify(key)}?{...r,earned:${value}}:r))`),/conflicts with a protected mark/);
+ }
+ assert.equal(run("at.answers.code"),"  exact code\n");
+ assert.equal(run("at.result"),undefined);
+ assert.equal(run("resultList().length"),0);
+});
+test("objective feedback validates the frozen answer rather than the current edited draft",()=>{
+ const run=feedbackHarness();
+ run("state.answers.t={mcq:'B',multi:['D'],num:'100',code:'new draft'}");
+ assert.doesNotThrow(()=>run("verifyObjectiveFeedback(state,at,rows)"));
+ assert.throws(()=>run("verifyObjectiveFeedback(state,at,rows.map(r=>r.key==='mcq'?{...r,earned:0}:r))"),/protected mark/);
+});
+test("archive feedback preserves all awarded marks without inventing unavailable keys",()=>{
+ const run=feedbackHarness();
+ run("at.result={rows:[{key:'mcq',earned:2},{key:'multi',earned:2},{key:'num',earned:3},{key:'code',earned:null}]};state.tests={}");
+ assert.doesNotThrow(()=>run("verifyObjectiveFeedback(state,at,rows)"));
+ assert.throws(()=>run("verifyObjectiveFeedback(state,at,rows.map(r=>r.key==='num'?{...r,earned:0}:r))"),/protected mark/);
+ assert.equal(run("at.result.rows[3].earned"),null);
+ assert.equal(run("protectedFeedbackMarks(state,at).size"),3);
+});
+test("a matching assessment ID with changed question content cannot supply objective keys",()=>{
+ const run=feedbackHarness();
+ run("published.questions[0].prompt='Changed question'");
+ assert.throws(()=>run("verifyObjectiveFeedback(state,at,rows)"),/no longer matches/);
+});

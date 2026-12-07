@@ -299,6 +299,29 @@ function offlineScore(t, a) {
     return r;
   });
 }
+// The frozen submission intentionally excludes answer keys. Recompute only
+// against an exactly matching current assessment. An archive has no reliable
+// per-row objective provenance, so conservatively retain its awarded marks.
+function protectedFeedbackMarks(workspace,attempt) {
+  const test=workspace.tests[attempt.k];
+  if (test?.id===attempt.test.id) {
+    if (JSON.stringify(unsignedTest(test))!==JSON.stringify(attempt.test))
+      throw Error("The assessment content no longer matches this frozen submission.");
+    const local=markSample(test,attempt.answers);
+    return new Map(leaves(test).filter(p=>p.correct!==undefined)
+      .map(p=>[p.key,local.find(r=>r.key===p.key).earned]));
+  }
+  return new Map((attempt.result?.rows||[])
+    .filter(r=>Number.isFinite(r.earned)).map(r=>[r.key,r.earned]));
+}
+function verifyObjectiveFeedback(workspace,attempt,rows) {
+  const locked=protectedFeedbackMarks(workspace,attempt);
+  for (const p of leaves(attempt.test)) {
+    if (locked.has(p.key) && rows.find(r=>r.key===p.key)?.earned!==locked.get(p.key))
+      throw Error("Imported feedback conflicts with a protected mark for question "+p.label+
+        ". Keep its score at "+locked.get(p.key)+" / "+p.marks+" and retry. No feedback was applied.");
+  }
+}
 async function gradeAttempt(a) {
   const t = state.tests[a.k];
   if (!t || t.id !== a.test.id) throw Error(
@@ -509,10 +532,14 @@ async function assessmentAction(a, el) {
     "application/json");
   if (a === "export-marking-text") {
     const at = chosenAttempt();
+    const locked=protectedFeedbackMarks(state,at);
     download("folio-marking.txt", makeBackup(at.test, at.answers) +
       "\n\nReturn JSON with schema folio-feedback-v1, attemptId " + at.id +
       ", rows [{key, earned, feedback, model}], strengths, weaknesses, priorities and worked.\nKeys: " + leaves(
-        at.test).map(p => p.label + "=" + p.key).join(", "));
+        at.test).map(p => p.label + "=" + p.key).join(", ") +
+      (locked.size ? "\nKeep these protected earned scores exactly as listed: " +
+        [...locked].map(([key,earned])=>key+"="+earned).join(", ") : "") +
+      (!belongsToCurrentAssessment(state,at) ? "\nArchived assessment: original answer keys are unavailable. Previously awarded marks are protected; pending marks require external review." : ""));
   }
   if (a === "retry-mark") {
     const saved = chosenAttempt();
@@ -572,14 +599,20 @@ document.addEventListener("change", async e => {
       toast(restoredToStorage ? "Answers restored." : "Answers restored in memory; some could not be saved. Download a backup before closing or refreshing.");
     }
     if (el.id === "import-feedback" && el.files.length) {
-      const b = JSON.parse(await el.files[0].text()),
-        a = chosenAttempt();
-      if (b.schema !== "folio-feedback-v1" || a.id !== b.attemptId) throw Error(
+      const scope=sessionKey, workspace=state, a=chosenAttempt();
+      if (busy || !a || a.scope!==scope) throw Error("Select a saved submission before importing feedback.");
+      const b=JSON.parse(await el.files[0].text());
+      if (sessionKey!==scope || state!==workspace || chosenAttempt()!==a) return;
+      if (busy) throw Error("Another operation is running. Retry feedback import.");
+      if (b?.schema !== "folio-feedback-v1" || a.id !== b.attemptId) throw Error(
         "Feedback must match this submission ID.");
       const rows = gradeRows(a.test, a.answers, b.rows);
       if (b.rows.some(raw => rows.find(r => r.key === raw.key).earned !== raw.earned)) throw Error(
         "Feedback includes a score outside the allocation.");
-      if (!confirm("Apply this feedback to the selected submission?")) return;
+      verifyObjectiveFeedback(workspace,a,rows);
+      const archived=!belongsToCurrentAssessment(workspace,a);
+      if (!confirm("Apply this feedback to the selected submission?" +
+        (archived ? " Original answer keys are unavailable; previously awarded marks stay unchanged. New marks are externally assessed." : ""))) return;
       await finishGrade(a, rows, {
         strengths: list(b.strengths),
         weaknesses: list(b.weaknesses),
