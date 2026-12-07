@@ -131,6 +131,18 @@ try{
  const at=JSON.parse(await download('[data-library="export-attempt"]'));
  assert.ok(at.result.rows.every(r=>r.earned!==null));
  assert.ok(at.result.rows.some(r=>typeof r.model==="string" && r.model.length>0));
+ // The answered MCQ's conflicting score is within its allocation, so only
+ // objective integrity (not general score validation) can reject it.
+ const key=Object.keys(at.answers).find(k=>typeof at.answers[k]==="string" && at.answers[k].trim());
+ assert.ok(key);
+ const question=at.test.questions.flatMap(q=>(q.parts||[q]).map(p=>({...p,key:q.parts?q.id+"."+p.id:q.id}))).find(p=>p.key===key);
+ assert.ok(question && question.marks>0);
+ const conflicting=at.result.rows.map(r=>({key:r.key,earned:r.key===key?(r.earned===0?question.marks:0):r.earned,feedback:"Conflicting score",model:"External model"}));
+ await page.locator("#import-feedback").setInputFiles({name:"conflicting-feedback.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({schema:"folio-feedback-v1",attemptId:at.id,rows:conflicting}))});
+ await page.getByRole("alert").filter({hasText:"conflicts with a protected mark"}).waitFor();
+ const unchanged=JSON.parse(await download('[data-library="export-attempt"]'));
+ assert.deepEqual(unchanged.result,at.result);
+ assert.deepEqual(unchanged.answers,at.answers);
  await click('[data-library="tab"][data-id="documents"]');await visible('#sds-upload');
  await page.locator('#sds-upload').setInputFiles({name:"SDS600 test note.txt",mimeType:"text/plain",buffer:Buffer.from("Sample variance uses n-1.")});
  await visible('.reader-name');
