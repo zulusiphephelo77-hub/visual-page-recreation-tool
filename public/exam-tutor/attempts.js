@@ -54,22 +54,36 @@ function putAnswer(el) {
   updateProgress();
 }
 
+// Each visit owns its async history reads, even when returning to the same room.
+let hydrationGeneration = 0;
+function mergeAttemptHistory(existing, loaded) {
+  const merged=new Map(loaded.map(a=>[a.id,a]));
+  for(const a of existing) {
+    const stored=merged.get(a.id);
+    merged.set(a.id,a.result || !stored?.result ? a : {...a,result:stored.result});
+  }
+  return [...merged.values()].sort((a,b)=>b.time-a.time || b.id.localeCompare(a.id));
+}
+function belongsToCurrentAssessment(workspace, a) {
+  return workspace.tests[a.k]?.id === a.test.id;
+}
 function hydrateDrafts() {
+  const generation=++hydrationGeneration;
   openAttempt = null;
   attemptRows = [];
   for (const t of Object.values(state.tests)) restoreDraft(t);
-  const scope = sessionKey;
+  const scope = sessionKey, workspace=state;
   if (!scope) return;
-  Materials.attemptKeys(scope).then(async keys => {
+  return Materials.attemptKeys(scope).then(async keys => {
     const list = await Promise.all(keys.map(k => Materials.get(k)));
     const items = await Promise.all(list.filter(Boolean).map(async a => ({
       ...a,
       result: (await Materials.get("grade/" + a.id))?.result
     })));
-    if (scope === sessionKey) {
-      attemptRows = items.sort((a, b) => b.time - a.time);
-      for (const a of items) {
-        if (state.tests[a.k]?.id !== a.test.id) continue;
+    if (scope===sessionKey && workspace===state && generation===hydrationGeneration) {
+      attemptRows=mergeAttemptHistory(attemptRows,items);
+      for (const a of attemptRows) {
+        if (!belongsToCurrentAssessment(state,a)) continue;
         if (!a.result && (!state.pending || state.pending.id === a.id)) state.pending = {
           k: a.k,
           id: a.id
@@ -82,7 +96,7 @@ function hydrateDrafts() {
       if (tab === "results") render();
     }
   }).catch(e => {
-    if (scope === sessionKey) report(e);
+    if (scope===sessionKey && workspace===state && generation===hydrationGeneration) report(e);
   });
 }
 
@@ -266,6 +280,7 @@ async function gradeAttempt(a) {
   return finishGrade(a, rows, insights);
 }
 async function finishGrade(a, rows, insights) {
+  const scope=sessionKey, workspace=state;
   const ps = leaves(a.test),
     markedMax = rows.reduce((n, r, i) => n + (r.earned === null ? 0 : ps[i].marks), 0);
   const result = {
@@ -283,8 +298,12 @@ async function finishGrade(a, rows, insights) {
     result
   });
   a.result = result;
-  if (!state.results[a.k] || state.results[a.k].time <= a.time) state.results[a.k] = result;
-  state.last = a.k;
+  // Persist the grade regardless of navigation; only update its owning visit.
+  if (sessionKey!==scope || state!==workspace || a.scope!==scope) return;
+  attemptRows=mergeAttemptHistory([a,...attemptRows.filter(x=>x.id!==a.id)],[]);
+  const current=belongsToCurrentAssessment(state,a);
+  if (current && (!state.results[a.k] || state.results[a.k].time <= a.time)) state.results[a.k]=result;
+  if (current) state.last=a.k;
   state.selectedAttempt = a.id;
   if (state.pending?.id === a.id) state.pending = null;
   save();
@@ -293,7 +312,7 @@ async function finishGrade(a, rows, insights) {
     "\n" + rows.map((r, i) => ps[i].label + ". " + (r.earned ?? "Pending") + " / " + ps[i].marks + " · " + r
       .feedback).join("\n"), "feedback/" + a.id);
   change("results");
-  if (a.k.startsWith("lesson-") && !state.plan.offline && !state.plan.sample) {
+  if (current && a.k.startsWith("lesson-") && state.plan && !state.plan.offline && !state.plan.sample) {
     const index = Number(a.k.slice(7)) + 1;
     if (index < state.plan.lessons.length) ensureLesson(index).then(() => {
       if (tab === "results" && state.results[a.k] === result) render();
@@ -303,47 +322,36 @@ async function finishGrade(a, rows, insights) {
 }
 async function submit() {
   if (savingAttempt || busy) return;
-  savingAttempt = true;
+  const t=currentTest();
+  if (!t) return;
+  const scope=sessionKey, workspace=state, k=activeKey();
+  const pending=state.pending?.k===k ? state.pending.id : null;
+  // Capture once, before any storage or marking await. Retry owns this ID.
+  const snapshot={schema:"folio-attempt-v1",id:"attempt/"+scope+"/"+uid(),k,time:Date.now(),scope,test:unsignedTest(t),answers:freezeAnswers(t)};
+  let saved=null;
+  savingAttempt=true;
   try {
-    const t = currentTest();
-    if (!t) return;
-    if (state.pending && state.pending.k === activeKey()) {
-      const previous = await Materials.get(state.pending.id);
-      if (previous) {
-        await run("Retrying the saved submission…", () => gradeAttempt(previous).then(() => {
-          const row = attemptRows.find(x => x.id === previous.id);
-          if (row) row.result = previous.result;
-        }));
-        return;
+    await run("Saving and marking your submission…", async ()=>{
+      if (sessionKey!==scope || state!==workspace || state.tests[k]?.id!==t.id)
+        throw Error("The assessment changed. Reopen the original assessment.");
+      if (!saved) {
+        const previous=pending ? await Materials.get(pending) : null;
+        if (previous && previous.test.id===t.id && previous.scope===scope) saved=previous;
+        else {
+          // Idempotent write of the same frozen snapshot if acknowledgement fails.
+          await Materials.put(snapshot);
+          saved=snapshot;
+        }
+        attemptRows=mergeAttemptHistory([saved,...attemptRows.filter(x=>x.id!==saved.id)],[]);
+        state.pending={id:saved.id,k:saved.k};
+        state.selectedAttempt=saved.id;
+        state.submitted=[...new Set([...(state.submitted||[]),saved.k])];
+        save();
+        message("You",makeBackup(saved.test,saved.answers),saved.id);
       }
-    }
-    const id = "attempt/" + sessionKey + "/" + uid(),
-      a = {
-        schema: "folio-attempt-v1",
-        id,
-        k: activeKey(),
-        time: Date.now(),
-        scope: sessionKey,
-        test: unsignedTest(t),
-        answers: freezeAnswers(t)
-      };
-    await Materials.add(a);
-    attemptRows.unshift(a);
-    state.pending = {
-      id,
-      k: a.k
-    };
-    state.selectedAttempt = id;
-    state.submitted = [...new Set([...(state.submitted || []), a.k])];
-    save();
-    message("You", makeBackup(a.test, a.answers), a.id);
-    await run("Marking the saved submission…", () => gradeAttempt(a));
-  } catch (e) {
-    report(new Error("Submission could not be saved or finished. Your draft is available for backup. " +
-      errorText(e)));
-  } finally {
-    savingAttempt = false;
-  }
+      await gradeAttempt(saved);
+    });
+  } finally { savingAttempt=false; }
 }
 
 function historyView() {
@@ -374,11 +382,12 @@ function historyView() {
         row.feedback) + '</p><p class="feedback"><b>Model answer</b>\n' + esc(bundledMemo(a.test,q.key) || row.model || "") + '</p>' : "") +
       '</details>';
   }).join("");
-  const next = a.k.startsWith("lesson-") ? Number(a.k.slice(7)) + 1 : null;
+  const current=belongsToCurrentAssessment(state,a);
+  const next = current && a.k.startsWith("lesson-") ? Number(a.k.slice(7)) + 1 : null;
   return hero("Submission feedback", a.test.title) + panel("", score + picker +
       '<p class="caption">Cumulative marked points (latest graded submission per assessment): ' + sum[0] + ' / ' +
       sum[1] + ' marked points; '+sum[1]+' of '+sum[2]+' possible marks reviewed.</p>') +
-    (a.k.startsWith("lesson-") && state.lessons["lesson-" + (Number(a.k.slice(7)) + 1)] ? nextPreview(r || {
+    (current && a.k.startsWith("lesson-") && state.lessons["lesson-" + (Number(a.k.slice(7)) + 1)] ? nextPreview(r || {
       k: a.k
     }) : "") + panel("Question by question", '<div class="review">' + details + '</div>') +
     revision + (r ? panel("Revision feedback", '<h3>Strengths</h3>' + simpleList(r.strengths) + '<h3>To revisit</h3>' +
@@ -387,8 +396,8 @@ function historyView() {
     panel("", '<div class="tools-row">' + localButton("export-attempt", "Export frozen submission") + localButton(
         "export-marking-text", "Export for ChatGPT") +
       '<label class="btn alt upload-label">Import feedback<input class="sr" id="import-feedback" type="file" accept=".json"></label>' +
-      (!r ? localButton("retry-mark", "Retry marking", "primary") : "") + localButton("retake",
-      "Retake assessment") + (next !== null ? localButton("next-lesson", next < state.plan.lessons.length ?
+      (!r && current ? localButton("retry-mark", "Retry marking", "primary") : "") + (current ? localButton("retake",
+      "Retake assessment") : '<p class="caption">Archived assessment · export or import feedback for the original attempt.</p>') + (next !== null ? localButton("next-lesson", next < state.plan.lessons.length ?
         "Continue to next lesson" : "Open mock exams", "primary", 'data-index="' + next + '"') : "") + '</div>');
 }
 
@@ -425,6 +434,7 @@ async function assessmentAction(a, el) {
   }
   if (a === "retake") {
     const at = chosenAttempt();
+    if (!at || !belongsToCurrentAssessment(state,at)) throw Error("This assessment is archived. Export its original submission instead.");
     setAssessmentKey(at.k);
     state.pending = null;
     change("test");
