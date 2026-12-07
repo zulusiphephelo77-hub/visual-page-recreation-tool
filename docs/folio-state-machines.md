@@ -130,3 +130,9 @@ Additional machines (READ):
 7. P1: validate each AI response task and optional teaching blocks.
 
 Retain classic scripts, existing IDs and storage keys; no new dependency or migration. One reviewed change at a time, diff first. Do not equate source inspection with runtime verification. No live fault injection performed for this drift audit.
+
+### Section 2b follow-up — history recovery gate
+
+READ: the previous catch in attempts.js allowed a rejected history read to resolve without distinguishing failure from success. The new recovery gate requires a successful, current-visit hydration before a new snapshot is written. A superseded request cannot authorise submission. Missing listed snapshots and mismatched pending records fail closed. Retry keeps the captured snapshot ID and answers; recovery does not restore stale draft values. Existing pending snapshots remain authoritative. No storage keys, schemas, or course content changed.
+
+New fault-injection unit cases cover failed reads, recovery of an existing snapshot, frozen new-snapshot retry, superseded reads, missing records and submission during loading. Full browser reload/failure injection, timestamp ordering, objective feedback integrity and corrupted workspace recovery remain separate reviewed work. CI results must be checked before merging.
