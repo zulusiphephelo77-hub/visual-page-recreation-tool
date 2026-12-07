@@ -10,22 +10,12 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
-import { Route as SmartmedRouteImport } from './routes/smartmed'
-import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
-import { Route as AuthenticatedPatientRouteImport } from './routes/_authenticated/patient'
-import { Route as LoginFacilityRouteImport } from './routes/login.facility'
-import { Route as LoginPatientRouteImport } from './routes/login.patient'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
-  id: '/_authenticated',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthRoute = AuthRouteImport.update({
@@ -38,63 +28,22 @@ const ResetPasswordRoute = ResetPasswordRouteImport.update({
   path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SmartmedRoute = SmartmedRouteImport.update({
-  id: '/smartmed',
-  path: '/smartmed',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
-  id: '/dashboard',
-  path: '/dashboard',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedPatientRoute = AuthenticatedPatientRouteImport.update({
-  id: '/patient',
-  path: '/patient',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const LoginFacilityRoute = LoginFacilityRouteImport.update({
-  id: '/login/facility',
-  path: '/login/facility',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LoginPatientRoute = LoginPatientRouteImport.update({
-  id: '/login/patient',
-  path: '/login/patient',
-  getParentRoute: () => rootRouteImport,
-} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/smartmed': typeof SmartmedRoute
-  '/dashboard': typeof AuthenticatedDashboardRoute
-  '/patient': typeof AuthenticatedPatientRoute
-  '/login/facility': typeof LoginFacilityRoute
-  '/login/patient': typeof LoginPatientRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/smartmed': typeof SmartmedRoute
-  '/dashboard': typeof AuthenticatedDashboardRoute
-  '/patient': typeof AuthenticatedPatientRoute
-  '/login/facility': typeof LoginFacilityRoute
-  '/login/patient': typeof LoginPatientRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/smartmed': typeof SmartmedRoute
-  '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
-  '/_authenticated/patient': typeof AuthenticatedPatientRoute
-  '/login/facility': typeof LoginFacilityRoute
-  '/login/patient': typeof LoginPatientRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -102,42 +51,22 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/reset-password'
-    | '/smartmed'
-    | '/dashboard'
-    | '/patient'
-    | '/login/facility'
-    | '/login/patient'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/auth'
     | '/reset-password'
-    | '/smartmed'
-    | '/dashboard'
-    | '/patient'
-    | '/login/facility'
-    | '/login/patient'
   id:
     | '__root__'
     | '/'
-    | '/_authenticated'
     | '/auth'
     | '/reset-password'
-    | '/smartmed'
-    | '/_authenticated/dashboard'
-    | '/_authenticated/patient'
-    | '/login/facility'
-    | '/login/patient'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
-  SmartmedRoute: typeof SmartmedRoute
-  LoginFacilityRoute: typeof LoginFacilityRoute
-  LoginPatientRoute: typeof LoginPatientRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -147,13 +76,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_authenticated': {
-      id: '/_authenticated'
-      path: ''
-      fullPath: '/'
-      preLoaderRoute: typeof AuthenticatedRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth': {
@@ -170,65 +92,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/smartmed': {
-      id: '/smartmed'
-      path: '/smartmed'
-      fullPath: '/smartmed'
-      preLoaderRoute: typeof SmartmedRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_authenticated/dashboard': {
-      id: '/_authenticated/dashboard'
-      path: '/dashboard'
-      fullPath: '/dashboard'
-      preLoaderRoute: typeof AuthenticatedDashboardRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/patient': {
-      id: '/_authenticated/patient'
-      path: '/patient'
-      fullPath: '/patient'
-      preLoaderRoute: typeof AuthenticatedPatientRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/login/facility': {
-      id: '/login/facility'
-      path: '/login/facility'
-      fullPath: '/login/facility'
-      preLoaderRoute: typeof LoginFacilityRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/login/patient': {
-      id: '/login/patient'
-      path: '/login/patient'
-      fullPath: '/login/patient'
-      preLoaderRoute: typeof LoginPatientRouteImport
-      parentRoute: typeof rootRouteImport
-    }
   }
 }
 
-interface AuthenticatedRouteRouteChildren {
-  AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
-  AuthenticatedPatientRoute: typeof AuthenticatedPatientRoute
-}
-
-const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
-  AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
-  AuthenticatedPatientRoute: AuthenticatedPatientRoute,
-}
-
-const AuthenticatedRouteRouteWithChildren =
-  AuthenticatedRouteRoute._addFileChildren(AuthenticatedRouteRouteChildren)
-
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
   ResetPasswordRoute: ResetPasswordRoute,
-  SmartmedRoute: SmartmedRoute,
-  LoginFacilityRoute: LoginFacilityRoute,
-  LoginPatientRoute: LoginPatientRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

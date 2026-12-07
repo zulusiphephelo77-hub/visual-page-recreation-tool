@@ -1,10 +1,10 @@
 # Folio lifecycle contracts and incremental state-machine audit
 
-Baseline: main 7a21d5b247c04a09ec2a152834bd0d168757f6f5. Scope: Folio tutor and integration boundaries; retained SmartMed workflows are inventoried separately. This is a source-level audit, not proof that every race occurs in production.
+Baseline: main 7a21d5b247c04a09ec2a152834bd0d168757f6f5. Scope: Folio tutor and integration boundaries. This is a source-level audit, not proof that every race occurs in production.
 
 ## Decision
 
-Use small pure transitions and derived selectors, with effects at the existing browser-storage, IndexedDB and AI boundaries. Do not add a state-machine dependency, rewrite the UI, change existing IDs, migrate storage or alter SmartMed during the exam release. Maintain classic-script/offline bundling compatibility. Keep controls stable, expose precise status, preserve exact answers and make transitions reproducible by tests and future coding agents.
+Use small pure transitions and derived selectors, with effects at the existing browser-storage, IndexedDB and AI boundaries. Do not add a state-machine dependency, rewrite the UI, change existing IDs, or migrate storage. Maintain classic-script/offline bundling compatibility. Keep controls stable, expose precise status, preserve exact answers and make transitions reproducible by tests and future coding agents.
 
 ## Inventory and target contracts
 
@@ -57,15 +57,6 @@ Use small pure transitions and derived selectors, with effects at the existing b
 7. **P1:** live AI returns partially validated JSON; define per-task schemas and stable error codes, no arbitrary model actions or HTML. Do not expose answer keys as student-facing data. Local packs are inspectable by design.
 8. **P2:** URL/view consistency, reader loading indicators, accessible error announcements and operation-specific cancellation. Keep independent read-only interactions responsive; only lock actions that conflict.
 9. **P2:** multi-tab/cross-device conflict handling requires a separately designed storage migration, not an exam-week refactor.
-
-## Retained SmartMed boundary (not modified)
-
-- Auth chooser, facility login (facility kind/selection/demo/submit), patient login/sign-up, password recovery, authenticated route guard, Supabase session/role checks and sign-out: keep authentication distinct from form status.
-- SmartMed demo useStored/useSession, fullscreen, visit notes and stock search/filter: local load/edit/save and view selection.
-- Authenticated dashboard tab/query refresh, stock filter and adjustment form, notes editing, clinic schedule/stops, staff/location/medicine creation and profile save: input/edit/mutation/persist/error. TanStack Query already provides request lifecycle; do not duplicate it.
-- Transfer request: pending → completed or rejected. Patient request: pending → fulfilled or declined. Inventory: quantity-derived in/low/out, alert generation, ledger updates. Server transitions in dashboard.functions.ts must be authorised and atomic; review transaction/idempotency in a separate SmartMed audit.
-- Patient portal search mutation: idle → pending → success/error. Keep patient results scoped and avoid storing sensitive details in tutor traces.
-- Generic Radix controls and React Query lifecycles already have component/library-managed states; do not replace them.
 
 ## UX / DX / AX contract
 

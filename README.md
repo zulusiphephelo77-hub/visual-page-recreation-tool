@@ -1,10 +1,10 @@
 # Folio exam tutor
 
-The homepage is a subject-independent exam tutor. Upload documents individually or organise them in folders. Open a document or folder for source-based chat and a reader. The Teach tab opens the module directly. Each workspace keeps its own course, drafts, submission history and results. The sample course is available from the library. The original SmartMed project is available at `/smartmed`.
+The homepage is a subject-independent exam tutor. Upload documents individually or organise them in folders. Open a document or folder for source-based chat and a reader. The Teach tab opens the module directly. Each workspace keeps its own course, drafts, submission history and results. The sample course is available from the library.
 
 Answers, source files and results are saved in the current browser. **Backup Answers** copies all parts, including unfinished ones. **Submit Answers for Marking** sends a snapshot to the site's study conversation. The built-in SDS600 course, both mock papers and imported study packs run locally without an AI credential. Drafts are keyed per answer. IndexedDB stores a frozen copy of each submission before marking. Only the latest marked attempt per assessment counts towards cumulative scores. Export JSON for exact whitespace, IDs and choice values. Clearing browser data clears local records.
 
-Custom courses and image transcription use Lovable AI. Live calls require a verified Supabase session and a user ID on the server-side `FOLIO_AI_USER_IDS` comma-separated allowlist, as well as `LOVABLE_API_KEY`. An empty allowlist disables paid inference. Local study needs neither sign-in nor a key. An optional `LOVABLE_TUTOR_MODEL` selects the gateway model. The browser loads PDF.js when a PDF is first opened.
+Custom courses and image transcription use Lovable AI. Live calls require a verified Supabase session and a user ID on the server-side `FOLIO_AI_USER_IDS` comma-separated allowlist, as well as `LOVABLE_API_KEY`. An empty allowlist disables paid inference. Local study needs neither sign-in nor a key. Existing authorised users can sign in at `/auth`. An optional `LOVABLE_TUTOR_MODEL` selects the gateway model. The browser loads PDF.js when a PDF is first opened.
 
 This project was built with [Lovable](https://lovable.dev).
 
