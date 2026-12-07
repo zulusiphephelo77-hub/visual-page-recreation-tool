@@ -48,7 +48,23 @@ const scopeTitle = () => {
 const visibleFiles = () => room?.kind === "doc" ? catalog.files.filter(f => f.id === room.id) :
   workspaceFolderId() ? catalog.files.filter(f => f.folder === workspaceFolderId()) : [];
 
+function validateCatalogRecord(record) {
+  const validObject=value=>value!==null && typeof value==="object" && !Array.isArray(value);
+  const invalid=()=>{throw Error("The saved library catalog has an invalid structure.");};
+  if (!validObject(record)) invalid();
+  for (const key of ["files","folders","packs"]) {
+    if (!Array.isArray(record[key])) invalid();
+    const ids=new Set();
+    for (const item of record[key]) {
+      if (!validObject(item) || typeof item.id!=="string" || !item.id ||
+          ids.has(item.id) || (key==="packs" ? typeof (item.name||item.subject)!=="string" : typeof item.name!=="string")) invalid();
+      ids.add(item.id);
+    }
+  }
+  return record;
+}
 function catalogSave() {
+  if (catalogRestoreError) throw Error("Library restoration is required before saving.");
   localStorage.setItem(catalogKey, JSON.stringify(catalog));
 }
 
@@ -63,13 +79,13 @@ function folderOptions(chosen, lead = "Keep separate") {
     '" ' + (f.id === chosen ? "selected" : "") + '>' + esc(f.name || packSubject(f)) + '</option>').join("");
 }
 
-function migrateLibrary() {
-  const current = localStorage.getItem(catalogKey);
-  if (current) return JSON.parse(current);
+function migrateLibrary(read=key=>localStorage.getItem(key)) {
+  const current = read(catalogKey);
+  if (current!==null) return validateCatalogRecord(JSON.parse(current));
   const lib = freshCatalog(),
-    raw = localStorage.getItem("folio.exam-workspace.v1");
-  if (raw) {
-    const old = JSON.parse(raw);
+    raw = read("folio.exam-workspace.v1");
+  if (raw!==null) {
+    const old = validateWorkspaceRecord(JSON.parse(raw));
     if (old.plan || old.files?.length || old.chats?.length || Object.keys(old.answers || {}).length) {
       const id = "imported-workspace";
       lib.folders.push({
@@ -83,8 +99,9 @@ function migrateLibrary() {
       }));
       for (const t of Object.values(old.tests || {})) {
         const prefix = "folio.room.folder." + id + "/draft/" + encodeURIComponent(t.id) + "/";
-        for (const [k, v] of Object.entries(old.answers?.[t.id] || {})) localStorage.setItem(prefix + k, JSON
-          .stringify(v));
+        // A previous interrupted migration may already have newer drafts.
+        for (const [k,v] of Object.entries(old.answers?.[t.id] || {}))
+          if (localStorage.getItem(prefix+k)===null) localStorage.setItem(prefix+k,JSON.stringify(v));
       }
       const copy = JSON.stringify({
         ...old,
@@ -93,28 +110,53 @@ function migrateLibrary() {
         view: ["check", "materials"].includes(old.view) ? "materials" : old.view
       });
       const dest = "folio.room.folder." + id;
-      localStorage.setItem(dest, copy);
-      if (localStorage.getItem(dest) !== copy) throw Error(
-        "Your previous workspace could not be copied. The original is still available.");
+      const existing=localStorage.getItem(dest);
+      if (existing===null) {
+        localStorage.setItem(dest,copy);
+        if (localStorage.getItem(dest)!==copy) throw Error("Your previous workspace could not be copied. The original is still available.");
+      } else validateWorkspaceRecord(JSON.parse(existing));
       lib.legacy = true;
     }
   }
-  localStorage.setItem(catalogKey, JSON.stringify(lib));
-  return lib;
+  return validateCatalogRecord(lib);
+}
+
+function restoreCatalog() {
+  const previous=catalogRestoreError;
+  let sourceKey=previous?.key||catalogKey, raw=previous?.raw??null;
+  let currentRaw=null;
+  const read=key=>{
+    const value=localStorage.getItem(key);
+    if (value===null && previous?.key===key && previous.raw!==null)
+      throw Error("The original library record is no longer readable.");
+    if (key===catalogKey) currentRaw=value;
+    sourceKey=key;
+    raw=value;
+    return value;
+  };
+  try {
+    const candidate=migrateLibrary(read);
+    const added=!candidate.folders.some(f=>f.id===sdsFolderId);
+    if (added) candidate.folders.push({id:sdsFolderId,name:"SDS600 · Statistics for Data Science"});
+    if (currentRaw===null || added) {
+      // Publish only after the complete catalog has been committed.
+      localStorage.setItem(catalogKey,JSON.stringify(candidate));
+    }
+    catalog=candidate;
+    catalogRestoreError=null;
+    storageOK=true;
+    problem="";
+    retry=null;
+    return true;
+  } catch (e) {
+    catalogRestoreError={key:sourceKey,raw,message:errorText(e)};
+    storageOK=false;
+    return false;
+  }
 }
 
 function startLibrary() {
-  try {
-    catalog = migrateLibrary();
-    if (!catalog.folders.some(f => f.id === sdsFolderId)) {
-      catalog.folders.push({id:sdsFolderId,name:"SDS600 · Statistics for Data Science"});
-      catalogSave();
-    }
-  } catch (e) {
-    catalog = freshCatalog();
-    storageOK = false;
-    problem = errorText(e);
-  }
+  restoreCatalog();
   window.addEventListener("hashchange", syncLocation);
   window.addEventListener("online", updateSaved);
   window.addEventListener("offline", updateSaved);
@@ -134,6 +176,7 @@ function navigate(kind, id = "", next = "chat") {
 
 function syncLocation(options={}) {
   if (busy) return;
+  if (catalogRestoreError) {render();return;}
   const p = new URLSearchParams(location.hash.slice(1)),
     kind = p.get("kind"),
     id = p.get("id");
@@ -573,6 +616,20 @@ async function sendChat() {
 }
 
 function render() {
+  if (catalogRestoreError) {
+    const error=catalogRestoreError;
+    const drawer=$("#drawer");
+    if (drawer?.open) drawer.close();
+    document.body.dataset.surface="catalog-recovery";
+    $("#main").innerHTML=hero("Library recovery","My Learning Library",
+      "Your saved library could not be restored. Folio will not replace it with an empty library.")+
+      panel("Your original record is protected",
+        '<p role="alert">'+esc(error.message)+'</p><p>Retry restoration, or download the original record before seeking help. Do not clear browser data. Your separately stored documents, drafts and submissions have not been deleted.</p>'+
+        '<div class="actions">'+localButton("retry-catalog","Retry library restoration","primary")+
+        (error.raw!==null?localButton("export-unreadable-catalog","Download original record"):"")+'</div>');
+    updateSaved();
+    return;
+  }
   if (workspaceRecoveryActive()) {
     const error=workspaceRestoreError;
     const drawer=$("#drawer");
@@ -625,6 +682,14 @@ async function libraryAction(el) {
   const a = el.dataset.library,
     id = el.dataset.id;
   if (busy) return;
+  if (catalogRestoreError) {
+    if (a==="retry-catalog") {
+      restoreCatalog();
+      syncLocation();
+    } else if (a==="export-unreadable-catalog" && catalogRestoreError.raw!==null)
+      download("Folio-original-library.txt",catalogRestoreError.raw);
+    return;
+  }
   if (workspaceRecoveryActive() && !["home","retry-restore","export-unreadable-workspace"].includes(a)) return;
   switch (a) {
     case "retry-restore":
