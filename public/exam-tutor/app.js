@@ -150,25 +150,42 @@ function change(view) {
 function errorText(err) {
   return err instanceof Error ? err.message : String(err);
 }
-async function run(label, fn) {
+async function run(label, fn, {selectionGuard=null}={}) {
   if (busy) return;
   const owner=state, scope=sessionKey;
+  const hash=typeof location==="undefined" ? null : location.hash;
+  const stillOwned=()=>state===owner && sessionKey===scope;
+  let failed=false;
   busy = label;
   problem = "";
   retry = null;
-  render();
   try {
+    render();
     await fn();
   } catch (e) {
-    problem = errorText(e);
-    retry = () => {
-      if (state!==owner || sessionKey!==scope) return;
-      return run(label, fn);
-    };
+    failed=true;
+    if (stillOwned()) {
+      problem = errorText(e);
+      const retryAction=()=>{
+        if (retry!==retryAction || !stillOwned()) return;
+        if (selectionGuard && !selectionGuard()) {
+          retry=null;
+          problem="The original lesson or assessment is no longer active.";
+          render();
+          return;
+        }
+        return run(label,fn,{selectionGuard});
+      };
+      retry=retryAction;
+    }
   } finally {
     busy = "";
-    save();
-    syncLocation();
+    if (stillOwned()) save();
+    // Failed selection must not trigger same-route view normalisation.
+    // A hash change during the operation still needs to be processed.
+    if (failed && selectionGuard && stillOwned() &&
+        (typeof location==="undefined" || location.hash===hash)) render();
+    else syncLocation();
   }
 }
 
@@ -518,50 +535,115 @@ function normalizeTest(raw, id, title) {
     questions
   };
 }
-const lessonsInFlight=new Map();
-async function ensureLesson(i) {
-  const k="lesson-"+i, scope=sessionKey, course=state.plan, info=course.lessons[i];
-  if(state.lessons[k])return;
-  const request=scope+"/"+course.id+"/"+k;
-  if(lessonsInFlight.has(request))return lessonsInFlight.get(request);
-  const work=(async()=>{
-    const payload=(course.offline||course.sample)?info:await ask("lesson",{...await contextFor(i),lesson:info});
-    if(!Array.isArray(payload.sections)||!payload.sections.length||payload.sections.some(s=>typeof s?.title!=="string"||typeof s.text!=="string"))
-      throw Error("The teaching material was incomplete. Retry this lesson.");
-    if(sessionKey===scope && state.plan===course){state.lessons[k]={...info,sections:payload.sections};save();}
-  })();
-  lessonsInFlight.set(request,work);
-  try{await work;}finally{lessonsInFlight.delete(request);}
+// Preparation requests are owned by an exact workspace visit and course object.
+function studyRequest(index,mockIndex=state.mockIndex||0) {
+  const workspace=state, scope=sessionKey, course=state.plan;
+  if (!course || !Number.isInteger(index) || index<0 || index>course.lessons.length)
+    throw Error("Choose a valid lesson or mock examination.");
+  const mock=index===course.lessons.length;
+  if (mock && (!Number.isInteger(mockIndex) || mockIndex<0 ||
+      mockIndex>=(course.mocks||[Sample.mock]).length)) throw Error("Choose a valid mock examination.");
+  const k=mock ? (mockIndex ? "mock-"+mockIndex : "mock") : "lesson-"+index;
+  return {workspace,scope,course,index,mockIndex,mock,k};
 }
-async function ensureTest() {
-  const k = activeKey();
-  if (state.tests[k]) return;
-  const mock = k.startsWith("mock"),
-    info = state.plan.lessons[state.current];
-  const local = state.plan.offline || state.plan.sample;
-  const raw = local ? (mock ? (state.plan.mocks||[Sample.mock])[state.mockIndex||0] : info) :
-    await ask(mock ? "mock" : "test", {...await contextFor(), lesson: mock ? "Full course" : state.lessons[k]});
-  const title=mock ? (raw.title||"Final mock examination") : "Lesson "+(state.current+1)+" · "+info.title;
-  state.tests[k]=local ? {id:state.plan.id+"/"+k,subject:state.plan.subject,title,questions:structuredClone(raw.questions)} :
-    normalizeTest(raw,state.plan.id+"/"+k,title);
-  save();
+function ownsStudyRequest(r) {
+  return state===r.workspace && sessionKey===r.scope && state.plan===r.course;
+}
+function requireStudyOwner(r) {
+  if (!ownsStudyRequest(r)) throw Error("The original course is no longer active.");
+}
+function selectionGuardFor(r) {
+  const current=state.current, mockIndex=state.mockIndex, view=state.view;
+  const hash=typeof location==="undefined" ? null : location.hash;
+  return ()=>ownsStudyRequest(r) && state.current===current &&
+    state.mockIndex===mockIndex && state.view===view &&
+    (typeof location==="undefined" || location.hash===hash);
+}
+function requireSelection(guard) {
+  if (!guard()) throw Error("The original lesson or assessment request was superseded.");
+}
+function commitStudySelection(r) {
+  state.current=r.index;
+  if (r.mock) state.mockIndex=r.mockIndex;
+}
+const studyLoads=new WeakMap();
+function scopedStudyLoad(r,key,work) {
+  let bucket=studyLoads.get(r.workspace);
+  if (!bucket || bucket.course!==r.course || bucket.scope!==r.scope) {
+    bucket={course:r.course,scope:r.scope,requests:new Map()};
+    studyLoads.set(r.workspace,bucket);
+  }
+  if (bucket.requests.has(key)) return bucket.requests.get(key);
+  const pending=Promise.resolve().then(work).finally(()=>bucket.requests.delete(key));
+  bucket.requests.set(key,pending);
+  return pending;
+}
+async function ensureLesson(i,request=studyRequest(i)) {
+  const r=request;
+  requireStudyOwner(r);
+  if (r.mock || i!==r.index) throw Error("Choose a valid lesson.");
+  const k=r.k, info=r.course.lessons[i];
+  if (r.workspace.lessons[k]) return;
+  return scopedStudyLoad(r,"lesson/"+k,async()=>{
+    requireStudyOwner(r);
+    if (r.workspace.lessons[k]) return;
+    let payload=info;
+    if (!r.course.offline && !r.course.sample) {
+      const context=await contextFor(i);
+      requireStudyOwner(r);
+      payload=await ask("lesson",{...context,lesson:info});
+    }
+    requireStudyOwner(r);
+    if (!Array.isArray(payload?.sections)||!payload.sections.length||payload.sections.some(s=>typeof s?.title!=="string"||typeof s.text!=="string"))
+      throw Error("The teaching material was incomplete. Retry this lesson.");
+    if (!r.workspace.lessons[k]) {
+      r.workspace.lessons[k]={...info,sections:payload.sections};
+      save();
+    }
+  });
+}
+async function ensureTest(r=studyRequest(state.current)) {
+  requireStudyOwner(r);
+  if (r.workspace.tests[r.k]) return;
+  return scopedStudyLoad(r,"test/"+r.k,async()=>{
+    requireStudyOwner(r);
+    if (r.workspace.tests[r.k]) return;
+    const {course,k,mock,index,mockIndex}=r, info=course.lessons[index];
+    const local=course.offline||course.sample;
+    let raw;
+    if (local) raw=mock ? (course.mocks||[Sample.mock])[mockIndex] : info;
+    else {
+      const context=await contextFor(index);
+      requireStudyOwner(r);
+      raw=await ask(mock?"mock":"test",{...context,lesson:mock?"Full course":r.workspace.lessons[k]});
+    }
+    requireStudyOwner(r);
+    if (!raw || !Array.isArray(raw.questions) || !raw.questions.length)
+      throw Error("The tutor returned an empty assessment. Retry generation.");
+    const title=mock?(raw.title||"Final mock examination"):"Lesson "+(index+1)+" · "+info.title;
+    const test=local?{id:course.id+"/"+k,subject:course.subject,title,questions:structuredClone(raw.questions)}:
+      normalizeTest(raw,course.id+"/"+k,title);
+    if (!r.workspace.tests[k]) {r.workspace.tests[k]=test;save();}
+  });
 }
 
 function openLesson(i) {
-  if (!Number.isInteger(i) || i < 0 || i > state.plan.lessons.length) return;
-  state.current = i;
-  if (i === state.plan.lessons.length) {
-    if (state.results.mock) {
-      state.last = "mock";
-      change("results");
-    } else return run("Preparing the mock exam…", async () => {
-      await ensureTest();
-      change("test");
-    });
-  } else return run("Preparing your lesson…", async () => {
-    await ensureLesson(i);
+  if (busy || !state.plan || !Number.isInteger(i) || i<0 || i>state.plan.lessons.length) return;
+  const request=studyRequest(i), guard=selectionGuardFor(request);
+  if (request.mock && state.results[request.k]) {
+    commitStudySelection(request);
+    state.last=request.k;
+    change("results");
+    return;
+  }
+  if (request.mock) return startAssessment(i,request.mockIndex);
+  return run("Preparing your lesson…",async()=>{
+    requireSelection(guard);
+    await ensureLesson(i,request);
+    requireSelection(guard);
+    commitStudySelection(request);
     change("lesson");
-  });
+  },{selectionGuard:guard});
 }
 
 function table(rows) {

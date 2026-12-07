@@ -251,6 +251,25 @@ try{
   assert.equal(await page.evaluate(()=>localStorage.getItem("folio.library.v2")),original);
   assert.ok(await page.getByRole("button",{name:/Renamed acceptance subject/}).count());
  });
+ await step("Failed lesson preparation retains the selection and retries safely",async()=>{
+  await room("sds600-training");await roadmap();
+  const before=await page.evaluate(()=>({current:state.current,view:state.view,mockIndex:state.mockIndex}));
+  const target=before.current===0?1:0;
+  await page.evaluate(()=>{
+    const original=ensureLesson;
+    let failed=false;
+    ensureLesson=async(...args)=>{
+      if (!failed) {failed=true;throw Error("Injected lesson preparation failure");}
+      return original(...args);
+    };
+  });
+  await click('[data-action="openlesson"][data-i="'+target+'"]');
+  await page.getByRole("alert").filter({hasText:"Injected lesson preparation failure"}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>({current:state.current,view:state.view,mockIndex:state.mockIndex})),before);
+  await click('[data-action="retry"]');
+  await page.waitForFunction(i=>state.current===i && state.view==="lesson" && !busy,target);
+  assert.equal(await page.getByRole("alert").filter({hasText:"Injected lesson preparation failure"}).count(),0);
+ });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
 finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests},null,2));await browser.close();}
