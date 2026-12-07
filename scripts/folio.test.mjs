@@ -189,3 +189,75 @@ test("a partial AI retry failure preserves its persisted grade and retries the c
  assert.equal(run("attempt.result.rows[0].earned"),2);
  assert.equal(run("attempt.answers.b"),"exact code");
 });
+
+function recoveryHarness(materials) {
+ const run=load({Materials:materials,localStorage:{getItem(){return null;},setItem(){}}});
+ run(`var tab='teach', graded=[], reported=[], writes=0;
+   var render=()=>{}, syncLocation=()=>{}, report=e=>reported.push(String(e));
+   save=()=>{};message=()=>{};
+   gradeAttempt=async a=>{graded.push(a)};
+   sessionKey='room';state=fresh();state.plan={id:'course',lessons:[{},{}]};
+   state.tests['lesson-0']={id:'t',title:'Test',questions:[{id:'q',type:'programming',prompt:'Write code',marks:2}]};
+   state.answers.t={q:'  original code\\n'};`);
+ return run;
+}
+test("failed history recovery blocks writes and retries the saved pending snapshot",async()=>{
+ const old={id:"attempt/room/old",scope:"room",k:"lesson-0",time:1,test:{id:"t",title:"Test",questions:[{id:"q",type:"programming",prompt:"Write code",marks:2}]},answers:{q:"  persisted code\n"}};
+ let fail=true;const writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>{if(fail)throw Error("IDB unavailable");return [old.id];},get:async id=>id===old.id?old:null,put:async a=>writes.push(a)});
+ assert.equal(await run("hydrateDrafts()"),false);
+ // The first submit is also a recovery attempt and must fail closed.
+ await run("submit()");
+ assert.equal(writes.length,0);
+ assert.equal(run("graded.length"),0);
+ assert.match(run("problem"),/could not be recovered/);
+ assert.equal(run("state.answers.t.q"),"  original code\n");
+ run("state.answers.t.q='edited after failure'");
+ fail=false;
+ await run("retry()");
+ assert.equal(writes.length,0);
+ assert.equal(run("graded[0].id"),old.id);
+ assert.equal(run("graded[0].answers.q"),old.answers.q);
+ assert.equal(run("state.answers.t.q"),"edited after failure");
+});
+test("retry after failed history read keeps the original new submission snapshot",async()=>{
+ let fail=true;const writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>{if(fail)throw Error("IDB unavailable");return [];},get:async()=>null,put:async a=>writes.push(a)});
+ await run("submit()");
+ assert.equal(writes.length,0);
+ run("state.answers.t.q='new draft'");
+ fail=false;await run("retry()");
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].answers.q,"  original code\n");
+ assert.equal(run("graded[0].id"),writes[0].id);
+ assert.equal(run("state.answers.t.q"),"new draft");
+});
+test("a superseded history read cannot authorise a submission",async()=>{
+ const pending=[];const writes=[];
+ const run=recoveryHarness({attemptKeys:()=>new Promise(resolve=>pending.push(resolve)),get:async()=>null,put:async a=>writes.push(a)});
+ run("var first=hydrateDrafts();var submitWork=submit();var second=hydrateDrafts({preserveHistory:true})");
+ pending[0]([]);await run("submitWork");
+ assert.equal(writes.length,0);
+ assert.equal(run("graded.length"),0);
+ assert.match(run("problem"),/could not be recovered/);
+ pending[1]([]);assert.equal(await run("second"),true);
+ await run("retry()");
+ assert.equal(writes.length,1);
+});
+test("a listed but missing snapshot cannot be treated as empty history",async()=>{
+ const writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>["attempt/room/missing"],get:async()=>null,put:async a=>writes.push(a)});
+ await run("submit()");
+ assert.equal(writes.length,0);
+ assert.equal(run("graded.length"),0);
+ assert.match(run("problem"),/could not be recovered/);
+});
+test("submission waits for a successful pending-history read",async()=>{
+ let resolveKeys;const writes=[];
+ const run=recoveryHarness({attemptKeys:()=>new Promise(resolve=>{resolveKeys=resolve}),get:async()=>null,put:async a=>writes.push(a)});
+ run("var loading=hydrateDrafts();var submitting=submit()");
+ assert.equal(writes.length,0);
+ resolveKeys([]);await run("submitting");
+ assert.equal(writes.length,1);
+ assert.equal(run("graded[0].answers.q"),"  original code\n");
+});

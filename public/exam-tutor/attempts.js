@@ -69,7 +69,7 @@ function belongsToCurrentAssessment(workspace, a) {
 }
 // Persist only the lookup and explicit retake decision; frozen attempts
 // and grades remain the source of truth in IndexedDB.
-let historyLoad=null;
+let historyLoad=null, historyOwner=null;
 function pendingFor(workspace,k,testId) {
   if(Object.hasOwn(workspace.pendingByTest||{},testId)) return workspace.pendingByTest[testId];
   return workspace.pending?.k===k ? workspace.pending.id : null;
@@ -99,16 +99,22 @@ function preserveMarkedRows(previous, rows) {
   const prior=new Map((previous?.rows||[]).filter(r=>r.earned!==null && Number.isFinite(r.earned)).map(r=>[r.key,r]));
   return rows.map(r=>prior.get(r.key)||r);
 }
-function hydrateDrafts() {
+function hydrateDrafts({preserveHistory=false}={}) {
   const generation=++hydrationGeneration;
-  openAttempt = null;
-  attemptRows = [];
-  for (const t of Object.values(state.tests)) restoreDraft(t);
-  const scope = sessionKey, workspace=state;
-  if (!scope) {historyLoad=null;return;}
-  historyLoad=Materials.attemptKeys(scope).then(async keys => {
+  const scope=sessionKey, workspace=state;
+  const sameVisit=historyOwner?.scope===scope && historyOwner?.workspace===workspace;
+  if (!preserveHistory || !sameVisit) {
+    openAttempt=null;
+    attemptRows=[];
+  }
+  // A recovery retry must not restore older storage values over an edited draft.
+  if (!preserveHistory) for (const t of Object.values(state.tests)) restoreDraft(t);
+  historyOwner={scope,workspace};
+  if (!scope) {historyLoad=null;return Promise.resolve(false);}
+  historyLoad=(async()=>Materials.attemptKeys(scope))().then(async keys => {
     const list = await Promise.all(keys.map(k => Materials.get(k)));
-    const items = await Promise.all(list.filter(Boolean).map(async a => ({
+    if (list.some((a,i)=>!a || a.id!==keys[i])) throw Error("A saved submission could not be recovered.");
+    const items = await Promise.all(list.map(async a => ({
       ...a,
       result: (await Materials.get("grade/" + a.id))?.result
     })));
@@ -123,11 +129,27 @@ function hydrateDrafts() {
         };
       }
       if (tab === "results") render();
+      return true;
     }
+    return false;
   }).catch(e => {
-    if (scope===sessionKey && workspace===state && generation===hydrationGeneration) report(e);
+    if (scope===sessionKey && workspace===state && generation===hydrationGeneration) {
+      historyLoad=null;
+      report(e);
+    }
+    return false;
   });
   return historyLoad;
+}
+
+async function requireRecoveredHistory(scope,workspace) {
+  if (!scope || sessionKey!==scope || state!==workspace)
+    throw Error("The original study workspace is no longer active.");
+  const load=historyOwner?.scope===scope && historyOwner?.workspace===workspace && historyLoad
+    ? historyLoad : hydrateDrafts({preserveHistory:true});
+  const recovered=await load;
+  if (!recovered || historyLoad!==load || sessionKey!==scope || state!==workspace)
+    throw Error("Previous submissions could not be recovered. Your draft is unchanged. Back up your answers or retry before submitting.");
 }
 
 function restoreDraft(t) {
@@ -375,10 +397,16 @@ async function submit() {
       if (!saved) {
         // History may still be loading after a refresh; do not create a second
         // attempt before resolving its existing pending snapshot.
-        await historyLoad;
+        await requireRecoveredHistory(scope,workspace);
+        if (sessionKey!==scope || state!==workspace || state.tests[k]?.id!==t.id)
+          throw Error("The original assessment is no longer active.");
         const pending=pendingFor(workspace,k,t.id);
         const previous=pending ? await Materials.get(pending) : null;
-        if (previous && previous.test.id===t.id && previous.scope===scope) saved=previous;
+        if (pending && (!previous || previous.id!==pending || previous.test?.id!==t.id || previous.scope!==scope)) {
+          historyLoad=null;
+          throw Error("The saved submission could not be verified. Your draft is unchanged. Back up your answers or retry recovery.");
+        }
+        if (previous) saved=previous;
         else {
           // Idempotent write of the same frozen snapshot if acknowledgement fails.
           await Materials.put(snapshot);
