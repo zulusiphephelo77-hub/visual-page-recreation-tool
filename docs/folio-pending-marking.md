@@ -1,0 +1,15 @@
+# Pending submission and marking ownership
+
+A published assessment version owns a pending submission lookup, keyed by the complete test ID (not its lesson position). Existing IndexedDB attempt and grade records remain authoritative. Legacy single-pending metadata is reconciled from history when a room opens. A retake records the last attempt ID that must not be automatically resumed, even after refresh. Older submissions remain available for marking from history.
+
+- Unsubmitted draft → frozen attempt → stored → awaiting grading → graded / partial.
+- Failed grading: retry the same saved ID; do not read edited draft values.
+- Partial grade: keep all awarded rows, request remaining marks if authorised online AI is available, report failures without replacing the previous grade.
+- Explicit retake: dismiss automatic resume for that assessment only; other assessment pending IDs remain unchanged.
+- Completed grades never need repeated AI evaluation.
+- Review of older attempts uses original assessment lesson context rather than the currently selected lesson.
+- Existing offline courses continue to use local scoring and external feedback for practical answers. No network service or paid dependency is added.
+
+Test legacy migration, independent pending records, retake refresh, local marks preserved on retry, correct lesson context, and the full existing offline acceptance suite. The browser test now reads the URL from Playwright rather than using the Node.js-global-inaccessible location object.
+
+Remaining: cross-tab storage conflicts, storage failure reporting during hydration, archived course content recovery, scoped document/lesson operation cancellation and stronger AI schema validation.

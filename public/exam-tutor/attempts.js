@@ -67,14 +67,46 @@ function mergeAttemptHistory(existing, loaded) {
 function belongsToCurrentAssessment(workspace, a) {
   return workspace.tests[a.k]?.id === a.test.id;
 }
+// Persist only the lookup and explicit retake decision; frozen attempts
+// and grades remain the source of truth in IndexedDB.
+let historyLoad=null;
+function pendingFor(workspace,k,testId) {
+  if(Object.hasOwn(workspace.pendingByTest||{},testId)) return workspace.pendingByTest[testId];
+  return workspace.pending?.k===k ? workspace.pending.id : null;
+}
+function setPending(workspace,testId,id) {
+  workspace.pendingByTest={...workspace.pendingByTest,[testId]:id};
+}
+function reconcilePending(workspace,history) {
+  const latest=new Map();
+  for(const a of history) {
+    if(!belongsToCurrentAssessment(workspace,a)) continue;
+    const previous=latest.get(a.test.id);
+    if(!previous || a.time>previous.time || (a.time===previous.time && a.id>previous.id)) latest.set(a.test.id,a);
+  }
+  for(const a of latest.values()) {
+    setPending(workspace,a.test.id,!a.result && workspace.retakeFromByTest?.[a.test.id]!==a.id ? a.id : null);
+  }
+  workspace.pending=null;
+}
+function startRetake(workspace,attempt,history) {
+  const latest=history.find(a=>a.test.id===attempt.test.id);
+  workspace.retakeFromByTest={...workspace.retakeFromByTest,[attempt.test.id]:latest?.id||attempt.id};
+  setPending(workspace,attempt.test.id,null);
+  if(workspace.pending?.k===attempt.k) workspace.pending=null;
+}
+function preserveMarkedRows(previous, rows) {
+  const prior=new Map((previous?.rows||[]).filter(r=>r.earned!==null && Number.isFinite(r.earned)).map(r=>[r.key,r]));
+  return rows.map(r=>prior.get(r.key)||r);
+}
 function hydrateDrafts() {
   const generation=++hydrationGeneration;
   openAttempt = null;
   attemptRows = [];
   for (const t of Object.values(state.tests)) restoreDraft(t);
   const scope = sessionKey, workspace=state;
-  if (!scope) return;
-  return Materials.attemptKeys(scope).then(async keys => {
+  if (!scope) {historyLoad=null;return;}
+  historyLoad=Materials.attemptKeys(scope).then(async keys => {
     const list = await Promise.all(keys.map(k => Materials.get(k)));
     const items = await Promise.all(list.filter(Boolean).map(async a => ({
       ...a,
@@ -82,12 +114,9 @@ function hydrateDrafts() {
     })));
     if (scope===sessionKey && workspace===state && generation===hydrationGeneration) {
       attemptRows=mergeAttemptHistory(attemptRows,items);
+      reconcilePending(state,attemptRows);
       for (const a of attemptRows) {
         if (!belongsToCurrentAssessment(state,a)) continue;
-        if (!a.result && (!state.pending || state.pending.id === a.id)) state.pending = {
-          k: a.k,
-          id: a.id
-        };
         if (a.result && (!state.results[a.k] || state.results[a.k].time < a.time)) state.results[a.k] = {
           ...a.result,
           time: a.time
@@ -98,6 +127,7 @@ function hydrateDrafts() {
   }).catch(e => {
     if (scope===sessionKey && workspace===state && generation===hydrationGeneration) report(e);
   });
+  return historyLoad;
 }
 
 function restoreDraft(t) {
@@ -237,6 +267,11 @@ async function gradeAttempt(a) {
   const t = state.tests[a.k];
   if (!t || t.id !== a.test.id) throw Error(
     "The original assessment is archived. Export this saved attempt for external marking.");
+  const prior=a.result || (await Materials.get("grade/"+a.id))?.result;
+  if(prior && prior.markedMax===prior.max) {
+    return finishGrade(a,prior.rows,{strengths:prior.strengths||[],weaknesses:prior.weaknesses||[],priorities:prior.priorities||[],worked:prior.worked||""});
+  }
+  const index=a.k.startsWith("lesson-") ? Number(a.k.slice(7)) : state.plan.lessons.length;
   let rows, insights;
   if (state.plan.offline || state.plan.sample || t.training) {
     rows = offlineScore(t, a);
@@ -251,7 +286,7 @@ async function gradeAttempt(a) {
     };
   } else {
     const res = await ask("mark", {
-      ...await contextFor(),
+      ...await contextFor(index),
       questions: leaves(a.test),
       answers: a.answers,
       lesson: state.lessons[a.k],
@@ -265,16 +300,19 @@ async function gradeAttempt(a) {
       worked: typeof res.worked === "string" ? res.worked : ""
     };
   }
+  rows=preserveMarkedRows(prior,rows);
   // Generated training choices are scored locally, even if the marking service fails.
   // If practical work exists, use authorised AI when available; otherwise keep it pending.
   if (t.training && !state.plan.offline && !state.plan.sample && rows.some(r=>r.earned===null)) {
     try {
-      const res=await ask("mark",{...await contextFor(),questions:leaves(a.test),answers:a.answers,lesson:state.lessons[a.k]});
+      const res=await ask("mark",{...await contextFor(index),questions:leaves(a.test),answers:a.answers,lesson:state.lessons[a.k]});
       const evaluated=gradeRows(a.test,a.answers,res.rows);
       rows=rows.map((r,i)=>r.earned===null?evaluated[i]:r);
       insights={strengths:list(res.strengths),weaknesses:list(res.weaknesses),priorities:list(res.priorities),worked:typeof res.worked==="string"?res.worked:""};
-    } catch {
-      // Local scores and exact submitted answers remain usable without a gateway.
+    } catch (error) {
+      // Initial marking still publishes local scores. Explicit partial retry
+      // must report a failure rather than silently claim new feedback.
+      if(prior) throw error;
     }
   }
   return finishGrade(a, rows, insights);
@@ -305,6 +343,7 @@ async function finishGrade(a, rows, insights) {
   if (current && (!state.results[a.k] || state.results[a.k].time <= a.time)) state.results[a.k]=result;
   if (current) state.last=a.k;
   state.selectedAttempt = a.id;
+  if (pendingFor(state,a.k,a.test.id)===a.id) setPending(state,a.test.id,null);
   if (state.pending?.id === a.id) state.pending = null;
   save();
   message("Tutor", a.test.title + " · " + result.earned + " / " + markedMax + " marked points" + (markedMax <
@@ -325,7 +364,6 @@ async function submit() {
   const t=currentTest();
   if (!t) return;
   const scope=sessionKey, workspace=state, k=activeKey();
-  const pending=state.pending?.k===k ? state.pending.id : null;
   // Capture once, before any storage or marking await. Retry owns this ID.
   const snapshot={schema:"folio-attempt-v1",id:"attempt/"+scope+"/"+uid(),k,time:Date.now(),scope,test:unsignedTest(t),answers:freezeAnswers(t)};
   let saved=null;
@@ -335,6 +373,10 @@ async function submit() {
       if (sessionKey!==scope || state!==workspace || state.tests[k]?.id!==t.id)
         throw Error("The assessment changed. Reopen the original assessment.");
       if (!saved) {
+        // History may still be loading after a refresh; do not create a second
+        // attempt before resolving its existing pending snapshot.
+        await historyLoad;
+        const pending=pendingFor(workspace,k,t.id);
         const previous=pending ? await Materials.get(pending) : null;
         if (previous && previous.test.id===t.id && previous.scope===scope) saved=previous;
         else {
@@ -343,7 +385,8 @@ async function submit() {
           saved=snapshot;
         }
         attemptRows=mergeAttemptHistory([saved,...attemptRows.filter(x=>x.id!==saved.id)],[]);
-        state.pending={id:saved.id,k:saved.k};
+        setPending(state,t.id,saved.id);
+        if(state.pending?.k===k) state.pending=null;
         state.selectedAttempt=saved.id;
         state.submitted=[...new Set([...(state.submitted||[]),saved.k])];
         save();
@@ -383,6 +426,7 @@ function historyView() {
       '</details>';
   }).join("");
   const current=belongsToCurrentAssessment(state,a);
+  const canRetryPartial=current && r && r.markedMax<r.max && state.tests[a.k]?.training && !state.plan?.offline && !state.plan?.sample;
   const next = current && a.k.startsWith("lesson-") ? Number(a.k.slice(7)) + 1 : null;
   return hero("Submission feedback", a.test.title) + panel("", score + picker +
       '<p class="caption">Cumulative marked points (latest graded submission per assessment): ' + sum[0] + ' / ' +
@@ -396,7 +440,7 @@ function historyView() {
     panel("", '<div class="tools-row">' + localButton("export-attempt", "Export frozen submission") + localButton(
         "export-marking-text", "Export for ChatGPT") +
       '<label class="btn alt upload-label">Import feedback<input class="sr" id="import-feedback" type="file" accept=".json"></label>' +
-      (!r && current ? localButton("retry-mark", "Retry marking", "primary") : "") + (current ? localButton("retake",
+      (!r && current ? localButton("retry-mark", "Retry marking", "primary") : canRetryPartial ? localButton("retry-mark","Retry pending marks","primary") : "") + (current ? localButton("retake",
       "Retake assessment") : '<p class="caption">Archived assessment · export or import feedback for the original attempt.</p>') + (next !== null ? localButton("next-lesson", next < state.plan.lessons.length ?
         "Continue to next lesson" : "Open mock exams", "primary", 'data-index="' + next + '"') : "") + '</div>');
 }
@@ -430,13 +474,14 @@ async function assessmentAction(a, el) {
   }
   if (a === "retry-mark") {
     const saved = chosenAttempt();
+    if (!saved || !belongsToCurrentAssessment(state,saved)) throw Error("Select a current saved submission to retry.");
     await run("Marking the frozen answers…", () => gradeAttempt(saved));
   }
   if (a === "retake") {
     const at = chosenAttempt();
     if (!at || !belongsToCurrentAssessment(state,at)) throw Error("This assessment is archived. Export its original submission instead.");
     setAssessmentKey(at.k);
-    state.pending = null;
+    startRetake(state,at,attemptRows);
     change("test");
     toast("Previous attempt preserved. Edit the draft and submit a new attempt.");
   }

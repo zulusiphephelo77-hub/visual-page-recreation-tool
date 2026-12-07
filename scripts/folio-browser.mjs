@@ -133,9 +133,10 @@ try{
   await page.locator('#folder-name').fill('Browser acceptance subject');
   await click('#folder-form button');
   await page.waitForFunction(()=>new URLSearchParams(location.hash.slice(1)).get('kind')==='folder');
-  const params=()=>new URLSearchParams(location.hash.slice(1));
+  const params=()=>new URLSearchParams(new URL(page.url()).hash.slice(1));
   const folderId=params().get('id');
   assert.ok(folderId);
+  await page.getByRole("heading",{name:"Browser acceptance subject",exact:true}).first().waitFor();
   assert.equal(await page.locator('.room-head h1').innerText(),'Browser acceptance subject');
   assert.deepEqual(await page.locator('.room-tabs button').allTextContents(),['Overview','Chat','Documents','Roadmap','Teach','Assessments','Results','Mock Exams','Revision']);
   await click('[data-library="renamefolder"]');await visible('#folder-name');
