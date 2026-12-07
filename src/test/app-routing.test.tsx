@@ -15,3 +15,8 @@ describe("App routing", () => {
     expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
   });
 });
+
+it("registers only Folio and its account routes", () => {
+ const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+ expect(Object.keys(router.routesById).sort()).toEqual(["/", "/auth", "/reset-password", rootRouteId].sort());
+});

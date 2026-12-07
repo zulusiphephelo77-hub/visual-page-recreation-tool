@@ -3,7 +3,10 @@ on:
   pull_request:
     paths:
       - "public/exam-tutor/**"
-      - "src/lib/exam-tutor.functions.ts"
+      - "src/**"
+      - "drizzle/**"
+      - "public/folio.svg"
+      - "public/favicon.ico"
       - "scripts/folio*.mjs"
       - "src/routes/index.tsx"
       - ".github/workflows/folio-checks.yml"
