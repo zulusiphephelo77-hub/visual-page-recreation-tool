@@ -67,3 +67,66 @@ Use small pure transitions and derived selectors, with effects at the existing b
 ## Release gates
 
 Run dependency-free unit tests, existing app tests, production build, offline generator and Chromium acceptance suite. Add regression tests before each extraction; compare existing saved data and versioned v1/v2 rooms. Do not merge a failed workflow. Keep main and previous offline artifacts intact. No framework, database or storage-key changes in this branch.
+
+## Drift audit — 2026-12-08
+
+Audited main: f2a267d44ec1aee339f5e93fa481dcf2f5f20215.
+PRs #9 and #10 are merged. PR #10 workflow 47935344136 completed successfully (READ, GitHub workflow metadata); this is not a fresh fault-injection run.
+READ denotes inspected source or tests. GUESSED denotes an inferred, unreproduced failure scenario.
+References to classic scripts below are relative to public/exam-tutor/ at the audited commit.
+
+### Baseline P0/P1 reconciliation
+
+| Baseline risk | Status | Source evidence and remaining work |
+| --- | --- | --- |
+| Per-key draft persistence | READ FIXED | attempts.js:10-24,133-148; app.js:66-72. Unit tests 54-85 cover independent failures and recovery. Unsaved memory does not survive browser closure. |
+| Hydration generation and merge | READ FIXED | attempts.js:57-69,102-130 (PR #9). Scope, workspace and generation guards; merge by attempt ID. Unit tests 122-135. Submit-during-hydration and pending-refresh integration tests remain. Do not duplicate Section 2a implementation. |
+| Single pending slot | READ PARTLY FIXED | attempts.js:73-97,115-130,375-395 (PR #10). pendingByTest and retake decisions isolate assessments; legacy fallback remains. Hydration rejection is swallowed before submission. GUESSED: failed history recovery with missing pending metadata may permit a duplicate. |
+| Historical marking | READ PARTLY FIXED | attempts.js:118-124,334-347,532-546. Assessment-version and timestamp checks exist; equal timestamps have no consistent tie-breaker. Imported feedback can replace already awarded objective marks; automatic retries preserve awarded rows. Test older feedback after a newer retake. |
+| Lesson navigation | READ STILL PRESENT | app.js:523-538. Selection changes before generation succeeds. GUESSED: failed load leaves selection and view inconsistent. |
+| Retry ownership | READ PARTLY FIXED | app.js:126-145,509-520. Workspace and scope captured, but course, lesson and request identity are not fully scoped. |
+| Restoration error suppression | READ STILL PRESENT | library.js:106-121,166-196; app.js:56-63. Changed-room navigation clears restoration error; fresh state can be saved after a failed restoration. GUESSED: unreadable workspace may be overwritten. Recommend P0. |
+| Upload consistency | READ STILL PRESENT | library.js:291-330. Catalog failure removes in-memory metadata, not the persisted blob. Retry generates another ID. |
+| Rejected IndexedDB open | READ FIXED | materials.js:8-31. Failed opens clear cached promise; writes resolve after transaction completion. Failed-open and aborted-transaction tests outstanding. Blocked upgrades lack explicit handling. |
+| Progress semantics | READ STILL PRESENT | app.js:411-424; attempts.js:192-194; library.js:432-437. Submitted and partially marked lessons can be reported as complete or marked. Preserve Continue while separating coverage. |
+| AI response validation | READ PARTLY FIXED | app.js:153-172,443-508; actions.js:33-49; src/lib/exam-tutor.functions.ts:73-80. MCQ validation exists; comprehensive task schemas, optional teaching-block validation, strict score validation and stable error codes remain. |
+
+### Inventory ownership and coverage drift
+
+READ: All original inventory rows name an owner or implicit representation; exclusive transition ownership is incomplete. In particular, current selection, view, results, pending metadata, error state, storage status and catalog metadata have multiple writers.
+
+Existing coverage is source-inspected, not a claim of a newly executed test:
+- Unit tests (scripts/folio.test.mjs): pack allocations/validation 12-51; draft failure recovery 54-85; marking memos and MCQ validation 88-120; hydration and merge 122-135; course replacement and archived grading 136-153; pending isolation and partial retry 155-190.
+- Browser tests (scripts/folio-browser.mjs): offline lessons and mocks 34-46; draft persistence and backup 47-65; partial submission, external feedback and retake 66-81; theme and mobile width 82-91; subject folder/training and shared documents 92-128; subject creation, rename and upload 129-155.
+- Route tests (src/test/app-routing.test.tsx:9-22) cover matching and route inventory, not bridge disposal or account lifecycles.
+
+Missing dedicated coverage: host bridge disposal; startup corruption and migration; catalog failure; listing/filter empty states; navigation failure; stale pack loading; pack import persistence; upload rollback; extraction/decoding failure; IndexedDB open/abort; reader cancellation and URL disposal; live roadmap/lesson/assessment generation; lesson/mock failure; actual browser quota error; failed workspace restore; submit during hydration and pending refresh; failed marking across reload; timestamp ties; retake refresh; invalid backup/feedback; progress semantics; chat retry; scoped operation retry/cancellation; auth/rate-limit/gateway failure; per-task AI schemas; connectivity transitions; concurrent UI errors.
+
+Additional machines (READ):
+- Account sign-in/recovery and password reset: src/routes/auth.tsx:8-13; src/routes/reset-password.tsx:24-63.
+- Subject identity/rename/version grouping: library.js:29-31,361-413,715-759.
+- Document movement and memo association: library.js:687-699,780-787,798-807.
+- Teaching preferences and relevant source retrieval: library.js:790-850.
+- Revision priorities: library.js:474-486.
+- AI rate-limit lifecycle: src/lib/exam-tutor.functions.ts:29-39.
+- Pending reconciliation and partial marking retries: attempts.js:73-101,266-318.
+
+### Additional risks
+
+- READ: Imported-pack hydration uses scope-only guards and an unscoped rejection handler (library.js:197-210).
+- READ: Pack import lacks rollback after catalog failure (attempts.js:608-622).
+- READ: Memo association lacks persistence rollback (library.js:798-807).
+- READ: Backup validation ignores unknown keys and defaults missing answers to blank (attempts.js:177-190). Full round-trip review deferred to Section 6.
+- READ: Initial header claims saved before restoration (index.html:28). Runtime quota exercise deferred to Section 4.
+
+### Next reviewed changes
+
+1. P0: fail closed on history recovery before submission; retain original drafts and retry identity.
+2. P0: protect corrupted workspace/catalog records from automatic overwrite.
+3. P0: deterministic latest marked-attempt selection and objective marking integrity on feedback import.
+4. P1: lesson selection rollback and scoped retry ownership.
+5. P1: upload/catalog and pack-import recovery.
+6. P1: separate submitted, partial and fully marked progress.
+7. P1: validate each AI response task and optional teaching blocks.
+
+Retain classic scripts, existing IDs and storage keys; no new dependency or migration. One reviewed change at a time, diff first. Do not equate source inspection with runtime verification. No live fault injection performed for this drift audit.
