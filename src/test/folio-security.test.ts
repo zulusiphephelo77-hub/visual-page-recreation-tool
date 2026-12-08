@@ -108,3 +108,53 @@ describe("shared project gateway cooldown",()=>{
   }finally{clock.mockRestore();}
  });
 });
+
+describe("Folio gateway response contracts",()=>{
+ const call=(task:string)=>handler()({data:{task,context:"{}"},context:{userId:"allowed-user"}});
+ const respond=(payload:unknown,finish_reason="stop")=>gateway.mockResolvedValueOnce({
+   ok:true,json:async()=>({choices:[{finish_reason,message:{content:JSON.stringify(payload)}}]})
+ });
+ it("projects only allowed fields while retaining exact whitespace and source provenance",async()=>{
+  const question={prompt:"  Calculate x.\n",type:"calculation",marks:2,correct:2.5,source:"Page 1",origin:"Original exam question",id:"untrusted",deleteAll:true};
+  respond({title:"  Original title  ",questions:[question],offline:true,secret:"gateway-private"});
+  const result=await call("test");
+  expect(result.ok).toBe(true);
+  expect(JSON.parse(result.content)).toEqual({title:"  Original title  ",questions:[{
+    prompt:question.prompt,type:"calculation",marks:2,correct:2.5,source:"Page 1",origin:"Original exam question"
+  }]});
+  respond({answer:"  Exact answer\n",secret:"gateway-private"});
+  expect(await call("chat")).toMatchObject({ok:true,content:JSON.stringify({answer:"  Exact answer\n"})});
+ });
+ it("rejects malformed MCQ keys, options, nested parts and unsafe totals at the server",async()=>{
+  const q={prompt:"Choose",type:"single",marks:2,options:["A","B","C","D"],correct:"A",model:"Reason"};
+  const bad=[
+    {questions:[{...q,correct:"Unknown"}]},
+    {questions:[{...q,options:["A"," a ","C","D"]}]},
+    {questions:[{...q,model:" "}]},
+    {questions:[{...q,type:"multi",correct:["A","A"]}]},
+    {questions:[{...q,type:"programming",correct:2}]},
+    {questions:[{...q,parts:[{...q,parts:[q]}]}]},
+    {questions:[{...q,marks:Number.MAX_SAFE_INTEGER},q]}
+  ];
+  for(const payload of bad){
+   respond(payload);
+   expect(await call("mock")).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
+  }
+  respond({questions:[{prompt:"Mixed question",parts:[q,{prompt:"Write code",type:"programming",marks:3}]}]});
+  expect(await call("test")).toMatchObject({ok:true});
+ });
+ it("rejects nonterminal or malformed envelopes without leaking upstream data",async()=>{
+  for(const reason of ["length","content_filter","tool_calls"]){
+   respond({answer:"private source text"},reason);
+   const result=await call("chat");
+   expect(result).toMatchObject({ok:false,code:"AI_RESPONSE_INCOMPLETE"});
+   expect(JSON.stringify(result)).not.toContain("private source text");
+  }
+  gateway.mockResolvedValueOnce({ok:true,json:async()=>({choices:[{message:{content:"not JSON: private source text"}}]})});
+  const result=await call("chat");
+  expect(result).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
+  expect(JSON.stringify(result)).not.toContain("private source text");
+  respond({answer:"Recovery"});
+  expect(await call("chat")).toMatchObject({ok:true});
+ });
+});
