@@ -333,6 +333,81 @@ try{
   await second.screenshot({path:resolve(report,"persona-second-tab.png"),fullPage:true});
   results.push({name:"Shared-profile second-tab frozen history recovery",status:"passed"});
  }finally{await second.close();}
+ // Audit Pack v2 §9a: use an isolated synthetic offline pack, not a
+ // production course or a mutation of the existing subject fixtures.
+ {
+  const lessonTitle="Lesson_"+ "X".repeat(193);
+  assert.equal(lessonTitle.length,200);
+  const blankQuestions=Array.from({length:40},(_,i)=>i%3===0?
+    {id:"q"+i,type:"programming",prompt:"Write a short example "+(i+1),marks:2}:
+    i%3===1?{id:"q"+i,type:"single",prompt:"Select an option "+(i+1),marks:2,options:["A","B","C","D"],correct:"A",model:"A is correct."}:
+    {id:"q"+i,type:"multi",prompt:"Select two options "+(i+1),marks:2,options:["A","B","C","D"],correct:["A","B"],model:"A and B are correct."});
+  const fixture={schema:"folio-pack-v1",subject:"Blank assessment UX fixture",format:"Training",training:true,
+    lessons:[{id:"blank-lesson",title:lessonTitle,difficulty:"Easy",topics:["Practice"],refs:[],sections:[{title:"Practice",text:"Read the question before answering."}],questions:blankQuestions}],
+    mocks:[{id:"blank-mock",title:"Blank mock examination",questions:blankQuestions}]};
+  await page.setViewportSize({width:320,height:800});
+  await page.locator("#import-pack").setInputFiles({name:"blank-assessment-fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});
+  await visible('[data-action="openlesson"]');await idle();
+  assert.ok(await noOverflow(),"Long lesson title overflows roadmap");
+  await page.screenshot({path:resolve(report,"ux-long-lesson-roadmap-320.png"),fullPage:true});
+  await click('[data-action="openlesson"][data-i="0"]');
+  await visible('[data-action="starttest"]');await idle();
+  assert.equal(await page.locator("#main .hero h1").innerText(),lessonTitle);
+  assert.ok(await noOverflow(),"Long lesson title overflows teaching screen");
+  await page.screenshot({path:resolve(report,"ux-long-lesson-320.png"),fullPage:true});
+  await click('[data-action="starttest"]');await visible(".testhead");await idle();
+  async function blankSubmission(label,k){
+    assert.match(await page.locator("#tally").innerText(),/0\s*\/\s*40 answered/);
+    assert.equal(await page.locator("#meter").getAttribute("aria-valuenow"),"0");
+    assert.equal(await page.locator("#meter").getAttribute("aria-valuemax"),"40");
+    assert.equal(await page.locator(".question").count(),40);
+    const backup=await download('[data-library="download-draft"]');
+    assert.equal(Object.keys(backup.answers).length,40);
+    assert.ok(Object.values(backup.answers).every(v=>v===""||(Array.isArray(v)&&v.length===0)));
+    await click(".question-navigation summary");
+    assert.equal(await page.locator("#questionlinks button").count(),40);
+    assert.match(await page.locator("#questionlinks button").last().innerText(),/Question 40 · unanswered/);
+    assert.ok(await noOverflow(),"Blank assessment overflows at 320px");
+    await page.screenshot({path:resolve(report,"ux-"+label+"-unanswered-320.png"),fullPage:true});
+    await click('[data-action="submit"]');await visible("#attempt-picker");await idle();
+    const attempt=await download('[data-library="export-attempt"]');
+    assert.equal(attempt.k,k);
+    assert.deepEqual(attempt.answers,backup.answers);
+    assert.equal(attempt.result.earned,0);
+    assert.equal(attempt.result.max,80);
+    assert.equal(attempt.result.markedMax,80);
+    assert.equal(attempt.result.rows.length,40);
+    assert.ok(attempt.result.rows.every(row=>row.earned===0&&row.feedback==="Unanswered."));
+    assert.equal(await page.locator('[data-library="retry-mark"]').count(),0);
+    assert.ok(await noOverflow(),"Blank results overflow at 320px");
+    await page.screenshot({path:resolve(report,"ux-"+label+"-results-320.png"),fullPage:true});
+    return attempt;
+  }
+  const lesson=await blankSubmission("blank-lesson","lesson-0");
+  await click('[data-library="next-lesson"]');
+  await visible('[data-library="mock-paper"][data-index="0"]');
+  await click('[data-library="mock-paper"][data-index="0"]');await visible(".testhead");await idle();
+  const mock=await blankSubmission("blank-mock","mock");
+  assert.notEqual(mock.id,lesson.id);
+  assert.notEqual(mock.test.id,lesson.test.id);
+  assert.deepEqual(await page.evaluate(()=>cumulativeReviewed()),[0,160,160]);
+  await page.reload();await visible("#attempt-picker");await page.waitForFunction(()=>historyStatus==="ready"&&!busy);
+  await page.locator("#attempt-picker").selectOption(lesson.id);
+  assert.deepEqual(await download('[data-library="export-attempt"]'),lesson);
+  await page.locator("#attempt-picker").selectOption(mock.id);
+  assert.deepEqual(await download('[data-library="export-attempt"]'),mock);
+  await page.evaluate(()=>{
+    toast("First recovery error");toast("Second recovery error");toast("Third_"+ "E".repeat(160));
+  });
+  const notice=await page.locator("#toast").innerText();
+  for(const part of ["First recovery error","Second recovery error","Third_"])assert.ok(notice.includes(part));
+  assert.ok(await noOverflow(),"Simultaneous notices overflow at 320px");
+  await page.screenshot({path:resolve(report,"ux-three-errors-320.png"),fullPage:true});
+  await home();
+  await page.setViewportSize({width:1280,height:900});
+  results.push({name:"40 unanswered questions, blank mock, 200-character lesson and simultaneous notices",status:"passed"});
+  console.log("PASS final UX blank assessment and long-title acceptance");
+ }
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);
