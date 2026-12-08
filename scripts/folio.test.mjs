@@ -774,3 +774,61 @@ test("progress ignores history from a different visit and excludes out-of-range 
  assert.equal(run("courseProgress().lessons.full"),1);
  assert.equal(run("submittedKeys().size"),1);
 });
+
+test("AI response validation rejects malformed text and envelopes, preserving valid whitespace",()=>{
+ const run=load();
+ for(const task of ["chat","transcribe","digest"]){
+  const field=task==="chat"?"answer":"text";
+  for(const value of [null,42,{},[], "   "])
+   assert.throws(()=>run(`validateTutorResponse(${JSON.stringify(task)},${JSON.stringify({[field]:value})})`),/invalid/);
+  assert.equal(run(`validateTutorResponse(${JSON.stringify(task)},${JSON.stringify({[field]:"  exact text\n"})})[${JSON.stringify(field)}]`),"  exact text\n");
+ }
+ assert.throws(()=>run("validateTutorResponse('chat',[])"),/invalid response/);
+});
+test("AI roadmap rejects malformed nested fields and strips authority flags",()=>{
+ const run=load();
+ run("var raw={subject:'Subject',format:'Format',offline:true,sample:true,id:'injected',lessons:[{title:'Lesson',topics:['Topic'],refs:['Page 1'],questions:[{}]}]}");
+ assert.equal(run("validateRoadmap(raw).offline"),undefined);
+ assert.equal(run("validateRoadmap(raw).lessons[0].questions"),undefined);
+ assert.equal(run("validateRoadmap(raw).id"),undefined);
+ assert.throws(()=>run("validateRoadmap({...raw,lessons:[{...raw.lessons[0],topics:[null]}]})"),/invalid roadmap lesson/);
+ assert.equal(run("validateRoadmap({...raw,lessons:[]}).lessons.length"),0);
+});
+test("AI lesson validates nested tables, code and interactive steps",()=>{
+ const run=load();
+ run("var section={title:'Example',text:'Explanation',code:'  x=1\\n',math:'x=1',table:[['A','B'],[1,2]],explorer:{title:'Steps',steps:[{label:'One',detail:'Explanation'}]},simulation:'population'}");
+ assert.equal(run("validateTeachingResponse({sections:[section]}).sections[0].code"),"  x=1\n");
+ assert.equal(run("validateTeachingResponse({sections:[section]}).sections[0].simulation"),undefined);
+ for(const bad of ["{table:[['A'],['B','C']]}","{table:[[{}]]}","{code:{}}","{math:42}","{explorer:{title:'Steps',steps:[null]}}","{explorer:{title:'Steps',steps:[]}}"])
+  assert.throws(()=>run("validateTeachingResponse({sections:[{...section,..."+bad+"}]})"),/invalid/);
+});
+test("generated assessment rejects invalid practical keys, nesting and allocation overflow",()=>{
+ const run=load();
+ run("var q={prompt:'Calculate',type:'calculation',marks:3,correct:2.5};var raw={questions:[q]}");
+ assert.equal(run("validateGeneratedAssessment(raw).questions[0].correct"),2.5);
+ for(const bad of ["{correct:'2.5'}","{correct:Infinity}","{type:'programming',correct:2.5}","{marks:0}","{options:['A']}","{parts:[{...q,parts:[q]}]}","{source:{}}"])
+  assert.throws(()=>run("validateGeneratedAssessment({questions:[{...q,..."+bad+"}]})"),/invalid/);
+ assert.throws(()=>run("validateGeneratedAssessment({questions:[{...q,marks:Number.MAX_SAFE_INTEGER},q]})"),/allocation/);
+ assert.equal(run("validateGeneratedAssessment({questions:[{...q,id:'untrusted',actions:['delete'],model:'Explanation'}]}).questions[0].id"),"q1");
+ assert.equal(run("validateGeneratedAssessment({questions:[{...q,actions:['delete']}]}).questions[0].actions"),undefined);
+});
+test("malformed generated teaching response preserves prior selection and is retryable",async()=>{
+ const run=selectionHarness();
+ run("fail=false;ask=async()=>({sections:[{title:'Bad',text:'Bad',explorer:{title:'Steps',steps:[null]}}]})");
+ await run("openLesson(1)");
+ assert.equal(run("state.current"),0);
+ assert.equal(run("state.lessons['lesson-1']"),undefined);
+ assert.match(run("problem"),/interactive example/);
+ run("ask=async()=>({sections:[{title:'Good',text:'Explanation'}]})");
+ await run("retry()");
+ assert.equal(run("state.current"),1);
+ assert.equal(run("state.lessons['lesson-1'].sections[0].title"),"Good");
+});
+test("bridge rejects unreadable JSON and invalid content with stable error code",async()=>{
+ const run=load({window:{parent:{requestFolioTutor:async()=>({ok:true,content:"not JSON"})}}});
+ await assert.rejects(run("ask('chat',{})"),e=>e.code==="AI_RESPONSE_INVALID");
+ run("window.parent.requestFolioTutor=async()=>({ok:true,content:JSON.stringify({text:123})})");
+ await assert.rejects(run("ask('digest',{})"),e=>e.code==="AI_RESPONSE_INVALID");
+ run("window.parent.requestFolioTutor=async()=>({ok:true,content:JSON.stringify({answer:'A valid answer'})})");
+ assert.equal((await run("ask('chat',{})")).answer,"A valid answer");
+});

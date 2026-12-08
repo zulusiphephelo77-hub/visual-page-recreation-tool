@@ -350,6 +350,27 @@ try{
   assert.equal(restored.id,at.id);assert.deepEqual(restored.answers,at.answers);
   assert.equal(restored.result.earned,2);
  });
+ await step("Malformed AI content is rejected before publication",async()=>{
+  const before=await page.evaluate(()=>JSON.stringify({plan:state.plan,lessons:state.lessons,tests:state.tests,results:state.results}));
+  const results=await page.evaluate(async()=>{
+    const original=window.requestFolioTutor;
+    const inputs=[["chat",{answer:42}],["digest",{text:[]}],["roadmap",{subject:"Bad",lessons:[null]}],
+      ["lesson",{sections:[{title:"Bad",text:"Example",explorer:{title:"Steps",steps:[null]}}]}],
+      ["test",{questions:[{prompt:"Bad",type:"calculation",marks:2,correct:"wrong"}]}]];
+    const codes=[];
+    try{
+      for(const [task,payload] of inputs){
+        window.requestFolioTutor=async()=>({ok:true,content:JSON.stringify(payload)});
+        try{await ask(task,{});codes.push("accepted");}catch(e){codes.push(e.code);}
+      }
+      window.requestFolioTutor=async()=>({ok:true,content:JSON.stringify({answer:"Valid response"})});
+      codes.push((await ask("chat",{})).answer);
+    }finally{window.requestFolioTutor=original;}
+    return codes;
+  });
+  assert.deepEqual(results,[...Array(5).fill("AI_RESPONSE_INVALID"),"Valid response"]);
+  assert.equal(await page.evaluate(()=>JSON.stringify({plan:state.plan,lessons:state.lessons,tests:state.tests,results:state.results})),before);
+ });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
 finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests},null,2));await browser.close();}
