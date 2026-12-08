@@ -371,6 +371,15 @@ try{
   assert.deepEqual(results,[...Array(5).fill("AI_RESPONSE_INVALID"),"Valid response"]);
   assert.equal(await page.evaluate(()=>JSON.stringify({plan:state.plan,lessons:state.lessons,tests:state.tests,results:state.results})),before);
  });
+ await step("Invalid feedback never changes a saved grade or frozen answer",async()=>{
+  const before=JSON.parse(await download('[data-library="export-attempt"]'));
+  const rows=before.result.rows.map(r=>({...r,earned:999}));
+  await page.locator("#import-feedback").setInputFiles({name:"invalid-marks.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({schema:"folio-feedback-v1",attemptId:before.id,rows}))});
+  await page.getByRole("alert").filter({hasText:"invalid mark allocation"}).waitFor();
+  const after=JSON.parse(await download('[data-library="export-attempt"]'));
+  assert.deepEqual(after.result,before.result);
+  assert.deepEqual(after.answers,before.answers);
+ });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
 finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests},null,2));await browser.close();}

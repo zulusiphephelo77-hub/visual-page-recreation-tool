@@ -389,59 +389,77 @@ function verifyObjectiveFeedback(workspace,attempt,rows) {
         ". Keep its score at "+locked.get(p.key)+" / "+p.marks+" and retry. No feedback was applied.");
   }
 }
+// Validate every returned row before publishing any of the scores.
+function validateMarkRows(parts,answers,raw) {
+  if (!Array.isArray(raw) || raw.length!==parts.length ||
+      new Set(raw.map(r=>r?.key)).size!==parts.length) invalidTutorResponse("marking question keys");
+  return parts.map(p=>{
+    const r=raw.find(x=>x?.key===p.key);
+    if (!responseRecord(r) || !Number.isFinite(r.earned) ||
+        typeof r.feedback!=="string" || typeof r.model!=="string" ||
+        (r.topic!==undefined && typeof r.topic!=="string")) invalidTutorResponse("marking row");
+    if (r.earned<0 || r.earned>p.marks || (!answered(answers[p.key]) && r.earned!==0))
+      invalidTutorResponse("mark allocation for question "+p.label);
+    return {key:p.key,earned:r.earned,feedback:r.feedback,model:r.model,topic:r.topic||p.topic};
+  });
+}
+function gradeRows(test,answers,raw) {
+  return validateMarkRows(leaves(test),answers,raw);
+}
+function validateMarkInsights(raw) {
+  if (!responseRecord(raw) || !responseStrings(raw.strengths) || !responseStrings(raw.weaknesses) ||
+      !responseStrings(raw.priorities) || typeof raw.worked!=="string")
+    invalidTutorResponse("marking insights");
+  return {strengths:raw.strengths,weaknesses:raw.weaknesses,priorities:raw.priorities,worked:raw.worked};
+}
 async function gradeAttempt(a) {
-  const t = state.tests[a.k];
-  if (!t || t.id !== a.test.id) throw Error(
+  const workspace=state,scope=sessionKey,course=state.plan,t=state.tests[a.k];
+  const requireOwner=()=>{
+    if(state!==workspace || sessionKey!==scope || state.plan!==course || workspace.tests[a.k]!==t)
+      throw Error("The original marking request is no longer active. Reopen the saved submission to retry.");
+  };
+  if (!t || t.id!==a.test.id) throw Error(
     "The original assessment is archived. Export this saved attempt for external marking.");
+  if(JSON.stringify(unsignedTest(t))!==JSON.stringify(a.test))
+    throw Error("The assessment content no longer matches this frozen submission.");
   const prior=a.result || (await Materials.get("grade/"+a.id))?.result;
-  if(prior && prior.markedMax===prior.max) {
+  requireOwner();
+  if(prior && prior.markedMax===prior.max)
     return finishGrade(a,prior.rows,{strengths:prior.strengths||[],weaknesses:prior.weaknesses||[],priorities:prior.priorities||[],worked:prior.worked||""});
-  }
-  const index=a.k.startsWith("lesson-") ? Number(a.k.slice(7)) : state.plan.lessons.length;
-  let rows, insights;
-  if (state.plan.offline || state.plan.sample || t.training) {
-    rows = offlineScore(t, a);
-    const complete = rows.filter(r => r.earned !== null);
-    insights = {
-      strengths: complete.filter(r => r.earned > 0).map(r => r.model),
-      weaknesses: rows.filter(r => r.earned === 0).map(r => r.feedback),
-      priorities: rows.filter(r => r.earned === null).length ? [
-        "Export the frozen submission for method marks and written feedback."
-      ] : ["Review marked parts and revisit the worked example."],
-      worked: ""
-    };
-  } else {
-    const res = await ask("mark", {
-      ...await contextFor(index),
-      questions: leaves(a.test),
-      answers: a.answers,
-      lesson: state.lessons[a.k],
-      previous: resultList().map(r => r.weaknesses).slice(-4)
-    });
-    rows = gradeRows(a.test, a.answers, res.rows);
-    insights = {
-      strengths: list(res.strengths),
-      weaknesses: list(res.weaknesses),
-      priorities: list(res.priorities),
-      worked: typeof res.worked === "string" ? res.worked : ""
-    };
-  }
-  rows=preserveMarkedRows(prior,rows);
-  // Generated training choices are scored locally, even if the marking service fails.
-  // If practical work exists, use authorised AI when available; otherwise keep it pending.
-  if (t.training && !state.plan.offline && !state.plan.sample && rows.some(r=>r.earned===null)) {
+  const index=a.k.startsWith("lesson-")?Number(a.k.slice(7)):course.lessons.length;
+  // All current formats share deterministic scoring; existing awarded rows
+  // remain immutable on retry. Only unresolved written rows go to AI.
+  let rows=preserveMarkedRows(prior,offlineScore(t,a));
+  let insights={
+    strengths:rows.filter(r=>r.earned>0).map(r=>r.model).filter(x=>typeof x==="string"),
+    weaknesses:rows.filter(r=>r.earned===0).map(r=>r.feedback),
+    priorities:rows.some(r=>r.earned===null)?["Export the frozen submission for method marks and written feedback."]:
+      ["Review marked parts and revisit the worked example."],
+    worked:""
+  };
+  if(!course.offline && !course.sample && rows.some(r=>r.earned===null)) {
+    const pending=new Set(rows.filter(r=>r.earned===null).map(r=>r.key));
+    const questions=leaves(a.test).filter(p=>pending.has(p.key));
+    const answers=Object.fromEntries(questions.map(p=>[p.key,a.answers[p.key]]));
     try {
-      const res=await ask("mark",{...await contextFor(index),questions:leaves(a.test),answers:a.answers,lesson:state.lessons[a.k]});
-      const evaluated=gradeRows(a.test,a.answers,res.rows);
-      rows=rows.map((r,i)=>r.earned===null?evaluated[i]:r);
-      insights={strengths:list(res.strengths),weaknesses:list(res.weaknesses),priorities:list(res.priorities),worked:typeof res.worked==="string"?res.worked:""};
-    } catch (error) {
-      // Initial marking still publishes local scores. Explicit partial retry
-      // must report a failure rather than silently claim new feedback.
+      const context=await contextFor(index);
+      requireOwner();
+      const res=await ask("mark",{...context,questions,answers,lesson:workspace.lessons[a.k]});
+      requireOwner();
+      const evaluated=validateMarkRows(questions,answers,res.rows);
+      const validInsights=validateMarkInsights(res);
+      const byKey=new Map(evaluated.map(r=>[r.key,r]));
+      rows=rows.map(r=>pending.has(r.key)?byKey.get(r.key):r);
+      insights=validInsights;
+    } catch(error) {
+      requireOwner();
       if(prior) throw error;
+      // Retain local results and the explicit reason for incomplete marking.
+      insights.priorities.unshift("AI marking could not finish: "+errorText(error)+" Retry pending marks or export for external feedback.");
     }
   }
-  return finishGrade(a, rows, insights);
+  requireOwner();
+  return finishGrade(a,rows,insights);
 }
 async function finishGrade(a, rows, insights) {
   const scope=sessionKey, workspace=state;
@@ -558,7 +576,7 @@ function historyView() {
       '</details>';
   }).join("");
   const current=belongsToCurrentAssessment(state,a);
-  const canRetryPartial=current && r && r.markedMax<r.max && state.tests[a.k]?.training && !state.plan?.offline && !state.plan?.sample;
+  const canRetryPartial=current && r && r.markedMax<r.max && !state.plan?.offline && !state.plan?.sample;
   const next = current && a.k.startsWith("lesson-") ? Number(a.k.slice(7)) + 1 : null;
   return hero("Submission feedback", a.test.title) + panel("", score + picker +
       '<p class="caption">Cumulative marked points (latest graded submission per assessment): ' + sum[0] + ' / ' +
@@ -673,8 +691,6 @@ document.addEventListener("change", async e => {
       if (b?.schema !== "folio-feedback-v1" || a.id !== b.attemptId) throw Error(
         "Feedback must match this submission ID.");
       const rows = gradeRows(a.test, a.answers, b.rows);
-      if (b.rows.some(raw => rows.find(r => r.key === raw.key).earned !== raw.earned)) throw Error(
-        "Feedback includes a score outside the allocation.");
       verifyObjectiveFeedback(workspace,a,rows);
       const archived=!belongsToCurrentAssessment(workspace,a);
       if (!confirm("Apply this feedback to the selected submission?" +

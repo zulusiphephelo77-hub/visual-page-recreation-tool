@@ -832,3 +832,61 @@ test("bridge rejects unreadable JSON and invalid content with stable error code"
  run("window.parent.requestFolioTutor=async()=>({ok:true,content:JSON.stringify({answer:'A valid answer'})})");
  assert.equal((await run("ask('chat',{})")).answer,"A valid answer");
 });
+
+function markingHarness(){
+ const run=load({Materials:{get:async()=>null}});
+ run(`state=fresh();state.plan={lessons:[{}]};sessionKey='room';
+ var t={id:'t',training:true,questions:[{id:'a',type:'single',prompt:'Pick',marks:2,options:['A','B','C','D'],correct:'A',model:'A is correct'},{id:'b',type:'programming',prompt:'Code',marks:3},{id:'c',type:'short',prompt:'Explain',marks:2}]};
+ state.tests['lesson-0']=t;
+ var attempt={id:'attempt',scope:'room',k:'lesson-0',test:unsignedTest(t),answers:{a:'A',b:'  exact code',c:''}};
+ var response={rows:[{key:'b',earned:2.5,feedback:'Partial credit',model:'Solution'}],strengths:[],weaknesses:[],priorities:[],worked:''};
+ var requests=[],writes=[];
+ contextFor=async()=>({});
+ ask=async(task,context)=>{requests.push(context);return response};
+ finishGrade=async(a,rows,insights)=>{writes.push({rows,insights});};
+ `);
+ return run;
+}
+test("strict marking rejects invalid scores and unknown, duplicate or missing keys",()=>{
+ const run=markingHarness();
+ run("var parts=leaves(attempt.test);var rows=parts.map(p=>({key:p.key,earned:p.key==='c'?0:1.5,feedback:'Feedback',model:'Model'}))");
+ assert.equal(run("gradeRows(attempt.test,attempt.answers,rows)[1].earned"),1.5);
+ for(const expr of ["rows.slice(1)","[rows[0],rows[0],rows[2]]","rows.map(r=>({...r,key:r.key==='b'?'unknown':r.key}))","rows.map(r=>({...r,earned:r.key==='b'?4:r.earned}))","rows.map(r=>({...r,earned:r.key==='a'?-1:r.earned}))","rows.map(r=>({...r,earned:r.key==='c'?1:r.earned}))","rows.map(r=>({...r,earned:null}))"])
+  assert.throws(()=>run("gradeRows(attempt.test,attempt.answers,"+expr+")"),e=>e.code==="AI_RESPONSE_INVALID");
+});
+test("AI receives only unresolved rows and cannot replace local or blank marks",async()=>{
+ const run=markingHarness();
+ await run("gradeAttempt(attempt)");
+ assert.equal(run("JSON.stringify(requests[0].questions.map(p=>p.key))"),'["b"]');
+ assert.equal(run("JSON.stringify(requests[0].answers)"),'{"b":"  exact code"}');
+ assert.equal(run("JSON.stringify(writes[0].rows.map(r=>r.earned))"),"[2,2.5,0]");
+ assert.equal(run("attempt.answers.b"),"  exact code");
+});
+test("invalid initial AI marks retain deterministic rows and disclose failure",async()=>{
+ const run=markingHarness();
+ run("response.rows[0].earned=99");
+ await run("gradeAttempt(attempt)");
+ assert.equal(run("JSON.stringify(writes[0].rows.map(r=>r.earned))"),"[2,null,0]");
+ assert.match(run("writes[0].insights.priorities[0]"),/AI marking could not finish/);
+});
+test("partial retry rejects invalid insights without publishing any change",async()=>{
+ const run=markingHarness();
+ run("attempt.result={max:7,markedMax:4,rows:offlineScore(t,attempt)};response.priorities=[null]");
+ await assert.rejects(run("gradeAttempt(attempt)"),e=>e.code==="AI_RESPONSE_INVALID");
+ assert.equal(run("writes.length"),0);
+ assert.equal(run("attempt.result.rows[0].earned"),2);
+ assert.equal(run("attempt.result.rows[1].earned"),null);
+});
+test("legacy live assessments also protect deterministic scores",async()=>{
+ const run=markingHarness();
+ run("t.training=false;attempt.test=unsignedTest(t)");
+ await run("gradeAttempt(attempt)");
+ assert.equal(run("JSON.stringify(writes[0].rows.map(r=>r.earned))"),"[2,2.5,0]");
+ assert.equal(run("requests[0].questions.length"),1);
+});
+test("bridge propagates classified service failures without inventing an answer",async()=>{
+ const run=load({window:{parent:{requestFolioTutor:async()=>({ok:false,code:"AI_CREDITS_EXHAUSTED",error:"Credits exhausted"})}}});
+ await assert.rejects(run("ask('chat',{})"),e=>e.code==="AI_CREDITS_EXHAUSTED" && e.message==="Credits exhausted");
+ run("window.parent.requestFolioTutor=async()=>{throw Error('network')}");
+ await assert.rejects(run("ask('chat',{})"),e=>e.code==="AI_BRIDGE_FAILED");
+});

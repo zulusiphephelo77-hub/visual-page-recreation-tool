@@ -257,16 +257,26 @@ function validateTutorResponse(task,raw) {
     case "lesson": return validateTeachingResponse(raw);
     case "test":
     case "mock": return validateGeneratedAssessment(raw);
-    // Context-dependent score validation remains at the marking boundary.
-    case "mark": return raw;
+    case "mark": {
+      if (!Array.isArray(raw.rows) || !raw.rows.length ||
+          raw.rows.some(r=>!responseRecord(r) || !responseText(r.key) ||
+            !Number.isFinite(r.earned) || r.earned<0 || typeof r.feedback!=="string" ||
+            typeof r.model!=="string" || (r.topic!==undefined && typeof r.topic!=="string")) ||
+          new Set(raw.rows.map(r=>r.key)).size!==raw.rows.length) invalidTutorResponse("marking rows");
+      return {rows:raw.rows,...validateMarkInsights(raw)};
+    }
     default: invalidTutorResponse("task");
   }
 }
+function tutorServiceError(code,message) {
+  const error=Error(message);
+  error.code=code;
+  return error;
+}
 async function ask(task, context, image) {
   const bridge = window.parent.requestFolioTutor;
-  if (typeof bridge !== "function") throw Error(
-    "Open the tutor from the website homepage to use AI with your materials. The built-in course works here too."
-    );
+  if (typeof bridge !== "function") throw tutorServiceError("AI_BRIDGE_UNAVAILABLE",
+    "Open the tutor from the website homepage to use AI with your materials. The built-in course works here too.");
   const data = {
     task,
     context: JSON.stringify(context)
@@ -275,8 +285,9 @@ async function ask(task, context, image) {
   if (data.context.length > 185000) throw Error(
     "This lesson contains too much material for one request. Narrow the exam pointers and try again.");
   let r;
-  try { r=await bridge({data}); } catch { throw Error("Live AI could not be reached with this account. Use an offline study pack or sign in with an authorised account and retry."); }
-  if (!r?.ok) throw Error(r?.error || "The tutor service is unavailable. Please retry.");
+  try { r=await bridge({data}); } catch { throw tutorServiceError("AI_BRIDGE_FAILED","Live AI could not be reached with this account. Use an offline study pack or sign in with an authorised account and retry."); }
+  if (!r?.ok) throw tutorServiceError(typeof r?.code==="string" && /^AI_[A-Z_]+$/.test(r.code)?r.code:"AI_SERVICE_UNAVAILABLE",
+    responseText(r?.error)?r.error:"The tutor service is unavailable. Please retry.");
   let result;
   try {
     if (typeof r.content!=="string") invalidTutorResponse("response");
