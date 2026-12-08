@@ -70,7 +70,7 @@ try{
    await page.locator("#folder-name").fill("Layout evidence");
    await page.locator("#folder-form button").click();
    await page.locator('.room-tabs [data-id="documents"]').waitFor();
-   await page.locator('[data-library="home"]').click();
+   await page.getByRole("button",{name:"Folio document library",exact:true}).click();
    await page.waitForFunction(()=>document.body.dataset.surface==="library");
    const card=page.locator(".subject-card").filter({hasText:"Layout evidence"});
    const folderBefore=await card.boundingBox();
@@ -83,7 +83,7 @@ try{
    await page.screenshot({path:resolve(report,"layout-document-"+width+".png"),fullPage:true});
    const documentState=await page.evaluate(()=>({ ...window.layoutEvidence, saved:document.querySelector("#saved").textContent,overflow:document.documentElement.scrollWidth>innerWidth+2}));
    assert.equal(documentState.overflow,false);
-   await page.locator('[data-library="home"]').click();
+   await page.getByRole("button",{name:"Folio document library",exact:true}).click();
    await page.waitForFunction(()=>document.body.dataset.surface==="library");
    assert.match(await card.innerText(),/1 documents/);
    const folderAfter=await card.boundingBox();
