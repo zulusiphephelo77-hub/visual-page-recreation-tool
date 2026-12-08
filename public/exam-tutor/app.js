@@ -345,7 +345,7 @@ function renderTeaching() {
 }
 
 function progressCard(test) {
-  return '<section class="panel"><div class="folio-no">This assessment</div><h2>Answer progress</h2><div class="tally" id="tally"></div><div class="progress" id="meter" role="progressbar" aria-label="Answered questions"><span></span></div><div id="questionlinks"></div></section>';
+  return '<section class="panel"><div class="folio-no">This assessment</div><h2>Answer progress</h2><div class="tally" id="tally"></div><div class="progress" id="meter" role="progressbar" aria-label="Answered questions"><span></span></div><details class="question-navigation"><summary>Jump to a question</summary><nav id="questionlinks" aria-label="Assessment questions"></nav></details></section>';
 }
 
 function updateProgress() {
@@ -368,12 +368,12 @@ function updateProgress() {
   const m = $("#meter");
   m.setAttribute("aria-valuenow", filled);
   m.setAttribute("aria-valuemin", 0);
-  m.setAttribute("aria-valuemax", parts.length);
+  m.setAttribute("aria-valuemax", Math.max(1,parts.length));
   m.setAttribute("aria-valuetext", filled + " of " + parts.length + " answer fields completed");
-  m.firstElementChild.style.width = (100 * filled / parts.length) + "%";
-  $("#questionlinks").innerHTML = groups.map(g => '<div class="progressline"><span class="mini-check">' + (g.all ?
+  m.firstElementChild.style.width = (parts.length?100*filled/parts.length:0) + "%";
+  $("#questionlinks").innerHTML = groups.map(g => '<div class="progressline"><span class="mini-check" aria-hidden="true">' + (g.all ?
       "✓" : g.some ? "–" : "") + '</span><button data-action="jump" data-i="' + g.i + '">Question ' + (g.i + 1) +
-    (g.some && !g.all ? " · partial" : "") + '</button></div>').join("");
+    (g.all ? ' · answered' : g.some ? ' · partial' : ' · unanswered') + '</button></div>').join("");
 }
 
 function field(p, k, test) {
@@ -760,8 +760,8 @@ function openLesson(i) {
 
 function table(rows) {
   if (!Array.isArray(rows) || !rows.length) return "";
-  return '<div class="scrollbox"><table>' + rows.filter(Array.isArray).map((row, i) => '<tr>' + row.map(x => i ?
-    '<td>' + esc(x) + '</td>' : '<th>' + esc(x) + '</th>').join("") + '</tr>').join("") + '</table></div>';
+  return '<div class="scrollbox" tabindex="0" role="region" aria-label="Study table, scroll horizontally if needed"><table>' + rows.filter(Array.isArray).map((row, i) => '<tr>' + row.map(x => i ?
+    '<td>' + esc(x) + '</td>' : '<th scope="col">' + esc(x) + '</th>').join("") + '</tr>').join("") + '</table></div>';
 }
 
 function simulation() {
@@ -866,7 +866,7 @@ function renderResults() {
       '</span></div><p class="caption">'+reviewed+' of '+r.max+' marks reviewed.</p><div class="progress"><span style="width:'+(reviewed?r.earned/reviewed*100:0)+
       '%"></span></div><label for="history" class="formlabel">Assessment history</label><select id="history" class="sel">' +
       history + '</select>') + panel("Marking breakdown",
-      '<div class="scrollbox"><table class="feedbacktable"><thead><tr><th>Question</th><th>Marks</th><th>Feedback</th></tr></thead><tbody>' +
+      '<div class="scrollbox" tabindex="0" role="region" aria-label="Assessment feedback table"><table class="feedbacktable"><thead><tr><th>Question</th><th>Marks</th><th>Feedback</th></tr></thead><tbody>' +
       rows + '</tbody></table></div><div class="review">' + detail + '</div>') + panel("Revision priorities",
       simpleList(r.priorities) + (r.worked ? '<p class="feedback">' + esc(r.worked) + '</p>' : "")) +
     (state.nextFailure ? '<div class="error">Your score is saved. ' + esc(state.nextFailure) + '</div>' : "") +

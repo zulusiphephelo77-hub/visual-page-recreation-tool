@@ -1259,3 +1259,28 @@ h1,h2,h3.chapter-title { color:var(--lime); }
 .progressline .mini-check { color:var(--success); }
 .error { background:#FDECEC; border-color:#D99898; color:var(--error-ink); }
 .formula { background:var(--deep); padding:10px 12px; border-radius:6px; }
+
+/* Reflow and keyboard access: scroll wide data locally, not the page. */
+.hero h1,.hero p,.question h3,.subpart,.option span,.error,.bubble,
+#transcript,.drawerhead h2,.panel.prose,.meta {
+  overflow-wrap:anywhere;
+}
+.option span,.drawerhead h2,.actions>*,.row>* {min-width:0}
+.actions button,.actions label,.btn {white-space:normal;overflow-wrap:anywhere}
+.scrollbox {max-width:100%;min-width:0;overflow-x:auto}
+.scrollbox:focus-visible {outline:2px solid var(--lime);outline-offset:2px}
+.question-navigation {margin-top:12px;min-width:0}
+.question-navigation summary {cursor:pointer;min-height:44px;display:list-item;padding:11px 0;font-weight:600}
+.question-navigation #questionlinks {max-height:240px;overflow-y:auto;padding:4px}
+.question-navigation .progressline {display:flex}
+.question-navigation .progressline button {min-height:44px;text-align:left;overflow-wrap:anywhere}
+#drawer #transcript {grid-template-columns:minmax(0,1fr);min-width:0}
+#drawer .drawerhead .square {min-width:44px;min-height:44px;flex:none}
+#drawer textarea {width:100%;min-width:0}
+@media(max-width:750px){
+  .option,.btn,.teach-step,.room-tabs button,.room-head .linkbtn {min-height:44px}
+  textarea.answer,#chat-input {font-size:16px}
+  .question-navigation #questionlinks {max-height:176px}
+  .side .question-navigation .progressline {display:flex}
+  .testhead {flex-wrap:wrap}
+}
