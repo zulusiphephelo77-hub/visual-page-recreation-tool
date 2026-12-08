@@ -185,7 +185,7 @@ function syncLocation(options={}) {
     id = p.get("id");
   if (kind==="folder" && id===sdsFolderId) {
     history.replaceState(null,"","#"+new URLSearchParams({kind:"pack",id:"sds600-training",tab:p.get("tab")||"teach"}).toString());
-    return syncLocation();
+    return syncLocation(options);
   }
   let selection = null;
   if (kind === "doc") selection = catalog.files.find(f => f.id === id);
@@ -273,6 +273,13 @@ function syncLocation(options={}) {
   if (room && tab === "teach" && state.view === "roadmap" && state.lessons[activeKey()]) state.view = "lesson";
   if (changed) hydrateDrafts();
   render();
+  // Explicit hash navigation replaced the old focused controls. Keep focus
+  // inside the destination, without moving it on background refreshes.
+  if(options?.type==="hashchange"){
+    const activeTab=$('.room-tabs [aria-current="page"]');
+    (activeTab||$("#main")).focus({preventScroll:true});
+    activeTab?.scrollIntoView({block:"nearest",inline:"nearest"});
+  }
   const selected = visibleFiles()[readerIndex];
   if (selected && (!previewSource || previewSource.id !== selected.id) && (tab === "chat" || tab === "documents"))
     loadReader(selected);
@@ -747,10 +754,17 @@ function render() {
   paintReader();
 }
 
+let drawerOpener=null;
+function openStudyDrawer(opener=document.activeElement){
+  const drawer=$("#drawer");
+  if(drawer.open)return;
+  drawerOpener=opener;
+  drawer.showModal();
+}
 function modal(title, inner) {
   $("#drawer-title").textContent = title;
   $("#transcript").innerHTML = inner;
-  $("#drawer").showModal();
+  openStudyDrawer();
 }
 
 function roomsTab(next) {

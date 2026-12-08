@@ -1,7 +1,7 @@
 "use strict";
 
 async function copyBackup() {
-  const t = currentTest(),
+  const t = currentTest(),workspace=state,scope=sessionKey,opener=document.activeElement,
     text = makeBackup(t, answersFor(t.id));
   let copied = false;
   try {
@@ -22,11 +22,13 @@ async function copyBackup() {
     toast("Answers copied to clipboard.");
     return;
   }
+  if(state!==workspace || sessionKey!==scope || currentTest()!==t)return;
   $("#drawer-title").textContent = "Copy your answer backup";
   $("#transcript").innerHTML =
     '<p class="caption">Clipboard access is unavailable. Select and copy the backup below.</p><textarea class="answer" rows="18" aria-label="Answer backup" readonly></textarea>';
   $("#transcript textarea").value = text;
-  $("#drawer").showModal();
+  openStudyDrawer(opener);
+  $("#transcript textarea").focus();
   $("#transcript textarea").select();
 }
 
@@ -109,6 +111,12 @@ async function handleAction(el) {
   }
 }
 document.addEventListener("click", e => {
+  if(e.target.closest('a.skip[href="#main"]')){
+    e.preventDefault();
+    $("#main").focus({preventScroll:true});
+    $("#main").scrollIntoView({block:"start"});
+    return;
+  }
   const target = e.target.closest("button");
   if (!target || target.disabled) return;
   if (target.dataset.nav) {
@@ -145,6 +153,13 @@ document.addEventListener("change", e => {
     const idx = +el.dataset.explore;
     $("#detail-" + idx).textContent = state.lessons[activeKey()].sections[idx].explorer.steps[+el.value].detail;
   }
+});
+$("#drawer").addEventListener("close",()=>{
+  const opener=drawerOpener;
+  drawerOpener=null;
+  if(opener?.isConnected && !opener.disabled)opener.focus({preventScroll:true});
+  else if(document.activeElement===document.body || !document.activeElement?.isConnected)
+    $("#main").focus({preventScroll:true});
 });
 $("#drawer").addEventListener("click", e => {
   if (e.target === $("#drawer") && e.clientX < $("#drawer").getBoundingClientRect().left) $("#drawer").close();

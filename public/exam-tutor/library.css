@@ -650,3 +650,23 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
 .chapter-title { color:var(--lime); }
 .room-tabs [aria-current=page],.pill-tabs [aria-pressed=true] { background:var(--navy); color:white; }
 .pending-card { background:var(--warning-bg); color:var(--warning-ink); }
+
+/* Narrow-screen controls and unbroken imported content. */
+.header-inner .save-state,.save-state #saved,.doc-open,.folder-card,.pack-card,
+.pack-card>span,.room-head,.room-tabs,.chat-panel,.reader,.reader-head,
+.compact-form,.shelf-title,.organise {min-width:0}
+.save-state #saved,.folder-card,.pack-card,.doc-open,.reader-name,
+.compact-form,.empty,.error,.busy {overflow-wrap:anywhere}
+#chat-input {min-width:0}
+@media(max-width:750px){
+  .header-inner .brand {flex:none;min-height:44px}
+  .header-inner .save-state {max-width:60%;font-size:12px}
+  .room-columns {grid-template-columns:minmax(0,1fr)}
+  .room-head {flex-wrap:wrap}
+  .room-head h1 {flex:1 1 100%;order:1}
+  .room-head .btn,.room-tabs button,.teach-step,.upload-label {min-height:44px}
+  .shelf-title {flex-wrap:wrap}
+  .shelf-title input {max-width:100%;min-width:0}
+  .reader-head {flex-wrap:wrap}
+  .reader-head select {max-width:100%}
+}

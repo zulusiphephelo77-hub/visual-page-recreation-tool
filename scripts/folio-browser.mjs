@@ -165,6 +165,61 @@ try{
  await click('[data-action="starttest"]');await visible("textarea[data-key]");await page.screenshot({path:resolve(report,"mobile-assessment.png"),fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Mobile assessment overflow");
  });
+ await step("Narrow screen question navigation, skip link and drawer keyboard recovery",async()=>{
+  const before=await page.evaluate(()=>({hash:location.hash,scope:sessionKey}));
+  await page.locator('a.skip').focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(()=>document.activeElement.id),"main");
+  assert.deepEqual(await page.evaluate(()=>({hash:location.hash,scope:sessionKey})),before);
+  const summary=page.locator(".question-navigation summary");
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  const jump=page.locator("#questionlinks button").first();
+  await jump.focus();
+  await page.keyboard.press("Enter");
+  assert.ok(await page.evaluate(()=>document.activeElement.matches('textarea[data-key],input[data-key]')));
+  await page.evaluate(()=>{
+    const opener=document.querySelector('.room-tabs [aria-current="page"]');
+    opener.focus();
+    modal("Long title "+"X".repeat(200),'<p>'+"Y".repeat(500)+'</p><textarea aria-label="Test backup" readonly></textarea>');
+  });
+  await visible("#drawer");
+  for(const width of [320,360,768,1280]){
+    await page.setViewportSize({width,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Page overflow at "+width);
+    assert.ok(await page.locator("#drawer").evaluate(el=>el.scrollWidth<=el.clientWidth+2),"Drawer overflow at "+width);
+    assert.ok(await page.locator('#drawer [data-action="close"]').evaluate(el=>el.getBoundingClientRect().height>=44));
+  }
+  await page.keyboard.press("Escape");
+  await page.locator("#drawer").waitFor({state:"hidden"});
+  assert.ok(await page.evaluate(()=>document.activeElement.matches('.room-tabs [aria-current="page"]')));
+  await page.evaluate(()=>{
+    const h=document.querySelector(".hero h1")||document.querySelector(".room-head h1");
+    window.qaOriginalHeading=h.textContent;
+    h.textContent="X".repeat(200);
+    const wrap=document.createElement("div");
+    wrap.id="qa-wide-table";
+    wrap.innerHTML=table([["Wide column ".repeat(12),"Column two"],["Z".repeat(500),"Value"]]);
+    document.querySelector("#main").append(wrap);
+  });
+  for(const width of [320,360,768,1280]){
+    await page.setViewportSize({width,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Long content overflow at "+width);
+    const tableRegion=page.locator("#qa-wide-table .scrollbox");
+    await tableRegion.focus();
+    assert.ok(await tableRegion.evaluate(el=>document.activeElement===el));
+    assert.ok(await tableRegion.evaluate(el=>el.scrollWidth>el.clientWidth),"Expected local table scroll");
+  }
+  await page.evaluate(()=>{
+    document.querySelector("#qa-wide-table").remove();
+    const h=document.querySelector(".hero h1")||document.querySelector(".room-head h1");
+    h.textContent=window.qaOriginalHeading;
+    delete window.qaOriginalHeading;
+  });
+  await page.setViewportSize({width:360,height:844});
+  assert.ok(await page.locator(".room-tabs button").first().evaluate(el=>el.getBoundingClientRect().height>=44));
+  await page.screenshot({path:resolve(report,"mobile-360-accessibility.png"),fullPage:true});
+ });
  await step("One SDS600 folder, mandatory MCQs and local marks",async()=>{
  await page.setViewportSize({width:1440,height:1000});
  await click('[data-library="home"]');
