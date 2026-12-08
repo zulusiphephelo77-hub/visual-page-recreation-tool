@@ -262,6 +262,27 @@ try{
   }
   await home();
  }
+ // Two tabs in the same browser profile must recover the same frozen history.
+ const second=await context.newPage();
+ second.on("pageerror",e=>errors.push(e.message));
+ try{
+  await second.goto(url);
+  await second.locator('[data-library="newfolder"]').waitFor();
+  const record=completed[0];
+  await second.locator('.subject-card[data-id="'+record.id+'"]').click();
+  await second.locator('.room-tabs [data-id="results"]').click();
+  await second.locator("#attempt-picker").waitFor();
+  await second.waitForFunction(()=>historyStatus==="ready");
+  await second.locator("#attempt-picker").selectOption(record.attempt.id);
+  const [file]=await Promise.all([second.waitForEvent("download"),second.locator('[data-library="export-attempt"]').click()]);
+  assert.deepEqual(JSON.parse(await readFile(await file.path(),"utf8")),record.attempt);
+  await second.reload();
+  await second.locator("#attempt-picker").waitFor();
+  await second.waitForFunction(()=>historyStatus==="ready");
+  assert.equal(await second.locator("#attempt-picker").inputValue(),record.attempt.id);
+  await second.screenshot({path:resolve(report,"persona-second-tab.png"),fullPage:true});
+  results.push({name:"Shared-profile second-tab frozen history recovery",status:"passed"});
+ }finally{await second.close();}
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);
