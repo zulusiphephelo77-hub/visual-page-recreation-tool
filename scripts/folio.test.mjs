@@ -126,12 +126,12 @@ test("history merge preserves live submissions and newer grades",()=>{
 });
 test("returning to a room rejects history from its earlier visit",async()=>{
  const waiting=[];
- const run=load({Materials:{attemptKeys(){return new Promise(resolve=>waiting.push(resolve));},get(id){return Promise.resolve(id.startsWith('grade/')?null:{id,time:1,k:'lesson-0',test:{id:'t'}});}}});
+ const run=load({Materials:{attemptKeys(){return new Promise(resolve=>waiting.push(resolve));},get(id){return Promise.resolve(id.startsWith('grade/')?null:{id,scope:id.split('/')[1],time:1,k:'lesson-0',test:{id:'t',title:'Test',questions:[{id:'q',type:'short',prompt:'Explain',marks:1}]},answers:{q:'answer'}});}}});
  run("var tab='teach';sessionKey='A';state=fresh();var first=hydrateDrafts();sessionKey='B';state=fresh();var second=hydrateDrafts();sessionKey='A';state=fresh();var third=hydrateDrafts()");
- waiting[2](["recent"]);await run("third");
- waiting[0](["stale"]);await run("first");
- waiting[1](["other"]);await run("second");
- assert.equal(run("attemptRows.map(a=>a.id).join(',')"),"recent");
+ waiting[2](["attempt/A/recent"]);await run("third");
+ waiting[0](["attempt/A/stale"]);await run("first");
+ waiting[1](["attempt/B/other"]);await run("second");
+ assert.equal(run("attemptRows.map(a=>a.id).join(',')"),"attempt/A/recent");
 });
 test("replacing a course resets active progress but preserves original answers",async()=>{
  const run=load({localStorage:{setItem(){}},document:{addEventListener(){},querySelector(){return null;}},Materials:{put:async()=>{}}});
@@ -204,7 +204,7 @@ function recoveryHarness(materials) {
 test("failed history recovery blocks writes and retries the saved pending snapshot",async()=>{
  const old={id:"attempt/room/old",scope:"room",k:"lesson-0",time:1,test:{id:"t",title:"Test",questions:[{id:"q",type:"programming",prompt:"Write code",marks:2}]},answers:{q:"  persisted code\n"}};
  let fail=true;const writes=[];
- const run=recoveryHarness({attemptKeys:async()=>{if(fail)throw Error("IDB unavailable");return [old.id];},get:async id=>id===old.id?old:null,put:async a=>writes.push(a)});
+ const run=recoveryHarness({attemptKeys:async()=>{if(fail)throw Error("IDB unavailable");return [old.id];},get:async id=>id===old.id?old:null,add:async a=>writes.push(a)});
  assert.equal(await run("hydrateDrafts()"),false);
  // The first submit is also a recovery attempt and must fail closed.
  await run("submit()");
@@ -222,7 +222,7 @@ test("failed history recovery blocks writes and retries the saved pending snapsh
 });
 test("retry after failed history read keeps the original new submission snapshot",async()=>{
  let fail=true;const writes=[];
- const run=recoveryHarness({attemptKeys:async()=>{if(fail)throw Error("IDB unavailable");return [];},get:async()=>null,put:async a=>writes.push(a)});
+ const run=recoveryHarness({attemptKeys:async()=>{if(fail)throw Error("IDB unavailable");return [];},get:async()=>null,add:async a=>writes.push(a)});
  await run("submit()");
  assert.equal(writes.length,0);
  run("state.answers.t.q='new draft'");
@@ -234,7 +234,7 @@ test("retry after failed history read keeps the original new submission snapshot
 });
 test("a superseded history read cannot authorise a submission",async()=>{
  const pending=[];const writes=[];
- const run=recoveryHarness({attemptKeys:()=>new Promise(resolve=>pending.push(resolve)),get:async()=>null,put:async a=>writes.push(a)});
+ const run=recoveryHarness({attemptKeys:()=>new Promise(resolve=>pending.push(resolve)),get:async()=>null,add:async a=>writes.push(a)});
  run("var first=hydrateDrafts();var submitWork=submit();var second=hydrateDrafts({preserveHistory:true})");
  pending[0]([]);await run("submitWork");
  assert.equal(writes.length,0);
@@ -246,7 +246,7 @@ test("a superseded history read cannot authorise a submission",async()=>{
 });
 test("a listed but missing snapshot cannot be treated as empty history",async()=>{
  const writes=[];
- const run=recoveryHarness({attemptKeys:async()=>["attempt/room/missing"],get:async()=>null,put:async a=>writes.push(a)});
+ const run=recoveryHarness({attemptKeys:async()=>["attempt/room/missing"],get:async()=>null,add:async a=>writes.push(a)});
  await run("submit()");
  assert.equal(writes.length,0);
  assert.equal(run("graded.length"),0);
@@ -254,7 +254,7 @@ test("a listed but missing snapshot cannot be treated as empty history",async()=
 });
 test("submission waits for a successful pending-history read",async()=>{
  let resolveKeys;const writes=[];
- const run=recoveryHarness({attemptKeys:()=>new Promise(resolve=>{resolveKeys=resolve}),get:async()=>null,put:async a=>writes.push(a)});
+ const run=recoveryHarness({attemptKeys:()=>new Promise(resolve=>{resolveKeys=resolve}),get:async()=>null,add:async a=>writes.push(a)});
  run("var loading=hydrateDrafts();var submitting=submit()");
  assert.equal(writes.length,0);
  resolveKeys([]);await run("submitting");
@@ -381,18 +381,18 @@ test("feedback on a previous attempt cannot replace the latest marked retake",as
  assert.equal(records.length,4);
 });
 test("hydration repairs a cached tied summary from persisted history",async()=>{
- const testRecord={id:"t",title:"Test",questions:[]};
- const records={
-   a:{id:"a",scope:"A",time:10,k:"lesson-0",test:testRecord,answers:{}},
-   z:{id:"z",scope:"A",time:10,k:"lesson-0",test:testRecord,answers:{}},
-   "grade/a":{result:{time:10,earned:1}},
-   "grade/z":{result:{time:10,earned:4}}
- };
- const run=load({localStorage:{getItem(){return null;}},Materials:{attemptKeys:async()=>["a","z"],get:async id=>records[id]}});
+ const testRecord={id:"t",title:"Test",questions:[{id:"q",prompt:"Explain",type:"short",marks:4}]};
+ const records={};
+ for(const [suffix,earned] of [["a",1],["z",4]]){
+   const id="attempt/A/"+suffix;
+   records[id]={id,scope:"A",time:10,k:"lesson-0",test:testRecord,answers:{q:"answer"}};
+   records["grade/"+id]={id:"grade/"+id,result:{k:"lesson-0",time:10,answers:{q:"answer"},earned,max:4,markedMax:4,rows:[{key:"q",earned,feedback:"Feedback",model:"Model"}]}};
+ }
+ const run=load({localStorage:{getItem(){return null;}},Materials:{attemptKeys:async()=>["attempt/A/a","attempt/A/z"],get:async id=>records[id]}});
  run("var tab='teach';sessionKey='A';state.tests={'lesson-0':{id:'t',questions:[]}};state.results={'lesson-0':{time:10,earned:1}}");
  assert.equal(await run("hydrateDrafts()"),true);
  assert.equal(run("state.results['lesson-0'].earned"),4);
- assert.equal(run("attemptRows[0].id"),"z");
+ assert.equal(run("attemptRows[0].id"),"attempt/A/z");
 });
 
 function feedbackHarness(){
@@ -1027,4 +1027,111 @@ test("history read failures remain visible until successful current-visit hydrat
  fail=false;
  assert.equal(await run("hydrateDrafts({preserveHistory:true})"),true);
  assert.equal(run("savedStatus().ok"),true);
+});
+
+function databaseHarness(){
+ const opens=[],transactions=[],closed=[];
+ const context=vm.createContext({TextDecoder, indexedDB:{open(){const req={};opens.push(req);return req;}}});
+ vm.runInContext(readFileSync(new URL("materials.js",base),"utf8"),context);
+ const run=expr=>vm.runInContext(expr,context);
+ function connect(index){
+  const db={close(){closed.push(index)},transaction(){
+    const req={result:"committed"},tx={objectStore:()=>({add:()=>req,get:()=>req}),abort(){tx.onabort?.();}};
+    transactions.push({tx,req});return tx;
+  }};
+  opens[index].result=db;opens[index].onsuccess();return db;
+ }
+ return {run,opens,transactions,closed,connect};
+}
+test("database opens deduplicate, reject failure and recover on retry",async()=>{
+ const {run,opens,transactions,connect}=databaseHarness();
+ const one=run("Materials.get('one')"),two=run("Materials.get('two')");
+ assert.equal(opens.length,1);
+ opens[0].onerror();
+ await assert.rejects(one,e=>e.code==="IDB_OPEN_FAILED");
+ await assert.rejects(two,e=>e.code==="IDB_OPEN_FAILED");
+ const next=run("Materials.get('three')");
+ assert.equal(opens.length,2);
+ connect(1);await Promise.resolve();await Promise.resolve();
+ transactions[0].tx.oncomplete();
+ assert.equal(await next,"committed");
+});
+test("blocked database open rejects and late success cannot replace the newer connection",async()=>{
+ const {run,opens,transactions,closed,connect}=databaseHarness();
+ const first=run("Materials.get('a')");
+ opens[0].onblocked();await assert.rejects(first,e=>e.code==="IDB_BLOCKED");
+ const second=run("Materials.get('b')");
+ const live=connect(1);connect(0);
+ await Promise.resolve();await Promise.resolve();
+ assert.deepEqual(closed,[0]);
+ transactions[0].tx.oncomplete();await second;
+ live.onclose();
+ const third=run("Materials.get('c')");
+ assert.equal(opens.length,3);
+ connect(2);await Promise.resolve();await Promise.resolve();
+ transactions[1].tx.oncomplete();await third;
+});
+test("request success followed by transaction abort does not acknowledge a write",async()=>{
+ const {run,transactions,connect}=databaseHarness();
+ const work=run("Materials.add({id:'a'})");
+ connect(0);await Promise.resolve();await Promise.resolve();
+ let settled=false;work.then(()=>settled=true,()=>settled=true);
+ await Promise.resolve();assert.equal(settled,false);
+ transactions[0].tx.onabort();
+ await assert.rejects(work,e=>e.code==="IDB_TRANSACTION_FAILED");
+ const retry=run("Materials.add({id:'a'})");
+ await Promise.resolve();await Promise.resolve();
+ transactions[1].tx.oncomplete();
+ assert.equal(await retry,"committed");
+});
+test("frozen submission insert retries accept only an identical committed snapshot",async()=>{
+ const records=new Map(),run=load({Materials:{
+   add:async a=>{if(records.has(a.id))throw Error("duplicate");records.set(a.id,structuredClone(a));},
+   get:async id=>records.get(id)
+ }});
+ run("var snapshot={id:'attempt/A/a',answers:{q:'  exact code'}}");
+ await run("persistFrozenAttempt(snapshot)");
+ await run("persistFrozenAttempt(snapshot)");
+ await assert.rejects(run("persistFrozenAttempt({...snapshot,answers:{q:'changed'}})"),/different frozen submission/);
+ assert.equal(records.get("attempt/A/a").answers.q,"  exact code");
+});
+test("aborted submission retry preserves frozen identity and exact answers",async()=>{
+ let fail=true;const writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>[],get:async()=>null,add:async a=>{writes.push(a);if(fail)throw Error("aborted");}});
+ await run("submit()");
+ assert.equal(run("graded.length"),0);
+ assert.match(run("problem"),/aborted/);
+ run("state.answers.t.q='edited'");
+ fail=false;await run("retry()");
+ assert.equal(writes.length,2);
+ assert.equal(writes[0].id,writes[1].id);
+ assert.equal(writes[1].answers.q,"  original code\n");
+ assert.equal(run("graded.length"),1);
+});
+test("corrupted persisted grade or answer fails closed without changing current results",async()=>{
+ const id="attempt/room/saved",testRecord={id:"t",title:"Test",questions:[{id:"q",type:"programming",prompt:"Write code",marks:2}]};
+ const attempt={id,scope:"room",time:1,k:"lesson-0",test:testRecord,answers:{q:"original"}};
+ const grade={id:"grade/"+id,result:{k:"lesson-0",time:1,answers:attempt.answers,max:2,markedMax:2,earned:9,rows:[{key:"q",earned:9,feedback:"Invalid"}]}};
+ const run=recoveryHarness({attemptKeys:async()=>[id],get:async key=>key===id?attempt:grade});
+ assert.equal(await run("hydrateDrafts()"),false);
+ assert.equal(run("historyStatus"),"failed");
+ assert.equal(run("Object.keys(state.results).length"),0);
+ grade.result.earned=2;grade.result.rows[0].earned=2;
+ attempt.answers.q=null;
+ assert.equal(await run("hydrateDrafts({preserveHistory:true})"),false);
+ assert.equal(run("Object.keys(state.results).length"),0);
+ attempt.answers.q="original";
+ assert.equal(await run("hydrateDrafts({preserveHistory:true})"),true);
+ assert.equal(run("state.results['lesson-0'].earned"),2);
+});
+
+test("recovered assessment keys accept lesson and mock identifiers without accepting malformed keys",()=>{
+ const run=load();
+ run(`var a={id:'attempt/room/a',scope:'room',time:1,k:'lesson-0',test:{id:'t',title:'Test',questions:[{id:'q',type:'short',prompt:'Explain',marks:1}]},answers:{q:'exact answer'}}`);
+ for(const key of ["lesson-0","lesson-13","mock","mock-1"]){
+  assert.equal(run("validateRecoveredAttempt({...a,k:"+JSON.stringify(key)+"},a.id,a.scope).k"),key);
+ }
+ for(const key of ["lesson-d","lesson-","mock-other","mock-","lesson-0x",null,["lesson-0"]]){
+  assert.throws(()=>run("validateRecoveredAttempt({...a,k:"+JSON.stringify(key)+"},a.id,a.scope)"),/saved submission is invalid/);
+ }
 });

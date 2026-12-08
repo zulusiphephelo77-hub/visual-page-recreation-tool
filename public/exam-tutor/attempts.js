@@ -119,6 +119,65 @@ function preserveMarkedRows(previous, rows) {
   const prior=new Map((previous?.rows||[]).filter(r=>r.earned!==null && Number.isFinite(r.earned)).map(r=>[r.key,r]));
   return rows.map(r=>prior.get(r.key)||r);
 }
+// Stored records are untrusted even when their ID matches the lookup.
+function validateRecoveredAttempt(a,key,scope) {
+  const invalid=()=>{throw Error("A saved submission is invalid. Original records have not been changed.");};
+  if(!responseRecord(a) || a.id!==key || a.scope!==scope ||
+     !key.startsWith("attempt/"+scope+"/") ||
+     (a.schema!==undefined && a.schema!=="folio-attempt-v1") ||
+     !Number.isFinite(a.time) || a.time<0 || typeof a.k!=="string" || !/^(?:lesson-[0-9]+|mock(?:-[0-9]+)?)$/.test(a.k) ||
+     !responseRecord(a.test) || !responseText(a.test.id) || !responseText(a.test.title) ||
+     !Array.isArray(a.test.questions) || !a.test.questions.length) invalid();
+  const ids=new Set(),safe=id=>typeof id==="string" && /^[a-zA-Z0-9_-]+$/.test(id) &&
+     !["__proto__","constructor","prototype"].includes(id);
+  for(const q of a.test.questions) {
+    if(!responseRecord(q)||!safe(q.id)||ids.has(q.id)||typeof q.prompt!=="string")invalid();
+    ids.add(q.id);
+    const ps=q.parts===undefined?[q]:q.parts,seen=new Set();
+    if(!Array.isArray(ps)||!ps.length)invalid();
+    for(const p of ps) {
+      if(!responseRecord(p)||!safe(p.id)||seen.has(p.id)||typeof p.prompt!=="string" ||
+         !questionTypes.includes(p.type)||!Number.isSafeInteger(p.marks)||p.marks<1)invalid();
+      seen.add(p.id);
+      if(choiceTypes.includes(p.type)&&(!responseStrings(p.options)||p.options.length<2||
+          new Set(p.options).size!==p.options.length))invalid();
+    }
+  }
+  if(!Number.isSafeInteger(total(a.test)))invalid();
+  validateValues(a.test,a.answers);
+  return a;
+}
+function validateRecoveredGrade(record,a) {
+  if(record===undefined||record===null)return undefined;
+  const invalid=()=>{throw Error("Saved assessment feedback is invalid. Original records have not been changed.");};
+  const r=record.result,parts=leaves(a.test);
+  if(!responseRecord(record)||record.id!=="grade/"+a.id||!responseRecord(r)||
+     r.k!==a.k||r.time!==a.time||JSON.stringify(r.answers)!==JSON.stringify(a.answers)||
+     r.max!==total(a.test)||!Array.isArray(r.rows)||r.rows.length!==parts.length)invalid();
+  let earned=0,marked=0;
+  for(let i=0;i<parts.length;i++){
+    const p=parts[i],row=r.rows[i];
+    if(!responseRecord(row)||row.key!==p.key||typeof row.feedback!=="string"||
+       (row.model!==undefined&&typeof row.model!=="string")||
+       (row.earned!==null&&(!Number.isFinite(row.earned)||row.earned<0||row.earned>p.marks)))invalid();
+    if(row.earned!==null){earned+=row.earned;marked+=p.marks;}
+  }
+  if(r.earned!==earned||(r.markedMax!==undefined&&r.markedMax!==marked))invalid();
+  for(const k of ["strengths","weaknesses","priorities"])if(r[k]!==undefined&&!responseStrings(r[k]))invalid();
+  if(r.worked!==undefined&&typeof r.worked!=="string")invalid();
+  return {...r,markedMax:marked,strengths:r.strengths||[],weaknesses:r.weaknesses||[],priorities:r.priorities||[],worked:r.worked||""};
+}
+async function persistFrozenAttempt(snapshot) {
+  try{await Materials.add(snapshot);return snapshot;}
+  catch(error){
+    // An acknowledgement can fail after commit. Reuse only identical content.
+    const existing=await Materials.get(snapshot.id);
+    if(!existing)throw error;
+    if(JSON.stringify(existing)!==JSON.stringify(snapshot))
+      throw Error("A different frozen submission already owns this ID. No answers were overwritten.");
+    return existing;
+  }
+}
 let historyStatus="idle";
 function hydrateDrafts({preserveHistory=false}={}) {
   const generation=++hydrationGeneration;
@@ -136,10 +195,9 @@ function hydrateDrafts({preserveHistory=false}={}) {
   updateSaved();
   historyLoad=(async()=>Materials.attemptKeys(scope))().then(async keys => {
     const list = await Promise.all(keys.map(k => Materials.get(k)));
-    if (list.some((a,i)=>!a || a.id!==keys[i])) throw Error("A saved submission could not be recovered.");
-    const items = await Promise.all(list.map(async a => ({
-      ...a,
-      result: (await Materials.get("grade/" + a.id))?.result
+    list.forEach((a,i)=>validateRecoveredAttempt(a,keys[i],scope));
+    const items=await Promise.all(list.map(async a=>({
+      ...a,result:validateRecoveredGrade(await Materials.get("grade/"+a.id),a)
     })));
     if (scope===sessionKey && workspace===state && generation===hydrationGeneration) {
       attemptRows=mergeAttemptHistory(attemptRows,items);
@@ -578,11 +636,11 @@ async function submit() {
           historyLoad=null;
           throw Error("The saved submission could not be verified. Your draft is unchanged. Back up your answers or retry recovery.");
         }
-        if (previous) saved=previous;
-        else {
-          // Idempotent write of the same frozen snapshot if acknowledgement fails.
-          await Materials.put(snapshot);
-          saved=snapshot;
+        if (previous) {
+          validateRecoveredAttempt(previous,pending,scope);
+          saved=previous;
+        } else {
+          saved=await persistFrozenAttempt(snapshot);
         }
         attemptRows=mergeAttemptHistory([saved,...attemptRows.filter(x=>x.id!==saved.id)],[]);
         setPending(state,t.id,saved.id);
