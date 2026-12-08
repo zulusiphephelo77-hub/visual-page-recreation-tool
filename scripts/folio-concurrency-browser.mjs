@@ -172,6 +172,21 @@ try{
   assert.equal(unsaved.length,1);
   assert.equal(unsaved[0].answers.code,firstAnswer);
   await a.locator('textarea[data-key]').first().fill("Edited after failed submission");
+  // Keep the downloaded JSON, destroy the page-owned candidate, and restore
+  // from the real file input in a fresh visit to the same assessment.
+  await a.reload();await visible(a,'textarea[data-key]');
+  await a.waitForFunction(()=>historyStatus==="ready");
+  assert.equal(await a.evaluate(()=>failedSubmissionWrites.size),0);
+  assert.equal(await a.locator('textarea[data-key]').first().inputValue(),"Edited after failed submission");
+  const restore=async data=>a.locator("#restore-frozen-submission").setInputFiles({name:"unsaved-submissions.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(data))});
+  await restore([{...unsaved[0],answers:{...unsaved[0].answers,code:null}}]);
+  await a.getByRole("alert").filter({hasText:"Invalid answer"}).waitFor();
+  assert.equal(await a.evaluate(()=>failedSubmissionWrites.size),0);
+  await restore(unsaved);
+  await visible(a,'[data-library="retry-frozen-submission"]');
+  assert.equal(await a.evaluate(()=>currentFailedSubmission().id),unsaved[0].id);
+  assert.equal(await a.locator('textarea[data-key]').first().inputValue(),"Edited after failed submission");
+  assert.equal(await exitBlocked(a),true);
   await click(a,'[data-library="retry-frozen-submission"]');
   await visible(a,"#attempt-picker");await idle(a);
   assert.equal(await a.evaluate(()=>failedSubmissionWrites.size),0);

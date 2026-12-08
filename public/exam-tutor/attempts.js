@@ -364,6 +364,71 @@ function validateDraftBackup(t,scope,b) {
     throw Error("This backup belongs to a different assessment or version.");
   return validateValues(t,b.answers);
 }
+// Import is a separate, read-only staging operation. Only the current
+// assessment may accept its original frozen candidate; no automatic submit.
+let submissionRestoreGeneration=0;
+function validateSubmissionBackup(raw,scope,k,t) {
+  if (!Array.isArray(raw) || !raw.length)
+    throw Error("Choose a Folio unsaved submissions JSON export.");
+  const matching=raw.filter(item=>item?.scope===scope && item?.k===k && item?.test?.id===t.id);
+  if (matching.length!==1)
+    throw Error("The backup must contain exactly one frozen submission for this assessment. Open its original assessment.");
+  const candidate=matching[0];
+  const fields=["schema","id","k","time","scope","test","answers"];
+  if (candidate.schema!=="folio-attempt-v1" || typeof candidate.id!=="string" ||
+      Object.keys(candidate).length!==fields.length || fields.some(key=>!Object.hasOwn(candidate,key)) ||
+      !candidate.id.startsWith("attempt/"+scope+"/") ||
+      !/^[a-zA-Z0-9_-]+$/.test(candidate.id.slice(("attempt/"+scope+"/").length)))
+    throw Error("The frozen submission backup is invalid.");
+  validateRecoveredAttempt(candidate,candidate.id,scope);
+  if (JSON.stringify(candidate.test)!==JSON.stringify(unsignedTest(t)))
+    throw Error("The frozen submission belongs to a different assessment version.");
+  return structuredClone(candidate);
+}
+async function restoreSubmissionBackup(file) {
+  const workspace=state,scope=sessionKey,t=currentTest(),k=activeKey(),view=state.view;
+  if (busy || savingAttempt || !t || !scope || view!=="test" || catalogRestoreError || workspaceRecoveryActive())
+    throw Error("Open the original assessment before restoring a frozen submission.");
+  const generation=++submissionRestoreGeneration;
+  const hash=typeof location==="undefined"?null:location.hash;
+  const key=submissionWriteKey(scope,k,t.id);
+  const original=failedSubmissionWrites.get(key);
+  const owns=()=>generation===submissionRestoreGeneration && workspace===state && scope===sessionKey &&
+    currentTest()===t && activeKey()===k && state.view===view &&
+    (typeof location==="undefined" || location.hash===hash) &&
+    !catalogRestoreError && !workspaceRecoveryActive();
+  try {
+    const raw=await file.text();
+    if (!owns()) return false;
+    const candidate=validateSubmissionBackup(JSON.parse(raw),scope,k,t);
+    if (original && JSON.stringify(original)!==JSON.stringify(candidate))
+      throw Error("A different unsaved frozen submission already exists. Export or resolve it before restoring another.");
+    const existing=await Materials.get(candidate.id);
+    if (!owns()) return false;
+    if (busy || savingAttempt || failedSubmissionWrites.get(key)!==original)
+      throw Error("Submission recovery changed while the backup was being read. Select it again.");
+    if (existing!=null) {
+      if (JSON.stringify(existing)!==JSON.stringify(candidate))
+        throw Error("A different frozen submission already owns this ID. No answers were overwritten.");
+      // Identical durable record: do not insert or mark it again.
+      if (original) failedSubmissionWrites.delete(key);
+      retry=null;
+      updateSaved();
+      toast("This submission is already saved. Open Results to review it.");
+      return false;
+    }
+    if (!confirm("Restore this frozen submission for the current assessment? Only this assessment's backup entry will be staged. Your draft and saved submissions will not change. Select Retry frozen submission to save it.")) return false;
+    failedSubmissionWrites.set(key,candidate);
+    retry=null;
+    render();
+    updateSaved();
+    toast("Frozen submission restored in memory. Retry or download it before leaving Folio.");
+    return true;
+  } catch (error) {
+    if (!owns()) return false;
+    throw error;
+  }
+}
 let draftRestoreGeneration=0;
 async function restoreDraftBackup(file) {
   const workspace=state,scope=sessionKey,t=currentTest(),view=state.view;
@@ -465,7 +530,8 @@ function cumulativeReviewed() {
 function assessmentTools() {
   return '<div class="tools-row">' + localButton("download-txt", "Download TXT") + localButton("download-draft",
       "Download JSON") +
-    '<label class="btn alt upload-label">Restore answers<input class="sr" type="file" id="restore-draft" accept=".json"></label></div>';
+    '<label class="btn alt upload-label">Restore answers<input class="sr" type="file" id="restore-draft" accept=".json"></label>'+
+    '<label class="btn alt upload-label">Restore frozen submission<input class="sr" type="file" id="restore-frozen-submission" accept=".json"></label></div>';
 }
 
 function assessmentView() {
@@ -884,6 +950,12 @@ document.addEventListener("change", async e => {
     }
     if (el.id === "restore-draft" && el.files.length) {
       await restoreDraftBackup(el.files[0]);
+    }
+    if (el.id === "restore-frozen-submission" && el.files.length) {
+      const file=el.files[0];
+      // Permit retrying the same file after a read or validation failure.
+      el.value="";
+      await restoreSubmissionBackup(file);
     }
     if (el.id === "import-feedback" && el.files.length) {
       const scope=sessionKey, workspace=state, a=chosenAttempt();
