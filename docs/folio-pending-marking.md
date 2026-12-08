@@ -21,3 +21,5 @@ PR 63: grade persistence and Results presentation have independent owners. A com
 PR 71: new inserts compare observed same-assessment attempt IDs within the same IndexedDB transaction as the insert. A changed history aborts without overwriting either submission; the frozen candidate remains downloadable and must not silently rebase its first insertion baseline. Explicit retakes using current history remain admissible. Existing identical-ID acknowledgement recovery remains unchanged.
 
 PR 72: known conflicting candidates expose a read-only saved submission review action instead of the frozen retry button. Review refreshes history, selects the original assessment's saved result, and retains unsaved answers without starting grading. Reimporting identical backup content into a live candidate preserves its original insertion baseline and conflict state.
+
+PR 73: a Results retake refreshes submission history without restoring drafts. New same-version history requires renewed explicit retake consent; a retained frozen candidate blocks retake until resolved. The original selection owns the transition and the atomic insertion guard still applies.

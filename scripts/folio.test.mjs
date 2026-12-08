@@ -2255,3 +2255,52 @@ test("reimporting identical frozen backup preserves live conflict baseline and i
  assert.equal(run("submissionHistoryConflicts.has(currentFailedSubmission())"),true);
  assert.equal(run("submissionInsertBaselines.get(currentFailedSubmission())[0]"),"attempt/room/prior");
 });
+
+ // PR 73: retake consent belongs to the observed assessment history.
+test("retake refresh discovers a newer attempt without dismissing it until explicit second click",async()=>{
+ const records=new Map();
+ const run=recoveryHarness({attemptKeys:async()=>[...records.keys()],get:async id=>records.get(id)});
+ run(`var earlierRetake={id:'attempt/room/old',scope:'room',time:1,k:'lesson-0',test:unsignedTest(currentTest()),answers:{q:'old'}};
+ var newerRetake={...earlierRetake,id:'attempt/room/new',time:2,answers:{q:'newer'}};
+ var retakeMessages=[];toast=text=>retakeMessages.push(text);change=view=>{state.view=view};
+ state.view='results';state.selectedAttempt=earlierRetake.id;
+ attemptRows=[earlierRetake];historyOwner={scope:sessionKey,workspace:state};`);
+ records.set("attempt/room/old",run("earlierRetake"));
+ records.set("attempt/room/new",run("newerRetake"));
+ await run("requestRetake(chosenAttempt())");
+ assert.equal(run("state.view"),"results");
+ assert.equal(run("state.selectedAttempt"),"attempt/room/new");
+ assert.equal(run("pendingFor(state,'lesson-0','t')"),"attempt/room/new");
+ assert.equal(run("state.retakeFromByTest?.t"),undefined);
+ assert.match(run("retakeMessages.at(-1)"),/select Retake again/);
+ await run("requestRetake(chosenAttempt())");
+ assert.equal(run("state.view"),"test");
+ assert.equal(run("state.retakeFromByTest.t"),"attempt/room/new");
+ assert.equal(run("pendingFor(state,'lesson-0','t')"),null);
+ assert.equal(run("state.answers.t.q"),"  original code\n");
+ assert.equal(records.size,2);
+ assert.equal(run("graded.length"),0);
+});
+test("retake refuses a retained same-assessment frozen candidate",async()=>{
+ const run=recoveryHarness({});
+ run(`var retainedRetake={id:'attempt/room/old',scope:'room',time:1,k:'lesson-0',test:unsignedTest(currentTest()),answers:{q:'old'}};
+ attemptRows=[retainedRetake];state.view='results';
+ failedSubmissionWrites.set(submissionWriteKey('room','lesson-0','t'),{...retainedRetake,id:'attempt/room/frozen',answers:{q:'exact frozen'}});`);
+ await assert.rejects(run("requestRetake(chosenAttempt())"),/resolve the unsaved frozen submission/);
+ assert.equal(run("state.view"),"results");
+ assert.equal(run("currentFailedSubmission().answers.q"),"exact frozen");
+ assert.equal(run("state.retakeFromByTest?.t"),undefined);
+});
+test("retake history read cannot move a superseded Results selection",async()=>{
+ let release;
+ const run=recoveryHarness({attemptKeys:()=>new Promise(resolve=>{release=resolve}),get:async()=>null});
+ run(`var selectedRetake={id:'attempt/room/old',scope:'room',time:1,k:'lesson-0',test:unsignedTest(currentTest()),answers:{q:'old'}};
+ attemptRows=[selectedRetake];historyOwner={scope:sessionKey,workspace:state};state.view='results';state.selectedAttempt=selectedRetake.id;`);
+ const pending=run("requestRetake(chosenAttempt())");
+ run("state.selectedAttempt='different-selection'");
+ release([]);
+ await pending;
+ assert.equal(run("state.selectedAttempt"),"different-selection");
+ assert.equal(run("state.view"),"results");
+ assert.equal(run("state.retakeFromByTest?.t"),undefined);
+});
