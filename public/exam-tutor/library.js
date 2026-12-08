@@ -245,7 +245,6 @@ function syncLocation(options={}) {
   const recovering=options.retryRestore===true && workspaceRecoveryActive() && nextKey===sessionKey;
   const changed = nextKey !== sessionKey || recovering;
   if (changed) {
-    readToken++;
     clearPreview();
     pack = null;
     packLoad = null;
@@ -324,8 +323,8 @@ function syncLocation(options={}) {
     activeTab?.scrollIntoView({block:"nearest",inline:"nearest"});
   }
   const selected = visibleFiles()[readerIndex];
-  if (selected && (!previewSource || previewSource.id !== selected.id) && (tab === "chat" || tab === "documents"))
-    loadReader(selected);
+  if (!selected || !["chat","documents"].includes(tab)) clearPreview();
+  else if (!previewSource || previewSource.id !== selected.id) loadReader(selected);
 }
 
 // A read belongs to one exact workspace visit. Repeated hash updates
@@ -373,17 +372,20 @@ function initPack() {
 }
 
 function clearPreview() {
+  readToken++;
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = "";
   previewSource = null;
   signature = "";
 }
 async function loadReader(f) {
-  const token = ++readToken;
   clearPreview();
+  if (!f) return;
+  const token = readToken;
+  const owns = () => token === readToken && visibleFiles()[readerIndex]?.id === f.id && ["chat","documents"].includes(tab);
   try {
     const obj = await Materials.get(f.id);
-    if (token !== readToken) return;
+    if (!owns()) return;
     previewSource = obj || {
       id: f.id,
       units: []
@@ -392,7 +394,7 @@ async function loadReader(f) {
       .createObjectURL(obj.blob);
     paintReader();
   } catch (e) {
-    if (token === readToken) report(e);
+    if (owns()) { clearPreview(); report(e); }
   }
 }
 async function readableSource(f) {
