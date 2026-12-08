@@ -164,3 +164,65 @@ describe("hosted Folio lifecycle",()=>{
     expect(screen.getByRole("link",{name:"Continue studying"})).toHaveAttribute("href","/");
   });
 });
+
+describe("hosted browser cooldown coordination",()=>{
+  // Separate channel instances model independent same-origin tab bridges.
+  class TabChannel {
+    static peers=new Set<TabChannel>();
+    onmessage:((event:{data:unknown})=>void)|null=null;
+    constructor(readonly name:string){TabChannel.peers.add(this);}
+    postMessage(data:unknown){
+      for(const peer of TabChannel.peers)
+        if(peer!==this && peer.name===this.name)peer.onmessage?.({data:structuredClone(data)});
+    }
+    close(){TabChannel.peers.delete(this);}
+  }
+  it("shares bounded gateway notices with open and newly mounted tabs, expires without auto RPC",async()=>{
+    vi.stubGlobal("BroadcastChannel",TabChannel);
+    const start=Date.now(),clock=vi.spyOn(Date,"now").mockReturnValue(start);
+    try{
+      const first=render(<TutorWorkspace/>),a=window.requestFolioTutor!;
+      const second=render(<TutorWorkspace/>),b=window.requestFolioTutor!;
+      const args={data:{task:"chat" as const,context:"private learner text"}};
+      mocks.tutor.mockResolvedValueOnce({ok:false,code:"AI_CREDITS_EXHAUSTED",error:"Exhausted",gatewayCooldown:{code:"AI_CREDITS_EXHAUSTED",until:start+300000}});
+      await expect(a(args)).resolves.toMatchObject({ok:false,code:"AI_CREDITS_EXHAUSTED"});
+      await expect(b(args)).resolves.toMatchObject({ok:false,code:"AI_CREDITS_EXHAUSTED"});
+      const third=render(<TutorWorkspace/>),c=window.requestFolioTutor!;
+      await expect(c(args)).resolves.toMatchObject({ok:false,code:"AI_CREDITS_EXHAUSTED"});
+      expect(mocks.tutor).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(start+300001);
+      expect(mocks.tutor).toHaveBeenCalledTimes(1);
+      mocks.tutor.mockResolvedValueOnce({ok:true,content:"{}"});
+      await expect(c(args)).resolves.toMatchObject({ok:true});
+      expect(mocks.tutor).toHaveBeenCalledTimes(2);
+      third.unmount();second.unmount();first.unmount();
+      expect(TabChannel.peers.size).toBe(0);
+    }finally{cleanup();clock.mockRestore();vi.unstubAllGlobals();}
+  });
+  it("ignores account rate limits and malformed notices; disposed requests do not broadcast",async()=>{
+    vi.stubGlobal("BroadcastChannel",TabChannel);
+    try{
+      const first=render(<TutorWorkspace/>),a=window.requestFolioTutor!;
+      const second=render(<TutorWorkspace/>),b=window.requestFolioTutor!;
+      const args={data:{task:"chat" as const,context:"{}"}};
+      mocks.tutor.mockResolvedValueOnce({ok:false,code:"AI_RATE_LIMIT",error:"Account limit"});
+      await a(args);
+      const rogue=new TabChannel("folio-gateway-cooldown-v1");
+      rogue.postMessage({type:"block",block:{code:"AI_RATE_LIMIT",until:Date.now()+3600000}});
+      rogue.postMessage({type:"block",block:{code:"AI_UNAUTHORISED",until:Date.now()+10000}});
+      mocks.tutor.mockResolvedValueOnce({ok:true,content:"{}"});
+      await expect(b(args)).resolves.toMatchObject({ok:true});
+      let finish!:(value:unknown)=>void;
+      mocks.tutor.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+      const pending=a(args);
+      await waitFor(()=>expect(mocks.tutor).toHaveBeenCalledTimes(3));
+      first.unmount();
+      finish({ok:false,code:"AI_RATE_LIMIT",gatewayCooldown:{code:"AI_RATE_LIMIT",until:Date.now()+60000}});
+      await expect(pending).rejects.toThrow("no longer active");
+      mocks.tutor.mockResolvedValueOnce({ok:true,content:"{}"});
+      await expect(b(args)).resolves.toMatchObject({ok:true});
+      expect(mocks.tutor).toHaveBeenCalledTimes(4);
+      rogue.close();second.unmount();
+    }finally{cleanup();TabChannel.peers.clear();vi.unstubAllGlobals();}
+  });
+});
