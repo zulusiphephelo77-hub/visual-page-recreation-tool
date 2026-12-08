@@ -11,7 +11,7 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import { Toaster } from "@/components/ui/sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { subscribeFolioAuth } from "@/lib/folio-auth-lifecycle";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
@@ -121,12 +121,12 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
-    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+    return subscribeFolioAuth((event) => {
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
-      router.invalidate();
-      if (event !== "SIGNED_OUT") queryClient.invalidateQueries();
+      // No auth failure should unmount the local learning surface.
+      void router.invalidate().catch(() => {});
+      if (event !== "SIGNED_OUT") void queryClient.invalidateQueries().catch(() => {});
     });
-    return () => sub.subscription.unsubscribe();
   }, [router, queryClient]);
 
   return (

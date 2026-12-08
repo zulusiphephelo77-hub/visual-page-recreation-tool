@@ -4,7 +4,7 @@ import { tutorRequest } from "@/lib/exam-tutor.functions";
 
 declare global {
   interface Window {
-    requestFolioTutor?: typeof tutorRequest;
+    requestFolioTutor?: (...args: Parameters<typeof tutorRequest>) => ReturnType<typeof tutorRequest>;
   }
 }
 
@@ -22,12 +22,22 @@ export const Route = createFileRoute("/")({
   component: TutorWorkspace,
 });
 
-function TutorWorkspace() {
+export function TutorWorkspace() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
-    window.requestFolioTutor = tutorRequest;
+    let active=true;
+    const bridge=async (...args:Parameters<typeof tutorRequest>)=>{
+      if(!active)throw Error("This study workspace is no longer active.");
+      const result=await tutorRequest(...args);
+      if(!active)throw Error("This study workspace is no longer active.");
+      return result;
+    };
+    window.requestFolioTutor=bridge;
     setReady(true);
-    return () => { delete window.requestFolioTutor; };
+    return ()=>{
+      active=false;
+      if(window.requestFolioTutor===bridge)delete window.requestFolioTutor;
+    };
   }, []);
 
   return (
