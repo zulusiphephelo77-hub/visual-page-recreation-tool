@@ -35,8 +35,15 @@ try{
  await step("Open self-contained HTML file with network disabled",async()=>{
   const started=performance.now();
   await page.goto(url);
-  await visible('.subject-card[data-library="folder"][data-id="sds600-study-materials"]');
+  await visible('[data-library="newfolder"]');
   const libraryReadyMs=performance.now()-started;
+  assert.equal(await page.locator(".subject-card").count(),0,"Fresh library must not create a statistics subject");
+  assert.equal(await page.evaluate(()=>catalog.folders.length),0);
+  await page.getByText("Recover a previous built-in course",{exact:true}).click();
+  await click('[data-library="open-legacy-archive"]');
+  await visible('[aria-label="SDS600 study folder"]');
+  await click('[data-library="home"]');
+  await visible('.subject-card[data-library="folder"][data-id="sds600-study-materials"]');
   await room("sds600-v2");await visible('[data-action="openlesson"]');
   assert.equal(await page.locator('[data-action="openlesson"]').count(),14);
   startup=await page.evaluate(()=>{

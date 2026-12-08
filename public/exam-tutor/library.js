@@ -137,9 +137,9 @@ function restoreCatalog() {
   };
   try {
     const candidate=migrateLibrary(read);
-    const added=!candidate.folders.some(f=>f.id===sdsFolderId);
-    if (added) candidate.folders.push({id:sdsFolderId,name:"SDS600 · Statistics for Data Science"});
-    if (currentRaw===null || added) {
+    // A fresh library belongs to the learner, not a bundled course.
+    // Existing catalogs keep their original folders and namespace IDs.
+    if (currentRaw===null) {
       // Publish only after the complete catalog has been committed.
       localStorage.setItem(catalogKey,JSON.stringify(candidate));
     }
@@ -483,31 +483,46 @@ function renderCollection() {
 // Subject folders are the primary entry points. Route the built-in subject
 // to its existing pack namespace so prior answers and history remain intact.
 function renderSubjectFolders() {
-  const sdsFolder = catalog.folders.find(f => f.id === sdsFolderId) || {id:sdsFolderId,name:"SDS600 · Statistics for Data Science"};
-  const folders=[sdsFolder,...catalog.folders.filter(f=>f.id!==sdsFolderId)];
+  const folders=catalog.folders.filter(f=>f.id!==sdsFolderId);
   const seen = new Set(folders.map(f => subjectKey(f.name)));
   const packs = [];
   for (const pack of catalog.packs) {
     const key = subjectKey(packSubject(pack));
-    const isSDS = /sds\s*600/i.test(packSubject(pack)) || /sds600/i.test(pack.id);
-    if (!isSDS && key && !seen.has(key)) {
+    if (key && !seen.has(key)) {
       seen.add(key);
       packs.push(pack);
     }
   }
-  return '<div class="doc-grid" aria-label="Subject folders">'+folders.map(f=>
+  const cards=folders.map(f=>
     '<button class="folder-card subject-card" data-library="folder" data-id="'+esc(f.id)+'">'+icon("folder")+
-    '<strong>'+esc(f.name)+'</strong><span>'+ (f.id===sdsFolderId?
-      '14 lessons · 114 theory MCQs · 2 mock exams · '+catalog.files.filter(d=>d.folder===f.id).length+' documents':
-      catalog.files.filter(d=>d.folder===f.id).length+' documents')+'</span></button>'
-  ).join("")+packs.map(p=>'<button class="folder-card subject-card" data-library="pack" data-id="'+esc(p.id)+'">'+icon("folder")+'<strong>'+esc(packSubject(p))+'</strong><span>Imported subject workspace</span></button>').join("")+'</div>';
+    '<strong>'+esc(f.name)+'</strong><span>'+catalog.files.filter(d=>d.folder===f.id).length+' documents</span></button>'
+  ).join("")+packs.map(p=>'<button class="folder-card subject-card" data-library="pack" data-id="'+esc(p.id)+'">'+icon("folder")+'<strong>'+esc(packSubject(p))+'</strong><span>Imported subject workspace</span></button>').join("");
+  return cards?'<div class="doc-grid" aria-label="Subject folders">'+cards+'</div>':
+    '<p class="empty">Create your first subject folder or import a study pack to begin learning.</p>';
+}
+function renderLegacyArchive() {
+  const folder=catalog.folders.find(f=>f.id===sdsFolderId);
+  return folder?'<section class="shelf" aria-label="Legacy course recovery"><div class="shelf-title"><h2>Previous study archive</h2></div><div class="doc-grid"><button class="folder-card subject-card" data-library="folder" data-id="'+esc(folder.id)+'">'+icon("folder")+'<strong>'+esc(folder.name)+'</strong><span>Archived courses · '+catalog.files.filter(d=>d.folder===folder.id).length+' documents</span></button></div></section>':
+    '<details class="panel"><summary>Recover a previous built-in course</summary><p class="caption">Only use this if you want the previous statistics course or its saved work. Existing records are not deleted when the archive is hidden.</p>'+localButton("open-legacy-archive","Open previous study archive")+'</details>';
+}
+function activateLegacyArchive() {
+  if(catalogRestoreError)throw Error("Library restoration is required before saving.");
+  if(catalog.folders.some(f=>f.id===sdsFolderId))return;
+  const folder={id:sdsFolderId,name:"SDS600 · Statistics for Data Science"};
+  catalog.folders.push(folder);
+  try{catalogSave();}
+  catch(error){
+    catalog.folders=catalog.folders.filter(f=>f!==folder);
+    throw error;
+  }
+}
 }
 function renderLibrary() {
   return '<div class="library-page"><div class="library-intro"><h1>My Learning Library</h1><p>Choose a subject to open its lessons, documents, assessments and results in one workspace.</p></div>'+
     '<section class="upload-zone" id="drop"><span class="upload-symbol">'+icon("upload")+'</span><h2>Add learning materials</h2><p>Choose the subject folder for your documents.</p><div class="upload-target"><label for="destination">Add to</label><select class="sel" id="destination">'+
     folderOptions(filterFolder, "Choose a subject folder or keep separate")+'</select></div><label class="btn primary upload-label">'+icon("upload")+'Choose files<input id="library-upload" class="sr" type="file" multiple accept="'+accepts+'"></label><span class="file-help">PDF, Word, PowerPoint, Excel, images, text and code</span>'+
     localButton("paste","Paste text","linkbtn")+'</section>'+
-    '<section class="shelf"><div class="shelf-title"><h2>Your subject folders</h2>'+localButton("newfolder","New subject folder","primary")+'</div>'+renderSubjectFolders()+'</section>'+
+    '<section class="shelf"><div class="shelf-title"><h2>Your subject folders</h2>'+localButton("newfolder","New subject folder","primary")+'</div>'+renderSubjectFolders()+'</section>'+renderLegacyArchive()+
     '<section class="shelf"><details><summary>Manage documents and imported study packs</summary><div class="shelf-title"><h2>All documents</h2><input id="search-library" aria-label="Search documents" type="search" placeholder="Search documents" value="'+esc(search)+'"></div>'+
     '<div id="collection">'+renderCollection()+'</div><div class="actions"><label class="btn alt upload-label">Import study pack<input class="sr" id="import-pack" type="file" accept=".json"></label></div></details></section></div>';
 }
@@ -822,6 +837,10 @@ async function libraryAction(el) {
       break;
     case "document":
       navigate("doc", id);
+      break;
+    case "open-legacy-archive":
+      activateLegacyArchive();
+      navigate("pack","sds600-training","teach");
       break;
     case "folder":
       if (id===sdsFolderId) navigate("pack","sds600-training","teach");
