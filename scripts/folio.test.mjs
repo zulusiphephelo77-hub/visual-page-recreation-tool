@@ -1812,3 +1812,40 @@ test("explicit discard releases only the upload queue and leaves durable sources
  assert.equal(records.get("existing").blob,"keep me");
  assert.equal(run("hasUncommittedLearnerWork()"),false);
 });
+
+ // PR 61: route/input changes supersede both foreground generation and prefetch.
+test("hash navigation rejects late lesson content before cache publication",async()=>{
+ const run=selectionHarness();
+ run("var location={hash:'#teach'};var resolveLesson;ask=()=>new Promise(resolve=>resolveLesson=resolve);var pendingLoad=ensureLesson(1)");
+ await Promise.resolve();await Promise.resolve();await Promise.resolve();
+ run("location.hash='#library';resolveLesson({sections:[{title:'Stale',text:'Old'}]})");
+ await assert.rejects(run("pendingLoad"),/original course or lesson selection/);
+ assert.equal(run("state.lessons['lesson-1']"),undefined);
+});
+test("a new route can prepare the same lesson without joining an obsolete prefetch",async()=>{
+ const run=selectionHarness();
+ run("var location={hash:'#results'},resolvers=[];ask=()=>new Promise(resolve=>resolvers.push(resolve));var older=ensureLesson(1)");
+ await Promise.resolve();await Promise.resolve();await Promise.resolve();
+ run("location.hash='#teach';var newer=ensureLesson(1)");
+ await Promise.resolve();await Promise.resolve();await Promise.resolve();
+ assert.equal(run("resolvers.length"),2);
+ run("resolvers[0]({sections:[{title:'Old',text:'Stale'}]})");
+ await assert.rejects(run("older"),/original course or lesson selection/);
+ assert.equal(run("state.lessons['lesson-1']"),undefined);
+ run("resolvers[1]({sections:[{title:'New',text:'Current'}]})");
+ await run("newer");
+ assert.equal(run("state.lessons['lesson-1'].sections[0].text"),"Current");
+});
+test("changed preferences supersede assessment generation without replacing drafts or exposing stale retry",async()=>{
+ const run=selectionHarness();
+ run("state.preferences=['Original'];state.answers['course/lesson-0']={q:'exact answer'};var finish;ask=()=>new Promise(resolve=>finish=resolve)");
+ const pending=run("startAssessment(0)");
+ await Promise.resolve();await Promise.resolve();await Promise.resolve();
+ run("state.preferences=['Changed'];finish({questions:[{prompt:'Choose',type:'single',marks:1,options:['A','B','C','D'],correct:'A',model:'Reason'}]})");
+ await pending;
+ assert.equal(run("state.tests['lesson-0']"),undefined);
+ assert.equal(run("state.answers['course/lesson-0'].q"),"exact answer");
+ assert.equal(run("state.view"),"lesson");
+ assert.equal(run("retry"),null);
+ assert.equal(run("problem"),"");
+});

@@ -242,7 +242,8 @@ async function run(label, fn, {selectionGuard=null,operationGuard=null}={}) {
     await fn();
   } catch (e) {
     failed=true;
-    if (stillOwned() && (!operationGuard || operationGuard())) {
+    if (stillOwned() && (!operationGuard || operationGuard()) &&
+        (!selectionGuard || selectionGuard())) {
       appendProblem(e);
       const retryAction=()=>{
         if (retry!==retryAction || !stillOwned()) return;
@@ -748,6 +749,15 @@ function normalizeTest(raw,id,title) {
   return {id,title,subject:state.plan.subject,training:true,questions:valid.questions};
 }
 // Preparation requests are owned by an exact workspace visit and course object.
+// The course identity alone is insufficient while hash navigation is deferred
+// or a background lesson prefetch remains in flight.
+function studyInputSignature() {
+  return JSON.stringify([
+    typeof location==="undefined"?null:location.hash,
+    state.current,state.mockIndex,state.view,state.notes,state.preferences,
+    state.files.map(f=>[f.id,f.name,f.role,f.memoFor,f.folder])
+  ]);
+}
 function studyRequest(index,mockIndex=state.mockIndex||0) {
   const workspace=state, scope=sessionKey, course=state.plan;
   if (!course || !Number.isInteger(index) || index<0 || index>course.lessons.length)
@@ -756,13 +766,14 @@ function studyRequest(index,mockIndex=state.mockIndex||0) {
   if (mock && (!Number.isInteger(mockIndex) || mockIndex<0 ||
       mockIndex>=availableMocks(course).length)) throw Error("Choose a valid mock examination.");
   const k=mock ? mockExamKey(mockIndex) : "lesson-"+index;
-  return {workspace,scope,course,index,mockIndex,mock,k};
+  return {workspace,scope,course,index,mockIndex,mock,k,input:studyInputSignature()};
 }
 function ownsStudyRequest(r) {
-  return state===r.workspace && sessionKey===r.scope && state.plan===r.course;
+  return state===r.workspace && sessionKey===r.scope && state.plan===r.course &&
+    studyInputSignature()===r.input;
 }
 function requireStudyOwner(r) {
-  if (!ownsStudyRequest(r)) throw Error("The original course is no longer active.");
+  if (!ownsStudyRequest(r)) throw Error("The original course or lesson selection is no longer active.");
 }
 function selectionGuardFor(r) {
   const current=state.current, mockIndex=state.mockIndex, view=state.view;
@@ -785,9 +796,12 @@ function scopedStudyLoad(r,key,work) {
     bucket={course:r.course,scope:r.scope,requests:new Map()};
     studyLoads.set(r.workspace,bucket);
   }
-  if (bucket.requests.has(key)) return bucket.requests.get(key);
-  const pending=Promise.resolve().then(work).finally(()=>bucket.requests.delete(key));
-  bucket.requests.set(key,pending);
+  // Share only requests with identical original inputs. An older route's
+  // completion must neither block nor remove a newer request's entry.
+  const ownedKey=JSON.stringify([key,r.input]);
+  if (bucket.requests.has(ownedKey)) return bucket.requests.get(ownedKey);
+  const pending=Promise.resolve().then(work).finally(()=>bucket.requests.delete(ownedKey));
+  bucket.requests.set(ownedKey,pending);
   return pending;
 }
 async function ensureLesson(i,request=studyRequest(i)) {
