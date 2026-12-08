@@ -154,6 +154,60 @@ try{
   }
   await b.close();b=null;
  });
+ await step("Interrupted study pack import recovers original bytes, identity and assessment draft",async()=>{
+  await a.close();a=await open();await visible(a,'[data-library="newfolder"]');
+  const recoveredFixture={...fixture,subject:"Interrupted pack fixture · α"};
+  const originalBytes=Buffer.from(JSON.stringify(recoveredFixture,null,2)+"\n");
+  const existingCatalog=JSON.parse(await catalogRaw(a));
+  const destination=existingCatalog.folders.find(f=>f.name==="First tab subject").id;
+  await a.evaluate(id=>{
+    const original=Materials.add;
+    window.interruptedPackInserts=0;
+    Materials.add=async function(record){
+      const result=await original.call(this,record);
+      if(record.id.startsWith("pack/")){
+        window.interruptedPackInserts++;
+        location.hash=new URLSearchParams({kind:"folder",id,tab:"overview"}).toString();
+      }
+      return result;
+    };
+  },destination);
+  await a.locator("#import-pack").setInputFiles({name:"interrupted-pack.json",mimeType:"application/json",buffer:originalBytes});
+  await a.waitForFunction(id=>!busy && room?.id===id && pendingPackImport?.stored,destination);
+  await visible(a,'[data-library="retry-pack-import"]');
+  const id=await a.evaluate(()=>pendingPackImport.id);
+  assert.equal(await exitBlocked(a),true);
+  assert.match(await a.locator("#saved").innerText(),/study pack not fully saved/i);
+  assert.deepEqual(JSON.parse(await catalogRaw(a)),existingCatalog);
+  assert.deepEqual(await a.evaluate(id=>Materials.get("pack/"+id),id),{id:"pack/"+id,pack:recoveredFixture});
+  const [file]=await Promise.all([a.waitForEvent("download"),click(a,'[data-library="download-pack-import"]')]);
+  assert.equal(file.suggestedFilename(),"interrupted-pack.json");
+  assert.deepEqual(await readFile(await file.path()),originalBytes);
+  await a.screenshot({path:resolve(report,"interrupted-pack-recovery.png"),fullPage:true});
+  await click(a,'[data-library="retry-pack-import"]');
+  await visible(a,'[data-action="openlesson"]');
+  await a.waitForFunction(id=>!busy && pendingPackImport===null && room?.id===id && historyStatus==="ready",id);
+  assert.equal(await a.evaluate(()=>window.interruptedPackInserts),1);
+  assert.equal(await exitBlocked(a),false);
+  const registered=JSON.parse(await catalogRaw(a));
+  assert.deepEqual(registered,{...existingCatalog,packs:[...existingCatalog.packs,{id,name:recoveredFixture.subject}]});
+  await click(a,'[data-action="openlesson"][data-i="0"]');
+  await click(a,'[data-action="starttest"]');
+  await visible(a,'textarea[data-key]');
+  await idle(a);
+  const testId="pack-"+id+"/lesson-0";
+  assert.equal(await a.evaluate(()=>currentTest().id),testId);
+  assert.deepEqual(await a.evaluate(()=>currentTest().questions),recoveredFixture.lessons[0].questions);
+  const exactDraft="  restored pack answer\n    keep indentation\n";
+  await a.locator('textarea[data-key]').first().fill(exactDraft);
+  b=await open(a.url());await visible(b,'textarea[data-key]');
+  await b.waitForFunction(()=>historyStatus==="ready");
+  assert.equal(await b.evaluate(()=>currentTest().id),testId);
+  assert.equal(await b.locator('textarea[data-key]').first().inputValue(),exactDraft);
+  assert.deepEqual(await b.evaluate(id=>Materials.get("pack/"+id),id),{id:"pack/"+id,pack:recoveredFixture});
+  assert.equal(await b.evaluate(id=>catalog.packs.filter(p=>p.id===id).length,id),1);
+  await b.close();b=null;
+ });
  await step("Create a real offline assessment and open it in a second tab",async()=>{
   // Reload first to observe the newer catalog rather than attempting a stale import.
   await a.close();a=await open();await visible(a,'[data-library="newfolder"]');
