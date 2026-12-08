@@ -30,24 +30,6 @@ async function copyBackup() {
   $("#transcript textarea").select();
 }
 
-function gradeRows(test, answers, raw) {
-  const parts = leaves(test);
-  if (!Array.isArray(raw) || raw.length !== parts.length || new Set(raw.map(r => r?.key)).size !== parts.length)
-    throw Error("The examiner omitted or repeated a question. Your submission is saved. Retry marking.");
-  return parts.map(p => {
-    const r = raw.find(x => x?.key === p.key);
-    if (!r || typeof r.earned !== "number" || !Number.isFinite(r.earned) || typeof r.feedback !== "string" ||
-      typeof r.model !== "string") throw Error("The examiner returned an incomplete mark. Retry marking.");
-    return {
-      key: p.key,
-      earned: answered(answers[p.key]) ? Math.max(0, Math.min(p.marks, r.earned)) : 0,
-      feedback: r.feedback,
-      model: r.model,
-      topic: r.topic || p.topic
-    };
-  });
-}
-
 function localInsights(test, rows) {
   const ps = leaves(test),
     strengths = [],

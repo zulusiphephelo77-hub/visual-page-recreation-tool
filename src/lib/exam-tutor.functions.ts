@@ -53,6 +53,37 @@ const leaf = questionFields.extend({
 const assessmentEnvelope = z.object({title:nonEmpty.optional(),questions:z.array(z.union([
   questionFields.extend({parts:z.array(leaf).min(1)}),leaf
 ])).min(1)});
+const markRequest = z.object({
+  questions:z.array(z.object({key:nonEmpty,marks:z.number().int().positive().safe()})).min(1),
+  answers:z.record(z.union([z.string(),z.array(z.string())])),
+});
+const markResponse=z.object({
+  rows:z.array(z.object({key:nonEmpty,earned:z.number().finite().nonnegative(),
+    feedback:z.string(),model:z.string(),topic:z.string().optional()})).min(1),
+  strengths:z.array(z.string()),weaknesses:z.array(z.string()),priorities:z.array(z.string()),worked:z.string(),
+});
+function validateMarkRequest(context:string) {
+  try {
+    const parsed=markRequest.safeParse(JSON.parse(context));
+    if(!parsed.success)return null;
+    const {questions,answers}=parsed.data;
+    const keys=new Set(questions.map(q=>q.key));
+    if(keys.size!==questions.length || Object.keys(answers).length!==keys.size ||
+       questions.some(q=>!Object.hasOwn(answers,q.key)))return null;
+    return parsed.data;
+  } catch {return null;}
+}
+function validMarkAllocation(raw:unknown,request:z.infer<typeof markRequest>) {
+  const parsed=markResponse.safeParse(raw);
+  if(!parsed.success)return false;
+  const rows=parsed.data.rows;
+  if(rows.length!==request.questions.length || new Set(rows.map(r=>r.key)).size!==rows.length)return false;
+  return request.questions.every(q=>{
+    const row=rows.find(r=>r.key===q.key),answer=request.answers[q.key];
+    const answered=Array.isArray(answer)?answer.length>0:Boolean(answer.trim());
+    return Boolean(row && row.earned<=q.marks && (answered || row.earned===0));
+  });
+}
 const responseSchemas = {
   chat:z.object({answer:nonEmpty}),
   transcribe:z.object({text:nonEmpty}),
@@ -61,6 +92,7 @@ const responseSchemas = {
   lesson:z.object({sections:z.array(teachingSection).min(1)}),
   test:assessmentEnvelope,
   mock:assessmentEnvelope,
+  mark:markResponse,
 };
 
 type PageRate = { count: number; until: number };
@@ -80,11 +112,13 @@ export const tutorRequest = createServerFn({ method: "POST" })
   .inputValidator((value: unknown) => input.parse(value))
   .handler(async ({ data, context }) => {
     const allowed = (process.env['FOLIO_AI_USER_IDS'] || "").split(",").map(value => value.trim());
-    if (!allowed.includes(context.userId)) return { ok:false, error:"Live AI is restricted for this workspace. Use an offline study pack or contact the project owner for access." };
+    if (!allowed.includes(context.userId)) return { ok:false, code:"AI_UNAUTHORISED", error:"Live AI is restricted for this workspace. Use an offline study pack or contact the project owner for access." };
     const key = process.env['LOVABLE_API_KEY'];
-    if (!key) return { ok: false, error: "Enable Lovable AI for this project and configure LOVABLE_API_KEY, then retry. Your answers stay saved." };
-    if ((data.task === "transcribe") !== Boolean(data.image)) return { ok: false, error: "Choose one study image to transcribe." };
-    if (!admit(context.userId)) return { ok: false, error: "Too many tutor requests. Wait a minute and retry." };
+    if (!key) return { ok: false, code:"AI_CREDENTIAL_MISSING", error: "Enable Lovable AI for this project and configure LOVABLE_API_KEY, then retry. Your answers stay saved." };
+    if ((data.task === "transcribe") !== Boolean(data.image)) return { ok: false, code:"AI_REQUEST_INVALID", error: "Choose one study image to transcribe." };
+    if (!admit(context.userId)) return { ok: false, code:"AI_RATE_LIMIT", error: "Too many tutor requests. Wait a minute and retry." };
+    const marking=data.task==="mark"?validateMarkRequest(data.context):null;
+    if(data.task==="mark" && !marking)return {ok:false,code:"AI_REQUEST_INVALID",error:"The marking request was incomplete. Reopen the saved submission and retry."};
     const model = process.env['LOVABLE_TUTOR_MODEL'] || "google/gemini-2.5-flash";
     const userContent = data.image
       ? [{ type: "text", text: "Transcribe the attached learning material." }, { type: "image_url", image_url: { url: data.image } }]
@@ -105,18 +139,24 @@ export const tutorRequest = createServerFn({ method: "POST" })
       });
       if (!response.ok) {
         const messages: Record<number,string> = { 401:"The project's Lovable AI credential was rejected.", 403:"Lovable AI access is disabled for this project.", 402:"This project's Lovable AI credit is exhausted.", 429:"The AI gateway is busy. Wait a moment and retry." };
-        return { ok:false, error: messages[response.status] || "The tutor service could not complete this request. Please retry." };
+        const codes:Record<number,string>={401:"AI_CREDENTIAL_REJECTED",403:"AI_UNAUTHORISED",402:"AI_CREDITS_EXHAUSTED",429:"AI_RATE_LIMIT"};
+        return {ok:false,code:codes[response.status]||"AI_SERVICE_UNAVAILABLE",error:messages[response.status]||"The tutor service could not complete this request. Please retry."};
       }
-      const result = await response.json();
-      const raw = result.choices?.[0]?.message?.content;
-      if (typeof raw !== "string" || result.choices[0].finish_reason === "length") return {ok:false,error:"The generated response was incomplete. Retry with a smaller lesson scope."};
-      const json = JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,""));
-      if (!json || typeof json !== "object" || Array.isArray(json)) throw Error("Invalid tutor response");
-      if (data.task !== "mark" && !responseSchemas[data.task].safeParse(json).success)
-        return {ok:false,code:"AI_RESPONSE_INVALID",error:"The tutor returned invalid "+data.task+" content. Retry the current step."};
-      return { ok:true, content:JSON.stringify(json) };
-    } catch {
-      return { ok:false, error:"The tutor response was interrupted or unreadable. Retry the current step." };
+      try {
+        const result=await response.json();
+        const raw=result.choices?.[0]?.message?.content;
+        if(typeof raw!=="string" || result.choices[0].finish_reason==="length")
+          return {ok:false,code:"AI_RESPONSE_INCOMPLETE",error:"The generated response was incomplete. Retry with a smaller lesson scope."};
+        const json=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,""));
+        if(!responseSchemas[data.task].safeParse(json).success || (marking && !validMarkAllocation(json,marking)))
+          return {ok:false,code:"AI_RESPONSE_INVALID",error:"The tutor returned invalid "+data.task+" content. Retry the current step."};
+        return {ok:true,content:JSON.stringify(json)};
+      } catch {
+        return {ok:false,code:"AI_RESPONSE_INVALID",error:"The tutor response was unreadable. Retry the current step."};
+      }
+    } catch(error) {
+      const timeout=error instanceof Error && (error.name==="TimeoutError" || error.name==="AbortError");
+      return {ok:false,code:timeout?"AI_TIMEOUT":"AI_NETWORK_FAILED",error:timeout?"The tutor request timed out. Retry the current step.":"The tutor connection was interrupted. Retry the current step."};
     }
   });
 
