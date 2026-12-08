@@ -1849,3 +1849,48 @@ test("changed preferences supersede assessment generation without replacing draf
  assert.equal(run("retry"),null);
  assert.equal(run("problem"),"");
 });
+
+ // PR 62: history-preflight failures retain the exact frozen candidate.
+test("failed history read retains frozen answers and ID across room replacement",async()=>{
+ let fail=true;const writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>{if(fail)throw Error("History unavailable");return [];},get:async()=>null,add:async a=>writes.push(structuredClone(a))});
+ await run("submit()");
+ assert.equal(writes.length,0);
+ assert.equal(run("failedSubmissionWrites.size"),1);
+ const candidate=JSON.parse(run("JSON.stringify(currentFailedSubmission())"));
+ assert.equal(candidate.answers.q,"  original code\n");
+ assert.equal(run("hasUncommittedLearnerWork()"),true);
+ run("var previousVisit=state;state=fresh();sessionKey='elsewhere';retry=null");
+ assert.equal(run("failedSubmissionWrites.size"),1);
+ run("state=structuredClone(previousVisit);sessionKey='room';state.answers.t.q='changed draft';historyLoad=null");
+ fail=false;
+ await run("submit()");
+ assert.deepEqual(writes,[candidate]);
+ assert.equal(run("state.answers.t.q"),"changed draft");
+ assert.equal(run("failedSubmissionWrites.size"),0);
+});
+test("recovered earlier pending attempt is graded without consuming the preflight candidate",async()=>{
+ const earlier={id:"attempt/room/earlier",scope:"room",k:"lesson-0",time:1,test:{id:"t",title:"Test",questions:[{id:"q",type:"programming",prompt:"Write code",marks:2}]},answers:{q:"earlier answers"}};
+ let fail=true;const writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>{if(fail)throw Error("History unavailable");return [earlier.id];},get:async id=>id===earlier.id?earlier:null,add:async a=>writes.push(a)});
+ run("toast=()=>{}");
+ await run("submit()");
+ const candidate=JSON.parse(run("JSON.stringify(currentFailedSubmission())"));
+ fail=false;await run("retry()");
+ assert.equal(writes.length,0);
+ assert.equal(run("graded[0].id"),earlier.id);
+ assert.equal(run("graded[0].answers.q"),earlier.answers.q);
+ assert.deepEqual(JSON.parse(run("JSON.stringify(currentFailedSubmission())")),candidate);
+ assert.equal(run("discardFailedSubmission("+JSON.stringify(candidate.id)+")"),true);
+ assert.equal(run("failedSubmissionWrites.size"),0);
+});
+test("pending snapshot read rejection retains the preflight candidate without inserting",async()=>{
+ const earlier={id:"attempt/room/earlier",scope:"room",k:"lesson-0",time:1,test:{id:"t",title:"Test",questions:[{id:"q",type:"programming",prompt:"Write code",marks:2}]},answers:{q:"earlier"}};
+ let reads=0;const writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>[earlier.id],get:async id=>{if(id!==earlier.id)return null;if(++reads===2)throw Error("Pending read failed");return earlier;},add:async a=>writes.push(a)});
+ await run("submit()");
+ assert.equal(writes.length,0);
+ assert.equal(run("graded.length"),0);
+ assert.equal(run("currentFailedSubmission().answers.q"),"  original code\n");
+ assert.equal(run("hasUncommittedLearnerWork()"),true);
+});
