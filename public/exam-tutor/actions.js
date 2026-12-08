@@ -126,7 +126,7 @@ document.addEventListener("click", e => {
     return;
   }
   if (target.dataset.action) handleAction(target).catch(err => {
-    problem = errorText(err);
+    appendProblem(err);
     render();
   });
 });

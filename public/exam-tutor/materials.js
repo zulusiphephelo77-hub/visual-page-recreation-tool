@@ -50,10 +50,14 @@ const Materials = (() => {
         if(connection?.database===database){database.close();connection=null;}
         reject(storageError("IDB_TRANSACTION_FAILED",message));return;
       }
-      let req;
+      let req,failure;
+      const abort=error=>{
+        failure=error;
+        try {tx.abort();} catch {reject(error);}
+      };
       tx.oncomplete=()=>resolve(req.result);
-      tx.onerror=tx.onabort=()=>reject(storageError("IDB_TRANSACTION_FAILED",message));
-      try {req=run(tx.objectStore("sources"));}
+      tx.onerror=tx.onabort=()=>reject(failure||storageError("IDB_TRANSACTION_FAILED",message));
+      try {req=run(tx.objectStore("sources"),abort);}
       catch {
         try{tx.abort();}catch{}
         reject(storageError("IDB_TRANSACTION_FAILED",message));
@@ -263,7 +267,17 @@ const Materials = (() => {
     read,
     add: doc => storage("readwrite", s => s.add(doc)),
     attemptKeys: scope => storage("readonly", s => s.getAllKeys(IDBKeyRange.bound("attempt/"+scope+"/","attempt/"+scope+"/\uffff"))),
-    put: doc => storage("readwrite", s => s.put(doc)),
+    put: (doc,guard) => storage("readwrite", (s,abort) => {
+      if (!guard) return s.put(doc);
+      // Read and conditionally write under the same exclusive IDB transaction.
+      // The guard must be synchronous; no network or external await here.
+      const read=s.get(doc.id);
+      read.onsuccess=()=>{
+        try {guard(read.result);s.put(doc);}
+        catch(error){abort(error);}
+      };
+      return read;
+    }),
     get: id => storage("readonly", s => s.get(id)),
     remove: id => storage("readwrite", s => s.delete(id))
   };

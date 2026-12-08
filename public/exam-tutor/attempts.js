@@ -9,12 +9,25 @@ let attemptRows = [],
 // Failed writes retain the exact value in memory until that key is saved again.
 const failedDraftWrites = new Map();
 const failedDraftReads = new Set();
+const observedDraftBytes = new Map();
+const draftWriteConflicts = new Set();
 function hasDraftFailures() {
   return failedDraftWrites.size > 0 || failedDraftReads.size > 0;
 }
 function persistDraftValue(key, value) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    const next=JSON.stringify(value);
+    if (typeof localStorage.getItem==="function") {
+      const current=localStorage.getItem(key);
+      if (!observedDraftBytes.has(key)) observedDraftBytes.set(key,current);
+      if (current!==observedDraftBytes.get(key) && current!==next) {
+        draftWriteConflicts.add(key);
+        throw Error("This answer changed in another tab.");
+      }
+    }
+    localStorage.setItem(key,next);
+    observedDraftBytes.set(key,next);
+    draftWriteConflicts.delete(key);
     failedDraftWrites.delete(key);
     failedDraftReads.delete(key);
     return true;
@@ -48,7 +61,9 @@ function putAnswer(el) {
     '"]:checked'), x => x.value) : el.value;
   draft[k] = value;
   if (!persistDraftValue(draftPrefix(test) + k, value)) {
-    toast("Draft save failed. Use Backup Answers or download a copy now.");
+    toast(draftWriteConflicts.has(draftPrefix(test)+k)
+      ? "This answer changed in another tab. Your edit is unsaved. Download your answers before reopening the assessment."
+      : "Draft save failed. Use Backup Answers or download a copy now.");
   }
   updateSaved();
   updateProgress();
@@ -242,6 +257,7 @@ function restoreDraft(t) {
     }
     try {
       const val = localStorage.getItem(key);
+      observedDraftBytes.set(key,val);
       if (val !== null) d[p.key] = validateAnswerValue(p,JSON.parse(val));
       failedDraftReads.delete(key);
     } catch {
@@ -530,10 +546,12 @@ async function gradeAttempt(a) {
     "The original assessment is archived. Export this saved attempt for external marking.");
   if(JSON.stringify(unsignedTest(t))!==JSON.stringify(a.test))
     throw Error("The assessment content no longer matches this frozen submission.");
-  const prior=a.result || (await Materials.get("grade/"+a.id))?.result;
+  // Re-read on each retry: an earlier tab may have completed more marking.
+  const stored=await Materials.get("grade/"+a.id);
+  const prior=stored ? validateRecoveredGrade(stored,a) : a.result;
   requireOwner();
   if(prior && prior.markedMax===prior.max)
-    return finishGrade(a,prior.rows,{strengths:prior.strengths||[],weaknesses:prior.weaknesses||[],priorities:prior.priorities||[],worked:prior.worked||""});
+    return finishGrade(a,prior.rows,{strengths:prior.strengths||[],weaknesses:prior.weaknesses||[],priorities:prior.priorities||[],worked:prior.worked||""},prior);
   const index=a.k.startsWith("lesson-")?Number(a.k.slice(7)):course.lessons.length;
   // All current formats share deterministic scoring; existing awarded rows
   // remain immutable on retry. Only unresolved written rows go to AI.
@@ -567,9 +585,17 @@ async function gradeAttempt(a) {
     }
   }
   requireOwner();
-  return finishGrade(a,rows,insights);
+  return finishGrade(a,rows,insights,prior);
 }
-async function finishGrade(a, rows, insights) {
+function guardGradeWrite(a,expected,record) {
+  const current=validateRecoveredGrade(record,a);
+  if (JSON.stringify(current??null)!==JSON.stringify(expected??null)) {
+    const error=Error("Feedback changed in another tab or operation. Existing marks are protected. Retry marking, or back up your draft and reload before importing feedback again.");
+    error.code="GRADE_WRITE_CONFLICT";
+    throw error;
+  }
+}
+async function finishGrade(a, rows, insights, expected=a.result) {
   const scope=sessionKey, workspace=state;
   const ps = leaves(a.test),
     markedMax = rows.reduce((n, r, i) => n + (r.earned === null ? 0 : ps[i].marks), 0);
@@ -586,7 +612,7 @@ async function finishGrade(a, rows, insights) {
   await Materials.put({
     id: "grade/" + a.id,
     result
-  });
+  },record=>guardGradeWrite(a,expected,record));
   a.result = result;
   // Persist the grade regardless of navigation; only update its owning visit.
   if (sessionKey!==scope || state!==workspace || a.scope!==scope) return;
