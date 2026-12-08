@@ -11,6 +11,7 @@ assert.ok(html.includes("SDS600Expanded") && html.includes("folio-draft-v1") && 
 assert.ok(!/<script[^>]+src=|<link[^>]+rel="stylesheet"/i.test(html),"External script or stylesheet");
 const browser=await chromium.launch({headless:true});
 const results=[], errors=[], requests=[];
+let startup=null;
 const context=await browser.newContext({offline:true,acceptDownloads:true,viewport:{width:1440,height:1000}});
 await context.route(/^https?:/,route=>{requests.push(route.request().url());return route.abort();});
 const page=await context.newPage();
@@ -31,7 +32,22 @@ const download=async(sel)=>{const [d]=await Promise.all([page.waitForEvent("down
 const input=()=>page.locator('textarea[data-key]');
 const original="  Original answer\n    indented line\n";
 try{
- await step("Open self-contained HTML file with network disabled",async()=>{await page.goto(url);await room("sds600-v2");await visible('[data-action="openlesson"]');assert.equal(await page.locator('[data-action="openlesson"]').count(),14);});
+ await step("Open self-contained HTML file with network disabled",async()=>{
+  const started=performance.now();
+  await page.goto(url);
+  await visible('.subject-card[data-library="folder"][data-id="sds600-study-materials"]');
+  const libraryReadyMs=performance.now()-started;
+  await room("sds600-v2");await visible('[data-action="openlesson"]');
+  assert.equal(await page.locator('[data-action="openlesson"]').count(),14);
+  startup=await page.evaluate(()=>{
+    const nav=performance.getEntriesByType("navigation")[0];
+    return {domContentLoadedMs:nav?.domContentLoadedEventEnd??null,
+      loadEventMs:nav?.loadEventEnd??null,
+      jsHeapUsedBytes:performance.memory?.usedJSHeapSize??null};
+  });
+  startup.libraryReadyMs=libraryReadyMs;
+  startup.firstRoadmapReadyMs=performance.now()-started;
+ });
  await step("Open all fourteen lessons and assessments",async()=>{
  for(let i=0;i<14;i++){
  await click('[data-action="openlesson"][data-i="'+i+'"]');await visible('[data-action="starttest"]');
@@ -53,6 +69,32 @@ try{
  await click('[data-library="home"]');await room("sds600-v2");await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');assert.equal(await input().first().inputValue(),original);
  await click('[data-library="home"]');await room("sds600");await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');assert.equal(await input().first().inputValue(),"Legacy draft");
  await click('[data-library="home"]');await room("sds600-v2");await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');
+ });
+ await step("Ordinary typing preserves progress controls and immediate answer persistence",async()=>{
+   const r=await page.evaluate(()=>{
+     const field=document.querySelector("textarea[data-key]"),original=field.value;
+     const nav=document.querySelector("#questionlinks"),first=nav.querySelector("button");
+     const key=draftPrefix(currentTest())+field.dataset.key;
+     const prior=localStorage.getItem(key);
+     let stable=false,saved=false,changed=false;
+     try{
+       // Existing nonblank answer stays answered across ordinary text edits.
+       field.value=original+"edited";
+       field.dispatchEvent(new Event("input",{bubbles:true}));
+       stable=first===nav.querySelector("button");
+       saved=JSON.parse(localStorage.getItem(key))===field.value;
+       field.value="";
+       field.dispatchEvent(new Event("input",{bubbles:true}));
+       changed=first!==nav.querySelector("button");
+     }finally{
+       field.value=original;
+       field.dispatchEvent(new Event("input",{bubbles:true}));
+       if(prior===null)localStorage.removeItem(key);
+       else localStorage.setItem(key,prior);
+     }
+     return {stable,saved,changed};
+   });
+   assert.deepEqual(r,{stable:true,saved:true,changed:true});
  });
  await step("Browser quota failure preserves drafts and workspace metadata across rooms",async()=>{
   const keys=await page.evaluate(()=>{
@@ -524,4 +566,4 @@ try{
  });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
-finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests},null,2));await browser.close();}
+finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests,startup},null,2));await browser.close();}
