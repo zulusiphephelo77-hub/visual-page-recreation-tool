@@ -352,28 +352,38 @@ function updateProgress() {
   const test = currentTest();
   if (!test || !$("#tally")) return;
   const a = answersFor(test.id);
-  const groups = test.questions.map((q, i) => {
-    const values = (q.parts || [q]).map(p => a[q.parts ? q.id + "." + p.id : q.id]);
-    return {
-      i,
-      all: values.every(answered),
-      some: values.some(answered)
-    };
+  let filled=0,partCount=0,count=0;
+  const groups=test.questions.map((q,i)=>{
+    const ps=q.parts||[q];
+    const completed=ps.reduce((n,p)=>n+Number(answered(a[q.parts?q.id+"."+p.id:q.id])),0);
+    partCount+=ps.length;
+    filled+=completed;
+    const all=completed===ps.length,some=completed>0;
+    if(all)count++;
+    return {i,all,some};
   });
-  const count = groups.filter(g => g.all).length,
-    n = groups.length,
-    parts = leaves(test),
-    filled = parts.filter(p => answered(a[p.key])).length;
-  $("#tally").innerHTML = count + '<small> / ' + n + ' answered</small>';
-  const m = $("#meter");
-  m.setAttribute("aria-valuenow", filled);
-  m.setAttribute("aria-valuemin", 0);
-  m.setAttribute("aria-valuemax", Math.max(1,parts.length));
-  m.setAttribute("aria-valuetext", filled + " of " + parts.length + " answer fields completed");
-  m.firstElementChild.style.width = (parts.length?100*filled/parts.length:0) + "%";
-  $("#questionlinks").innerHTML = groups.map(g => '<div class="progressline"><span class="mini-check" aria-hidden="true">' + (g.all ?
-      "✓" : g.some ? "–" : "") + '</span><button data-action="jump" data-i="' + g.i + '">Question ' + (g.i + 1) +
-    (g.all ? ' · answered' : g.some ? ' · partial' : ' · unanswered') + '</button></div>').join("");
+  const tally=$("#tally"),m=$("#meter"),links=$("#questionlinks");
+  const summary=count+" / "+groups.length;
+  if(tally.dataset.progress!==summary){
+    tally.innerHTML=count+'<small> / '+groups.length+' answered</small>';
+    tally.dataset.progress=summary;
+  }
+  const setAttribute=(node,key,value)=>{
+    const text=String(value);
+    if(node.getAttribute(key)!==text)node.setAttribute(key,text);
+  };
+  setAttribute(m,"aria-valuenow",filled);
+  setAttribute(m,"aria-valuemin",0);
+  setAttribute(m,"aria-valuemax",Math.max(1,partCount));
+  setAttribute(m,"aria-valuetext",filled+" of "+partCount+" answer fields completed");
+  const width=(partCount?100*filled/partCount:0)+"%";
+  if(m.firstElementChild.style.width!==width)m.firstElementChild.style.width=width;
+  // Preserve existing controls (including focus) on ordinary text edits.
+  const signature=JSON.stringify([test.id,groups.map(g=>g.all?2:g.some?1:0)]);
+  if(links.dataset.progress!==signature){
+    links.innerHTML=groups.map(g=>'<div class="progressline"><span class="mini-check" aria-hidden="true">'+(g.all?"✓":g.some?"–":"")+'</span><button data-action="jump" data-i="'+g.i+'">Question '+(g.i+1)+(g.all?' · answered':g.some?' · partial':' · unanswered')+'</button></div>').join("");
+    links.dataset.progress=signature;
+  }
 }
 
 function field(p, k, test) {

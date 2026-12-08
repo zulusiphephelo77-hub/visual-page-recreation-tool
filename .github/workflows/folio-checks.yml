@@ -8,6 +8,9 @@ on:
       - "public/folio.svg"
       - "public/favicon.ico"
       - "scripts/folio*.mjs"
+      - "package.json"
+      - "bun.lock"
+      - "vite.config.ts"
       - "src/routes/index.tsx"
       - ".github/workflows/folio-checks.yml"
 permissions:
@@ -35,6 +38,15 @@ jobs:
           grep -q 'SDS600Expanded' folio-release/Folio_SDS600_Offline.html
           grep -q 'folio-draft-v1' folio-release/Folio_SDS600_Offline.html
           grep -q '#1F3864' folio-release/Folio_SDS600_Offline.html
+      - name: Measure production resource budget
+        run: node scripts/folio-performance.mjs
+      - name: Upload production resource report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folio_performance_report
+          path: folio-browser-report/performance.json
+          if-no-files-found: warn
       - name: Upload standalone HTML
         uses: actions/upload-artifact@v4
         with:

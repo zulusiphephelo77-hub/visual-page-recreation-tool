@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { tutorRequest } from "@/lib/exam-tutor.functions";
+import type { tutorRequest } from "@/lib/exam-tutor.functions";
 
 declare global {
   interface Window {
@@ -28,7 +28,10 @@ export function TutorWorkspace() {
     let active=true;
     const bridge=async (...args:Parameters<typeof tutorRequest>)=>{
       if(!active)throw Error("This study workspace is no longer active.");
-      const result=await tutorRequest(...args);
+      // Local study does not need the server RPC module.
+      const {tutorRequest:request}=await import("@/lib/exam-tutor.functions");
+      if(!active)throw Error("This study workspace is no longer active.");
+      const result=await request(...args);
       if(!active)throw Error("This study workspace is no longer active.");
       return result;
     };

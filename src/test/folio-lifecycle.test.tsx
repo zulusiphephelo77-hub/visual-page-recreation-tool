@@ -84,9 +84,17 @@ describe("hosted Folio lifecycle",()=>{
     mocks.tutor.mockImplementation(()=>new Promise(resolve=>{complete=resolve;}));
     const mounted=render(<TutorWorkspace/>);
     const pending=window.requestFolioTutor!({data:{task:"chat",context:"{}"}});
+    await waitFor(()=>expect(mocks.tutor).toHaveBeenCalledOnce());
     mounted.unmount();
     complete({ok:true,content:"{}"});
     await expect(pending).rejects.toThrow("no longer active");
+  });
+  it("does not dispatch a tutor RPC when the workspace closes during deferred loading",async()=>{
+    const mounted=render(<TutorWorkspace/>);
+    const pending=window.requestFolioTutor!({data:{task:"chat",context:"{}"}});
+    mounted.unmount();
+    await expect(pending).rejects.toThrow("no longer active");
+    expect(mocks.tutor).not.toHaveBeenCalled();
   });
   it("isolates auth initialization failure and ignores callbacks after unsubscribe",()=>{
     mocks.subscribe.mockImplementationOnce(()=>{throw Error("missing configuration");});
