@@ -65,6 +65,10 @@ jobs:
         run: node scripts/folio-concurrency-browser.mjs
       - name: Throttled tutor layout evidence
         run: node scripts/folio-layout-browser.mjs
+      - name: Five fresh learner personas (two passes)
+        run: node scripts/folio-persona-browser.mjs
+      - name: Check persona evidence independently
+        run: node scripts/folio-persona-evidence.mjs
       - name: Upload browser test evidence
         if: always()
         uses: actions/upload-artifact@v4
