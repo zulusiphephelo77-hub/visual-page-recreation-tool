@@ -975,6 +975,42 @@ function historyView() {
 function chosenAttempt() {
   return attemptRows.find(x => x.id === state.selectedAttempt) || attemptRows[0];
 }
+async function requestRetake(at) {
+  if (busy || savingAttempt || catalogRestoreError || workspaceRecoveryActive()) return;
+  if (!at || !belongsToCurrentAssessment(state,at))
+    throw Error("This assessment is archived. Export its original submission instead.");
+  const workspace=state,scope=sessionKey,test=workspace.tests[at.k];
+  const presentation=gradingPresentationOwner();
+  const owns=()=>presentation() && workspace.tests[at.k]===test && chosenAttempt()?.id===at.id;
+  const key=submissionWriteKey(scope,at.k,at.test.id);
+  const requireNoCandidate=()=>{
+    if (failedSubmissionWrites.has(key))
+      throw Error("Download and resolve the unsaved frozen submission for this assessment before starting a retake.");
+  };
+  requireNoCandidate();
+  const seen=new Set(attemptRows.filter(a=>a.test.id===at.test.id).map(a=>a.id));
+  return run("Checking saved assessment history…",async()=>{
+    if (!owns()) return;
+    requireNoCandidate();
+    const recovered=await hydrateDrafts({preserveHistory:true});
+    if (!owns()) return;
+    if (!recovered) throw Error("Saved submission history could not be recovered. Your draft and previous attempts are unchanged.");
+    requireNoCandidate();
+    const history=currentHistory().filter(a=>a.test.id===at.test.id);
+    if (history.some(a=>!seen.has(a.id))) {
+      const latest=[...history].sort((a,b)=>compareAttemptOrder(b,a))[0];
+      state.selectedAttempt=latest.id;
+      toast("A newer submission was recovered. Review the saved history and select Retake again if intended.");
+      return;
+    }
+    if (!history.some(a=>a.id===at.id))
+      throw Error("The selected submission could not be recovered. Reopen Results before starting a retake.");
+    setAssessmentKey(at.k);
+    startRetake(state,at,history);
+    change("test");
+    toast("Previous attempt preserved. Edit the draft and submit a new attempt.");
+  },{operationGuard:owns});
+}
 async function assessmentAction(a, el) {
   const t = currentTest();
   if (a === "download-txt") download("folio-answers.txt", makeBackup(t, answersFor(t.id)));
@@ -1009,14 +1045,7 @@ async function assessmentAction(a, el) {
     const presentation=gradingPresentationOwner();
     await run("Marking the frozen answers…", () => gradeAttempt(saved),{operationGuard:presentation});
   }
-  if (a === "retake") {
-    const at = chosenAttempt();
-    if (!at || !belongsToCurrentAssessment(state,at)) throw Error("This assessment is archived. Export its original submission instead.");
-    setAssessmentKey(at.k);
-    startRetake(state,at,attemptRows);
-    change("test");
-    toast("Previous attempt preserved. Edit the draft and submit a new attempt.");
-  }
+  if (a === "retake") await requestRetake(chosenAttempt());
   if (a === "next-lesson") {
     const i = Number(el.dataset.index);
     if (i >= state.plan.lessons.length) navigate(room.kind,room.id,"mock-exams");
