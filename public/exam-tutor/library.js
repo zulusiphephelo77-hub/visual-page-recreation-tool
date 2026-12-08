@@ -117,6 +117,14 @@ function writeRecoveryPanel() {
       (state.view==="test" && currentFailedSubmission()?localButton("retry-frozen-submission","Retry frozen submission","primary"):"")+
       [...failedSubmissionWrites.values()].map(snapshot=>'<p>'+esc(snapshot.test.title)+' · '+esc(snapshot.scope)+' '+localButton("discard-frozen-submission","Discard unsaved copy","alt",'data-id="'+esc(snapshot.id)+'"')+'</p>').join(""));
   }
+  if (pendingUpload?.queue.length) {
+    const batch=pendingUpload;
+    const destination=catalog?.folders.find(f=>f.id===batch.folder)||catalog?.packs.find(p=>p.id===batch.folder);
+    actions.push('<p>Unfinished uploads · '+esc(batch.destination)+' ('+batch.queue.length+' remaining). Keep the original files or download them before leaving. Completed documents are not affected.</p>'+
+      (!catalogWriteConflict && (!batch.folder || destination)?localButton("retry-uploads","Retry original uploads","primary"):"")+
+      batch.queue.map(item=>'<p>'+esc(item.meta.name)+' '+localButton("download-queued-upload","Download original file","alt",'data-id="'+esc(item.meta.id)+'"')+'</p>').join("")+
+      localButton("discard-uploads","Discard unfinished upload queue"));
+  }
   if (catalogWriteConflict) actions.push('<p>The library changed in another tab. Download your conflicting catalog metadata before closing or refreshing Folio. Reload the newer catalog, then reapply your change or select the original file again.</p>'+
     localButton("export-catalog-conflict","Download conflicting catalog")+
     localButton("recover-catalog-conflict","Reload saved library","primary"));
@@ -608,6 +616,7 @@ function requireUploadCatalog(owner,folder) {
 }
 async function registerUpload(item,owner) {
   const {file,meta}=item, id=meta.id;
+  item.check?.();
   requireUploadCatalog(owner,meta.folder);
   // Never treat a pre-existing ID as a document owned by this upload.
   if (owner.files.some(f=>f.id===id)) throw Error("Document ID already exists. Choose the file again.");
@@ -618,12 +627,28 @@ async function registerUpload(item,owner) {
     item.units=[".pdf",".jpg",".jpeg",".gif",".webp",".png",".bmp"].includes(ext)
       ? [] : await Materials.read(file,ask,progress);
   }
+  item.check?.();
   requireUploadCatalog(owner,meta.folder);
+  if (item.stored && item.storedOwner!==owner) {
+    // A catalog reload is an explicit retry, not permission to attach a
+    // missing or different stored source. IDs and original file are retained.
+    const current=await Materials.get(id);
+    item.check?.();
+    requireUploadCatalog(owner,meta.folder);
+    if (!current || current.id!==id || current.blob?.size!==file.size ||
+        current.blob?.type!==file.type || JSON.stringify(current.units)!==JSON.stringify(item.units))
+      throw Error("The stored upload could not be verified. Download the original file before discarding this queue.");
+    item.storedOwner=owner;
+  }
   if (!item.stored) {
     // add, not put: an unexpected collision must not overwrite an existing source.
     await Materials.add({id,blob:file,units:item.units});
     item.stored=true;
+    item.storedOwner=owner;
   }
+  // Navigation after insert pauses registration. Retain the exact stored
+  // candidate for explicit retry; never remove it just because a visit ended.
+  item.check?.();
   try {
     requireUploadCatalog(owner,meta.folder);
     if (owner.files.some(f=>f.id===id)) throw Error("Document ID already exists.");
@@ -649,20 +674,61 @@ async function registerUpload(item,owner) {
     throw Error("Could not register "+file.name+". Retry this upload. "+errorText(error));
   }
 }
+async function resumeUploads(batch=pendingUpload) {
+  if (busy || !batch || batch!==pendingUpload || catalogRestoreError ||
+      workspaceRecoveryActive() || catalogWriteConflict) return;
+  const owner=catalog,workspace=state,scope=sessionKey;
+  const hash=typeof location==="undefined"?null:location.hash;
+  const owns=()=>pendingUpload===batch && catalog===owner && state===workspace &&
+    sessionKey===scope && !catalogRestoreError && !workspaceRecoveryActive() &&
+    (typeof location==="undefined" || location.hash===hash);
+  const check=()=>{
+    if (!owns()) throw Error("Upload paused. Retry the original destination from Unsaved changes.");
+    requireUploadCatalog(owner,batch.folder);
+  };
+  return run("Saving your documents…",async()=>{
+    check();
+    while (batch.queue.length) {
+      const item=batch.queue[0];
+      item.check=check;
+      try {await registerUpload(item,owner);}
+      finally {delete item.check;}
+      // Registration succeeded; never retry a completed document.
+      batch.queue.shift();
+      check();
+      progress("Saving documents · "+batch.queue.length+" remaining");
+    }
+    pendingUpload=null;
+    listing="documents";
+    filterFolder=batch.folder;
+    toast("Documents added.");
+  },{operationGuard:owns}).finally(()=>{
+    if (pendingUpload===batch && !batch.queue.length) pendingUpload=null;
+    updateSaved();
+    refreshWriteRecovery();
+  });
+}
 async function addFiles(files, folder) {
   if (busy || catalogRestoreError || workspaceRecoveryActive()) return;
-  const queue=uploadQueue(files,folder), owner=catalog;
+  if (pendingUpload?.queue.length) {
+    toast("Finish or discard the original unfinished upload queue before selecting more files.");
+    return;
+  }
+  const queue=uploadQueue(files,folder);
   if (!queue.length) return;
-  return run("Saving your documents…",async()=>{
-    while (queue.length) {
-      await registerUpload(queue[0],owner);
-      queue.shift();
-      progress("Saving documents · "+queue.length+" remaining");
-    }
-    listing="documents";
-    filterFolder=folder;
-    toast("Documents added.");
-  });
+  const destination=catalog.folders.find(f=>f.id===folder)||catalog.packs.find(p=>p.id===folder);
+  pendingUpload={queue,folder,destination:destination?.name||destination?.subject||"Separate library documents"};
+  updateSaved();
+  return resumeUploads();
+}
+function discardUploads() {
+  if (busy || !pendingUpload) return false;
+  // Some stored but unregistered blobs may exist. Do not delete durable
+  // data on discard: only forget this page's retry queue.
+  pendingUpload=null;
+  retry=null;
+  updateSaved();
+  return true;
 }
 
 function groupForm(folder = null) {
@@ -1011,6 +1077,17 @@ async function libraryAction(el) {
   if (packLoad && !pack && packLoad.workspace===state && packLoad.scope===sessionKey &&
       !["home","retry-pack"].includes(a)) return;
   switch (a) {
+    case "retry-uploads":
+      await resumeUploads();
+      break;
+    case "download-queued-upload": {
+      const item=pendingUpload?.queue.find(item=>item.meta.id===id);
+      if (item) download(item.file.name,item.file,item.file.type||"application/octet-stream");
+      break;
+    }
+    case "discard-uploads":
+      if (pendingUpload && confirm("Discard only the unfinished upload queue? Download or retain the original files first. Completed documents and any stored but unregistered data will not be deleted.") && discardUploads()) render();
+      break;
     case "export-unsaved-workspaces":
       download("Folio-unsaved-workspaces.json",workspaceWriteBackup(),"application/json");
       break;

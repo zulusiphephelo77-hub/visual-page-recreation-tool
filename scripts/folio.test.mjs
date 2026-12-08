@@ -1759,3 +1759,56 @@ test("chat response preserves a changed draft and same-scope retry never duplica
  assert.equal(run("state.chats[2].text"),"New reply");
  assert.equal(run("state.chatDraft"),"");
 });
+
+ // PR 59: upload queues survive navigation and preserve completed files.
+test("upload navigation pauses the original batch before another insert and allows explicit retry",async()=>{
+ const {run,records,events}=uploadHarness();
+ run("var location={hash:'#subject'};var realRegister=registerUpload;registerUpload=async(item,owner)=>{await realRegister(item,owner);if(item.file.name==='one.txt')location.hash='#other'}");
+ await run("addFiles(files,'subject')");
+ assert.equal(run("pendingUpload.queue.length"),1);
+ assert.equal(run("pendingUpload.queue[0].file.name"),"two.txt");
+ assert.equal(run("hasUncommittedLearnerWork()"),true);
+ assert.equal(run("catalog.files.length"),2);
+ assert.equal(records.size,2);
+ assert.equal(run("retry"),null);
+ const firstId=run("catalog.files[1].id"),secondId=run("pendingUpload.queue[0].meta.id");
+ await run("addFiles([{name:'third.txt',size:5}],'subject')");
+ assert.equal(run("pendingUpload.queue[0].meta.id"),secondId);
+ run("state=fresh();sessionKey='other';registerUpload=realRegister");
+ await run("resumeUploads()");
+ assert.equal(run("pendingUpload"),null);
+ assert.equal(run("catalog.files[1].id"),firstId);
+ assert.equal(run("catalog.files[2].id"),secondId);
+ assert.equal(records.size,3);
+ assert.equal(events.filter(e=>e[0]==="add").length,2);
+ assert.equal(run("hasUncommittedLearnerWork()"),false);
+});
+test("navigation after upload insert retains original stored blob and retries without a duplicate write",async()=>{
+ const {run,records,events}=uploadHarness();
+ run("var location={hash:'#subject'};var realAdd=Materials.add;Materials.add=async record=>{await realAdd(record);location.hash='#other'}");
+ await run("addFiles([files[0]],'subject')");
+ const id=run("pendingUpload.queue[0].meta.id");
+ assert.equal(run("pendingUpload.queue[0].stored"),true);
+ assert.equal(run("catalog.files.length"),1);
+ assert.equal(records.has(id),true);
+ assert.equal(events.filter(e=>e[0]==="remove").length,0);
+ run("Materials.add=realAdd;state=fresh();sessionKey='other'");
+ await run("resumeUploads()");
+ assert.equal(run("pendingUpload"),null);
+ assert.equal(run("catalog.files[1].id"),id);
+ assert.equal(events.filter(e=>e[0]==="add").length,1);
+});
+test("explicit discard releases only the upload queue and leaves durable sources untouched",async()=>{
+ const {run,records,failures}=uploadHarness();
+ failures.catalog=true;failures.remove=true;
+ await run("addFiles([files[0]],'subject')");
+ const id=run("pendingUpload.queue[0].meta.id");
+ assert.equal(records.has(id),true);
+ assert.equal(run("hasUncommittedLearnerWork()"),true);
+ assert.equal(run("discardUploads()"),true);
+ assert.equal(run("pendingUpload"),null);
+ assert.equal(run("retry"),null);
+ assert.equal(records.has(id),true);
+ assert.equal(records.get("existing").blob,"keep me");
+ assert.equal(run("hasUncommittedLearnerWork()"),false);
+});
