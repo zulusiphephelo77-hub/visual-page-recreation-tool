@@ -110,6 +110,11 @@ try{
    await page.waitForFunction(file=>state.files.some(x=>x.name===file)&&!busy,f.file);
    await visible(".reader-name");
    assert.match(await page.locator(".reader-name").innerText(),new RegExp(f.file));
+   // Impatient learner: rapid route changes must end in the requested room.
+   await page.evaluate(()=>{const original=location.hash;const params=new URLSearchParams(original.slice(1));for(const name of ["chat","documents","overview","documents"]){params.set("tab",name);location.hash=params.toString();}location.hash=original;});
+   await page.waitForFunction(()=>document.body.dataset.surface==="documents");
+   await visible(".reader-name");
+   assert.match(await page.locator(".reader-name").innerText(),new RegExp(f.file));
    await tab("chat");
    await page.locator("#chat-input").fill("Explain the uploaded source.");
    await click("#chat-form button");
@@ -135,7 +140,14 @@ try{
    const backup=await download('[data-library="download-draft"]');
    assert.equal(Object.keys(backup.answers).length,f.questions.length);
    if(f.code||f.calculation){
+    // Breaker: a long answer must survive backup and restoration without truncation.
+    const longAnswer="x".repeat(5000);
+    await page.locator("textarea[data-key]").fill(longAnswer);
+    const longBackup=await download('[data-library="download-draft"]');
+    assert.ok(Object.values(longBackup.answers).includes(longAnswer));
     await page.locator("textarea[data-key]").fill("temporary edit");
+    await page.locator("#restore-draft").setInputFiles({name:"renamed-backup.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(longBackup))});
+    await page.waitForFunction(value=>document.querySelector("textarea[data-key]")?.value===value,longAnswer);
     await page.locator("#restore-draft").setInputFiles({name:"backup.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(backup))});
     await page.waitForFunction(value=>document.querySelector("textarea[data-key]")?.value===value,f.code||f.calculation);
    }
@@ -159,6 +171,8 @@ try{
    assert.equal(attempt.result.earned,f.expected);
    assert.equal(attempt.result.max,f.max);
    assert.equal(attempt.result.markedMax,f.max);
+   // Skeptical learner: exported score must match its immutable answer snapshot.
+   assert.deepEqual(attempt.answers,backup.answers);
    const calls=await page.evaluate(()=>window.fixtureCalls);
    for(const task of ["chat","roadmap","lesson","test"])assert.ok(calls.some(c=>c.task===task),task+" was not requested");
    assert.equal(calls.filter(c=>c.task==="mark").length,f.code?2:0);
@@ -209,6 +223,10 @@ try{
     assert.deepEqual(await download('[data-library="export-attempt"]'),attempt);
     console.log("PASS universal mock generation, retry, independent draft, scoring and review");
    }
+   await page.setViewportSize({width:360,height:800});
+   assert.ok(await noOverflow(),"Mobile results overflow");
+   await page.screenshot({path:resolve(report,"persona-mobile-"+f.marker+".png"),fullPage:true});
+   await page.setViewportSize({width:1280,height:900});
    await tab("revision");
    await page.getByRole("heading",{name:"Revision priorities",exact:true}).waitFor();
    if(f.code)assert.ok((await page.locator("#main").innerText()).includes("Practise pop"));
