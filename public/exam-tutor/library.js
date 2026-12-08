@@ -508,18 +508,56 @@ async function loadReader(f) {
     if (owns()) { clearPreview(); report(e); }
   }
 }
-async function readableSource(f) {
+// Source processing owns a specific visit, route and source selection.
+// Hash navigation is deferred by run(), so check the hash even while busy.
+function sourceRequest() {
+  const workspace=state,scope=sessionKey,owner=catalog,course=state.plan;
+  const hash=typeof location==="undefined"?null:location.hash;
+  const files=state.files.slice();
+  const signature=JSON.stringify(files.map(f=>[f.id,f.name,f.role,f.memoFor,f.folder]));
+  const check=()=>{
+    if (state!==workspace || sessionKey!==scope || catalog!==owner || state.plan!==course ||
+        catalogRestoreError || workspaceRecoveryActive() ||
+        (typeof location!=="undefined" && location.hash!==hash) ||
+        JSON.stringify(state.files.map(f=>[f.id,f.name,f.role,f.memoFor,f.folder]))!==signature)
+      throw Error("The original document request is no longer active. Reopen its subject and retry.");
+  };
+  return {files,check,ask:async(...args)=>{
+    check();
+    const result=await ask(...args);
+    check();
+    return result;
+  },progress:text=>{check();progress(text);}};
+}
+function sourceCacheBaseline(record) {
+  return JSON.stringify([record?.id,record?.units,record?.digest,record?.blob?.size,record?.blob?.type]);
+}
+async function saveSourceCache(record,baseline,request) {
+  request.check();
+  await Materials.put(record,current=>{
+    request.check();
+    if (!current || sourceCacheBaseline(current)!==baseline)
+      throw Error("This source changed while it was being read. Retry using the latest saved document.");
+  });
+  request.check();
+}
+async function readableSource(f,request=sourceRequest()) {
+  request.check();
+  if (!f || !request.files.some(source=>source.id===f.id))
+    throw Error("Choose a document in the original subject.");
   const record = await Materials.get(f.id);
+  request.check();
   if (!record) throw Error("The source is missing on this device: " + f.name);
   if (record.units?.length) return record;
   if (!record.blob) throw Error("Please upload " + f.name + " again to read its contents.");
-  progress("Reading " + f.name + "…");
-  record.units = await Materials.read(new File([record.blob], f.name, {
-    type: record.blob.type
-  }), ask, progress);
-  await Materials.put(record);
-  if (previewSource?.id === f.id) previewSource = record;
-  return record;
+  const baseline=sourceCacheBaseline(record);
+  request.progress("Reading " + f.name + "…");
+  const units=await Materials.read(new File([record.blob],f.name,{type:record.blob.type}),request.ask,request.progress);
+  request.check();
+  const candidate={...record,units};
+  await saveSourceCache(candidate,baseline,request);
+  if (previewSource?.id===f.id) previewSource=candidate;
+  return candidate;
 }
 
 function report(e) {
@@ -1066,7 +1104,10 @@ async function libraryAction(el) {
       break;
     case "transcript":
       await run("Reading document text…", async () => {
-        previewSource = await readableSource(visibleFiles()[readerIndex]);
+        const f=visibleFiles()[readerIndex],token=readToken,request=sourceRequest();
+        const record=await readableSource(f,request);
+        request.check();
+        if (readToken===token && visibleFiles()[readerIndex]?.id===f.id) previewSource=record;
       });
       break;
     default:
@@ -1228,13 +1269,15 @@ document.addEventListener("change", e => {
     save();
   }
 });
-async function relevantExtracts(index = state.current) {
+async function relevantExtracts(index = state.current,request=sourceRequest()) {
+  request.check();
   const lesson = state.plan?.lessons[index];
   const terms = new Set([lesson?.title, ...(lesson?.topics || []), ...(lesson?.refs || []), state.notes].join(" ")
     .toLowerCase().match(/[\p{L}\d]{3,}/gu) || []);
   const pool = [];
-  for (const f of state.files) {
-    const doc = await readableSource(f);
+  for (const f of request.files) {
+    const doc = await readableSource(f,request);
+    request.check();
     for (const unit of doc.units || []) {
       const source = f.name + " · " + unit.ref;
       for (let start = 0; start < unit.text.length; start += 2400) {
