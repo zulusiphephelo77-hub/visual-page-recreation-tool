@@ -7,6 +7,9 @@ let attemptRows = [],
 // Page-owned immutable candidates whose durable insert has not been verified.
 // Keyed by workspace, assessment position and complete assessment identity.
 const failedSubmissionWrites=new Map();
+// A preflight candidate has never attempted an insert. It cannot displace
+// an earlier pending submission discovered during history recovery.
+const preflightSubmissionCandidates=new WeakSet();
 const submissionWriteKey=(scope,k,testId)=>JSON.stringify([scope,k,testId]);
 function currentFailedSubmission() {
   const t=currentTest();
@@ -774,25 +777,42 @@ async function submit() {
       if (!saved) {
         // History may still be loading after a refresh; do not create a second
         // attempt before resolving its existing pending snapshot.
-        await requireRecoveredHistory(scope,workspace);
-        if (sessionKey!==scope || state!==workspace || state.tests[k]?.id!==t.id)
-          throw Error("The original assessment is no longer active.");
-        const pending=pendingFor(workspace,k,t.id);
-        const previous=pending ? await Materials.get(pending) : null;
-        if (pending && (!previous || previous.id!==pending || previous.test?.id!==t.id || previous.scope!==scope)) {
-          historyLoad=null;
-          throw Error("The saved submission could not be verified. Your draft is unchanged. Back up your answers or retry recovery.");
+        let pending,previous;
+        try {
+          await requireRecoveredHistory(scope,workspace);
+          if (sessionKey!==scope || state!==workspace || state.tests[k]?.id!==t.id)
+            throw Error("The original assessment is no longer active.");
+          pending=pendingFor(workspace,k,t.id);
+          previous=pending ? await Materials.get(pending) : null;
+          if (pending && (!previous || previous.id!==pending || previous.test?.id!==t.id || previous.scope!==scope)) {
+            historyLoad=null;
+            throw Error("The saved submission could not be verified. Your draft is unchanged. Back up your answers or retry recovery.");
+          }
+          if (previous) validateRecoveredAttempt(previous,pending,scope);
+        } catch(error) {
+          // Preserve the click-time answers even when history recovery fails
+          // before any insert. A later visit must not freeze an edited draft.
+          if (!failedSubmissionWrites.has(writeKey)) {
+            failedSubmissionWrites.set(writeKey,snapshot);
+            preflightSubmissionCandidates.add(snapshot);
+            updateSaved();
+          }
+          throw error;
         }
         if (previous) {
-          validateRecoveredAttempt(previous,pending,scope);
           const candidate=failedSubmissionWrites.get(writeKey);
           if (candidate && (previous.id!==candidate.id ||
-              JSON.stringify(previous)!==JSON.stringify(candidate)))
-            throw Error("A different submission is already pending. Your unsaved frozen submission is protected; download it and resolve the pending submission before retrying.");
+              JSON.stringify(previous)!==JSON.stringify(candidate))) {
+            if (!preflightSubmissionCandidates.has(candidate))
+              throw Error("A different submission is already pending. Your unsaved frozen submission is protected; download it and resolve the pending submission before retrying.");
+            // Resume the authoritative earlier attempt as before. Do not
+            // discard the uninserted candidate or substitute its answers.
+            toast("An earlier submission was recovered. Your unsaved frozen answers remain available to download or retry after marking.");
+          }
           saved=previous;
         } else {
-          // Retain before the first write await, including uncertain commit
-          // acknowledgements. Do not clear until the exact insert is verified.
+          // Once insertion is attempted, use the stricter conflict rule.
+          preflightSubmissionCandidates.delete(snapshot);
           failedSubmissionWrites.set(writeKey,snapshot);
           updateSaved();
           saved=await persistFrozenAttempt(snapshot);

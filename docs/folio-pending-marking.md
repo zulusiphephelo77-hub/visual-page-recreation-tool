@@ -13,3 +13,5 @@ A published assessment version owns a pending submission lookup, keyed by the co
 Test legacy migration, independent pending records, retake refresh, local marks preserved on retry, correct lesson context, and the full existing offline acceptance suite. The browser test now reads the URL from Playwright rather than using the Node.js-global-inaccessible location object.
 
 Remaining: cross-tab storage conflicts, storage failure reporting during hydration, archived course content recovery, scoped document/lesson operation cancellation and stronger AI schema validation.
+
+PR 62: failed history preflight now retains a frozen candidate before any attempted insert. If an earlier saved pending submission is recovered, mark that original submission first while keeping the never-inserted candidate available for download/retry or explicit discard. An attempted insert or imported candidate retains the stricter conflicting-pending rule.
