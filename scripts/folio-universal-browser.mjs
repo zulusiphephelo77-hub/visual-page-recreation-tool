@@ -224,7 +224,7 @@ try{
     console.log("PASS universal mock generation, retry, independent draft, scoring and review");
    }
    await page.setViewportSize({width:360,height:800});
-   assert.ok(await noOverflow(),"Mobile results overflow");
+   assert.ok(await noOverflow(),"Mobile results overflow: "+JSON.stringify(await page.evaluate(()=>Array.from(document.querySelectorAll("body *")).filter(e=>e.getBoundingClientRect().right>innerWidth+2).slice(0,15).map(e=>({tag:e.tagName,id:e.id,cls:e.className,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})))));
    await page.screenshot({path:resolve(report,"persona-mobile-"+f.marker+".png"),fullPage:true});
    await page.setViewportSize({width:1280,height:900});
    await tab("revision");
