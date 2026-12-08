@@ -101,42 +101,48 @@ function workspaceWriteBackup() {
     unsavedSubmissions:[...failedSubmissionWrites.values()]
   },null,2);
 }
+function writeRecoveryReadOnly() {
+  return Boolean(catalogRestoreError || workspaceRecoveryActive() ||
+    (packLoad && !pack && packLoad.workspace===state && packLoad.scope===sessionKey));
+}
 function writeRecoveryPanel() {
-  const actions=[];
+  const actions=[],readOnly=writeRecoveryReadOnly();
   if (failedWorkspaceWrites.size || failedDraftWrites.size) {
     actions.push('<p>Some changes are not saved. Download unsaved workspace metadata and failed answer writes before closing or refreshing Folio. Your browser may warn you before leaving, but cannot guarantee recovery. A conflicting record will not be overwritten by retry.</p>'+
       localButton("export-unsaved-workspaces","Download unsaved workspace data")+
-      (failedWorkspaceWrites.has(sessionKey)?localButton("retry-workspace-write","Retry workspace save"):"")+
-      (workspaceWriteConflicts.has(sessionKey)?localButton("reload-workspace-conflict","Reload saved workspace"):"")+
-      (state.view==="test" && ["assessment","assessments","teach"].includes(tab) && conflictingDraftParts(currentTest()).length
+      (!readOnly && failedWorkspaceWrites.has(sessionKey)?localButton("retry-workspace-write","Retry workspace save"):"")+
+      (!readOnly && workspaceWriteConflicts.has(sessionKey)?localButton("reload-workspace-conflict","Reload saved workspace"):"")+
+      (!readOnly && state.view==="test" && ["assessment","assessments","teach"].includes(tab) && conflictingDraftParts(currentTest()).length
         ?localButton("reload-draft-conflict","Reload conflicting saved answers"):""));
   }
   if (failedSubmissionWrites.size) {
     actions.push('<p>A frozen submission has not been verified as saved. Your original submitted answers are retained in this tab. Download them before leaving; retry uses the original submission ID, not your edited draft.</p>'+
       localButton("export-unsaved-submissions","Download unsaved submissions")+
-      (state.view==="test" && currentFailedSubmission()?localButton("retry-frozen-submission","Retry frozen submission","primary"):"")+
-      [...failedSubmissionWrites.values()].map(snapshot=>'<p>'+esc(snapshot.test.title)+' · '+esc(snapshot.scope)+' '+localButton("discard-frozen-submission","Discard unsaved copy","alt",'data-id="'+esc(snapshot.id)+'"')+'</p>').join(""));
+      (!readOnly && state.view==="test" && currentFailedSubmission()?localButton("retry-frozen-submission","Retry frozen submission","primary"):"")+
+      [...failedSubmissionWrites.values()].map(snapshot=>'<p>'+esc(snapshot.test.title)+' · '+esc(snapshot.scope)+' '+(readOnly?"":localButton("discard-frozen-submission","Discard unsaved copy","alt",'data-id="'+esc(snapshot.id)+'"'))+'</p>').join(""));
   }
   if (pendingUpload?.queue.length) {
     const batch=pendingUpload;
-    const destination=catalog?.folders.find(f=>f.id===batch.folder)||catalog?.packs.find(p=>p.id===batch.folder);
+    const destination=readOnly?null:catalog?.folders.find(f=>f.id===batch.folder)||catalog?.packs.find(p=>p.id===batch.folder);
     actions.push('<p>Unfinished uploads · '+esc(batch.destination)+' ('+batch.queue.length+' remaining). Keep the original files or download them before leaving. Completed documents are not affected.</p>'+
-      (!catalogWriteConflict && (!batch.folder || destination)?localButton("retry-uploads","Retry original uploads","primary"):"")+
+      (!readOnly && !catalogWriteConflict && (!batch.folder || destination)?localButton("retry-uploads","Retry original uploads","primary"):"")+
       batch.queue.map(item=>'<p>'+esc(item.meta.name)+' '+localButton("download-queued-upload","Download original file","alt",'data-id="'+esc(item.meta.id)+'"')+'</p>').join("")+
-      localButton("discard-uploads","Discard unfinished upload queue"));
+      (readOnly?"":localButton("discard-uploads","Discard unfinished upload queue")));
   }
   if (pendingPackImport) {
     const item=pendingPackImport;
     actions.push('<p>Unfinished study pack import · '+esc(item.meta?.name||item.file.name||"Study pack")+
       '. Keep or download the original file before leaving.</p>'+
-      (!catalogWriteConflict?localButton("retry-pack-import","Retry original pack import","primary"):"")+
+      (!readOnly && !catalogWriteConflict?localButton("retry-pack-import","Retry original pack import","primary"):"")+
       localButton("download-pack-import","Download original study pack")+
-      localButton("discard-pack-import","Discard unfinished pack import"));
+      (readOnly?"":localButton("discard-pack-import","Discard unfinished pack import")));
   }
   if (catalogWriteConflict) actions.push('<p>The library changed in another tab. Download your conflicting catalog metadata before closing or refreshing Folio. Reload the newer catalog, then reapply your change or select the original file again.</p>'+
     localButton("export-catalog-conflict","Download conflicting catalog")+
-    localButton("recover-catalog-conflict","Reload saved library","primary"));
-  return actions.length?panel("Unsaved changes",'<div role="alert">'+actions.join("")+'</div>'):"";
+    (readOnly?"":localButton("recover-catalog-conflict","Reload saved library","primary")));
+  return actions.length?panel("Unsaved changes",'<div role="alert">'+
+    (readOnly?'<p>Backups are available while restoration is blocked. Restore the original record before retrying saves or discarding unsaved work.</p>':"")+
+    actions.join("")+'</div>'):"";
 }
 function refreshWriteRecovery() {
   const target=$("#write-recovery");
@@ -1053,7 +1059,7 @@ function render() {
       panel("Your original record is protected",
         '<p role="alert">'+esc(error.message)+'</p><p>Retry restoration, or download the original record before seeking help. Do not clear browser data. Your separately stored documents, drafts and submissions have not been deleted.</p>'+
         '<div class="actions">'+localButton("retry-catalog","Retry library restoration","primary")+
-        (error.raw!==null?localButton("export-unreadable-catalog","Download original record"):"")+'</div>');
+        (error.raw!==null?localButton("export-unreadable-catalog","Download original record"):"")+'</div>')+'<div id="write-recovery"></div>';
     updateSaved();
     return;
   }
@@ -1068,7 +1074,7 @@ function render() {
         '<p role="alert">'+esc(error.message)+'</p><p>Retry restoration, or download the original record before seeking help. Your separately stored answers and submissions have not been deleted. Do not clear browser data.</p>'+
         '<div class="actions">'+localButton("retry-restore","Retry restoration","primary")+
         (error.raw!==null?localButton("export-unreadable-workspace","Download original record"):"")+
-        localButton("home","Return to library")+'</div>');
+        localButton("home","Return to library")+'</div>')+'<div id="write-recovery"></div>';
     updateSaved();
     return;
   }
@@ -1080,7 +1086,7 @@ function render() {
       panel(failed?"Recover study pack":"Preparing your course",
         (failed?'<p role="alert">'+esc(packLoad.error)+'</p>':'<p role="status">Reading course content from this device.</p>')+
         '<div class="actions">'+(failed?localButton("retry-pack","Retry loading","primary"):"")+
-        localButton("home","Return to library")+'</div>');
+        localButton("home","Return to library")+'</div>')+'<div id="write-recovery"></div>';
     updateSaved();
     return;
   }
@@ -1124,10 +1130,39 @@ function modal(title, inner) {
 function roomsTab(next) {
   navigate(room.kind, room.id, next);
 }
+// Export actions are deliberately independent of restoration and never write
+// or discard learner records. Handle them before the mutation gates.
+function exportPendingRecovery(a,id) {
+  switch(a) {
+    case "download-pack-import":
+      if (pendingPackImport) {
+        const file=pendingPackImport.file;
+        download(file.name||"Folio-study-pack.json",file,file.type||"application/json");
+      }
+      return true;
+    case "download-queued-upload": {
+      const item=pendingUpload?.queue.find(item=>item.meta.id===id);
+      if (item) download(item.file.name,item.file,item.file.type||"application/octet-stream");
+      return true;
+    }
+    case "export-unsaved-workspaces":
+      download("Folio-unsaved-workspaces.json",workspaceWriteBackup(),"application/json");
+      return true;
+    case "export-unsaved-submissions":
+      if (failedSubmissionWrites.size) download("Folio-unsaved-submissions.json",JSON.stringify([...failedSubmissionWrites.values()],null,2),"application/json");
+      return true;
+    case "export-catalog-conflict":
+      if (catalogWriteConflict)
+        download("Folio-conflicting-catalog.json",catalogWriteConflict.candidate,"application/json");
+      return true;
+    default: return false;
+  }
+}
 async function libraryAction(el) {
   const a = el.dataset.library,
     id = el.dataset.id;
   if (busy) return;
+  if (exportPendingRecovery(a,id)) return;
   if (catalogRestoreError) {
     if (a==="retry-catalog") {
       restoreCatalog();
@@ -1143,31 +1178,14 @@ async function libraryAction(el) {
     case "retry-pack-import":
       await resumePackImport();
       break;
-    case "download-pack-import":
-      if (pendingPackImport) {
-        const file=pendingPackImport.file;
-        download(file.name||"Folio-study-pack.json",file,file.type||"application/json");
-      }
-      break;
     case "discard-pack-import":
       if (pendingPackImport && confirm("Discard only the unfinished pack import? Keep or download the original file first. Stored study packs and learner records will not be deleted.") && discardPackImport()) render();
       break;
     case "retry-uploads":
       await resumeUploads();
       break;
-    case "download-queued-upload": {
-      const item=pendingUpload?.queue.find(item=>item.meta.id===id);
-      if (item) download(item.file.name,item.file,item.file.type||"application/octet-stream");
-      break;
-    }
     case "discard-uploads":
       if (pendingUpload && confirm("Discard only the unfinished upload queue? Download or retain the original files first. Completed documents and any stored but unregistered data will not be deleted.") && discardUploads()) render();
-      break;
-    case "export-unsaved-workspaces":
-      download("Folio-unsaved-workspaces.json",workspaceWriteBackup(),"application/json");
-      break;
-    case "export-unsaved-submissions":
-      if (failedSubmissionWrites.size) download("Folio-unsaved-submissions.json",JSON.stringify([...failedSubmissionWrites.values()],null,2),"application/json");
       break;
     case "retry-frozen-submission":
       if (state.view==="test" && currentFailedSubmission()) await submit();
@@ -1195,10 +1213,6 @@ async function libraryAction(el) {
       }
       break;
     }
-    case "export-catalog-conflict":
-      if (catalogWriteConflict)
-        download("Folio-conflicting-catalog.json",catalogWriteConflict.candidate,"application/json");
-      break;
     case "recover-catalog-conflict":
       if (catalogWriteConflict && confirm("Reload the newer saved catalog? Download the conflicting catalog first if you need it. You may need to reapply the change or select the original file again.")) {
         recoverCatalogConflict();

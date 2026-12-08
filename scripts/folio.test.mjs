@@ -2133,3 +2133,55 @@ test("uncertain upload refuses equal-size different bytes even with identical ex
  assert.equal(await records.get(id).blob.text(),"xyz");
  assert.deepEqual(events.filter(e=>e[0]==="add"||e[0]==="remove"),[["add",id]]);
 });
+
+ // PR 70: safe exports remain available even when restoration is blocked.
+test("recovery panel exposes only backup actions when catalog, workspace or pack restoration is blocked",()=>{
+ const {run}=catalogHarness();
+ run(`failedWorkspaceWrites.set('room',{notes:'exact metadata'});
+ failedDraftWrites.set('room/draft/t/q','  exact answer');
+ failedSubmissionWrites.set('test',{id:'attempt/room/original',scope:'room',test:{title:'Original'},answers:{q:'exact'}});
+ pendingUpload={destination:'Subject',folder:'subject',queue:[{file:{name:'source.txt'},meta:{id:'source',name:'source.txt'}}]};
+ pendingPackImport={file:{name:'original.json'}};
+ catalogWriteConflict={candidate:'{}'};
+ var modes=[
+   ()=>{catalogRestoreError={raw:'broken'};},
+   ()=>{catalogRestoreError=null;sessionKey='room';workspaceRestoreError={key:'room',raw:'broken'};},
+   ()=>{workspaceRestoreError=null;pack=null;packLoad={workspace:state,scope:sessionKey,error:'missing'};}
+ ];`);
+ for(let i=0;i<3;i++){
+  run("modes["+i+"]()");
+  assert.equal(run("writeRecoveryReadOnly()"),true);
+  const html=run("writeRecoveryPanel()");
+  for(const action of ["export-unsaved-workspaces","export-unsaved-submissions","download-queued-upload","download-pack-import","export-catalog-conflict"])
+   assert.ok(html.includes('data-library="'+action+'"'),action);
+  for(const action of ["retry-workspace-write","retry-frozen-submission","discard-frozen-submission","retry-uploads","discard-uploads","retry-pack-import","discard-pack-import","recover-catalog-conflict"])
+   assert.ok(!html.includes('data-library="'+action+'"'),action);
+ }
+});
+test("all pending recovery exports bypass restore gates without mutating records",async()=>{
+ const {run,writes}=catalogHarness();
+ run(`var exports=[];download=(name,data,type)=>exports.push({name,data,type});
+ failedWorkspaceWrites.set('room',{notes:'exact metadata'});
+ failedDraftWrites.set('room/draft/t/q','  exact answer');
+ failedSubmissionWrites.set('test',{id:'attempt/room/original',scope:'room',test:{title:'Original'},answers:{q:'exact'}});
+ pendingUpload={destination:'Subject',folder:'subject',queue:[{file:{name:'source.txt',type:'text/plain',exact:'original bytes'},meta:{id:'source',name:'source.txt'}}]};
+ pendingPackImport={file:{name:'original.json',exact:'original pack'}};
+ catalogWriteConflict={candidate:'{"files":[]}'};
+ catalogRestoreError={raw:'broken'};
+ var invokeRecoveryAction=(name,id)=>libraryAction({dataset:{library:name,id}});`);
+ for(const [name,id] of [["export-unsaved-workspaces"],["export-unsaved-submissions"],["download-queued-upload","source"],["download-pack-import"],["export-catalog-conflict"]])
+  await run("invokeRecoveryAction")(name,id);
+ assert.equal(run("exports.length"),5);
+ assert.equal(run("JSON.parse(exports[0].data).unsavedAnswers['room/draft/t/q']"),"  exact answer");
+ assert.equal(run("JSON.parse(exports[1].data)[0].id"),"attempt/room/original");
+ assert.equal(run("exports[2].data===pendingUpload.queue[0].file"),true);
+ assert.equal(run("exports[3].data===pendingPackImport.file"),true);
+ assert.equal(run("exports[4].data"),'{"files":[]}');
+ for(const action of ["discard-uploads","discard-pack-import","retry-workspace-write","retry-frozen-submission","recover-catalog-conflict"])
+  await run("invokeRecoveryAction")(action);
+ assert.equal(run("failedWorkspaceWrites.size"),1);
+ assert.equal(run("failedSubmissionWrites.size"),1);
+ assert.equal(run("pendingUpload.queue.length"),1);
+ assert.notEqual(run("pendingPackImport"),null);
+ assert.equal(writes.length,0);
+});
