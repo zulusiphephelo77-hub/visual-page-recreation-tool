@@ -4,7 +4,7 @@ import vm from "node:vm";
 import {readFileSync} from "node:fs";
 const base=new URL("../public/exam-tutor/",import.meta.url);
 function load(globals={},withLibrary=false){
-  const context=vm.createContext({structuredClone,document:{addEventListener(){}},crypto:globalThis.crypto,...globals});
+  const context=vm.createContext({structuredClone,document:{addEventListener(){},querySelector(){return null;}},crypto:globalThis.crypto,...globals});
   for(const file of ["course.js","sds600.js","sds600-v2.js","sds600-memo.js","sds600-modes.js","app.js","attempts.js",...(withLibrary?["library.js"]:[])])
     vm.runInContext(readFileSync(new URL(file,base),"utf8"),context,{filename:file});
   return expression=>vm.runInContext(expression,context);
@@ -982,4 +982,49 @@ test("invalid stored answer types do not replace an existing in-memory answer",(
  assert.equal(run("JSON.stringify(state.answers.t)"),original);
  assert.equal(run("failedDraftReads.size"),3);
  assert.equal(run("hasDraftFailures()"),true);
+});
+
+test("saved status is not confirmed before catalog and history recovery",()=>{
+ const run=load({navigator:{onLine:false}});
+ assert.match(run("savedStatus().text"),/Checking/);
+ run("catalogChecked=true;sessionKey='room';historyOwner={scope:sessionKey,workspace:state};historyStatus='loading'");
+ assert.match(run("savedStatus().text"),/Checking/);
+ run("historyStatus='failed'");
+ assert.equal(run("savedStatus().text"),"Submission history unavailable");
+ run("historyStatus='ready'");
+ assert.equal(run("savedStatus().ok"),true);
+});
+test("workspace quota failures survive unrelated saves and retain detached metadata",()=>{
+ const blocked=new Set(["A"]),records=new Map();
+ const run=load({navigator:{onLine:true},localStorage:{setItem(k,v){if(blocked.has(k))throw Error("QuotaExceededError");records.set(k,v);}}});
+ run("catalogChecked=true;sessionKey='A';state.notes='new metadata';state.tests.t={id:'t',questions:[]};save()");
+ assert.equal(run("savedStatus().ok"),false);
+ run("state.notes='not in failed snapshot';state.tests.t.id='changed';sessionKey='B';state=fresh();save()");
+ assert.equal(run("storageOK"),true);
+ assert.equal(run("savedStatus().ok"),false);
+ assert.equal(run("failedWorkspaceWrites.get('A').notes"),"new metadata");
+ assert.equal(run("failedWorkspaceWrites.get('A').tests.t.id"),"t");
+ blocked.delete("A");
+ run("sessionKey='A';state={...fresh(),...structuredClone(failedWorkspaceWrites.get('A')),answers:{},files:[]};save()");
+ assert.equal(run("savedStatus().ok"),true);
+ assert.equal(JSON.parse(records.get("A")).notes,"new metadata");
+});
+test("successful workspace writes cannot hide failed answer writes",()=>{
+ let fail=true;
+ const run=load({navigator:{onLine:true},localStorage:{setItem(k){if(fail&&k==='room/draft/t/a')throw Error('quota');}}});
+ run("catalogChecked=true;sessionKey='room';persistDraftValue('room/draft/t/a','exact');save()");
+ assert.equal(run("savedStatus().ok"),false);
+ fail=false;
+ run("persistDraftValue('room/draft/t/a','exact')");
+ assert.equal(run("savedStatus().ok"),true);
+});
+test("history read failures remain visible until successful current-visit hydration",async()=>{
+ let fail=true;
+ const run=recoveryHarness({attemptKeys:async()=>{if(fail)throw Error('unavailable');return [];},get:async()=>null});
+ run("var navigator={onLine:false};catalogChecked=true");
+ assert.equal(await run("hydrateDrafts()"),false);
+ assert.equal(run("savedStatus().text"),"Submission history unavailable");
+ fail=false;
+ assert.equal(await run("hydrateDrafts({preserveHistory:true})"),true);
+ assert.equal(run("savedStatus().ok"),true);
 });

@@ -145,12 +145,14 @@ function restoreCatalog() {
     }
     catalog=candidate;
     catalogRestoreError=null;
+    catalogChecked=true;
     storageOK=true;
     problem="";
     retry=null;
     return true;
   } catch (e) {
     catalogRestoreError={key:sourceKey,raw,message:errorText(e)};
+    catalogChecked=true;
     storageOK=false;
     return false;
   }
@@ -211,14 +213,21 @@ function syncLocation(options={}) {
     problem = "";
     retry = null;
     state = fresh();
+    storageOK=true;
     if (nextKey) {
       let raw=null;
       try {
-        raw=localStorage.getItem(nextKey);
-        if (raw===null && original)
-          throw Error("The original workspace record is no longer readable.");
-        if (raw!==null) state={...state,...validateWorkspaceRecord(JSON.parse(raw))};
-        if (recovering) storageOK=true;
+        if (failedWorkspaceWrites.has(nextKey)) {
+          // Never replace newer unsaved metadata with older persisted bytes.
+          // Clone to keep async work from the previous visit obsolete.
+          state={...state,...structuredClone(failedWorkspaceWrites.get(nextKey)),answers:{},files:[]};
+          storageOK=false;
+        } else {
+          raw=localStorage.getItem(nextKey);
+          if (raw===null && original)
+            throw Error("The original workspace record is no longer readable.");
+          if (raw!==null) state={...state,...validateWorkspaceRecord(JSON.parse(raw))};
+        }
       } catch (e) {
         workspaceRestoreError={key:nextKey,raw:raw ?? original?.raw ?? null,message:errorText(e)};
         storageOK=false;
