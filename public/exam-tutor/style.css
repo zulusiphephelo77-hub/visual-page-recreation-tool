@@ -1284,3 +1284,8 @@ h1,h2,h3.chapter-title { color:var(--lime); }
   .side .question-navigation .progressline {display:flex}
   .testhead {flex-wrap:wrap}
 }
+
+/* Submission history options include full assessment titles and timestamps. */
+#attempt-picker {min-width:0;max-width:100%;width:100%}
+.review {min-width:0;grid-template-columns:minmax(0,1fr)}
+.review details,.review summary,.review .feedback {min-width:0;overflow-wrap:anywhere}
