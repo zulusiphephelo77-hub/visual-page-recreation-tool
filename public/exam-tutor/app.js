@@ -563,6 +563,26 @@ async function createPlan(sample) {
   });
 }
 
+// One selector owns the available mock examination slots. Keep legacy slot IDs.
+function availableMocks(course=state.plan) {
+  if(!course)return [];
+  if(Array.isArray(course.mocks))return course.mocks;
+  if(course.mock?.questions?.length)return [course.mock];
+  if(course.sample)return [Sample.mock];
+  if(course.offline)return [];
+  return [{title:"Final mock examination"}];
+}
+function mockExamKey(index) {return index?"mock-"+index:"mock";}
+function mockExamCards(workspace,progress) {
+  return availableMocks(workspace.plan).map((descriptor,i)=>{
+    const k=mockExamKey(i),test=workspace.tests[k],paper=test||descriptor;
+    return '<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+
+      esc(paper.title||("Mock exam "+(i+1)))+'</b><p>'+
+      (paper.questions?total(paper)+" marks":"Full course scope")+
+      '</p><p data-assessment-status="'+k+'">'+esc(progressLabels[progress.rows.get(k).status])+'</p></div>'+
+      localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>';
+  }).join("");
+}
 function renderRoadmap() {
   const plan=state.plan;
   if(!plan)return renderMaterials();
@@ -573,7 +593,7 @@ function renderRoadmap() {
     chapter=l.chapter;
     return heading+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+' · '+sourceText(l.refs)+'</p><p data-assessment-status="lesson-'+i+'">'+esc(progressLabels[progress.rows.get("lesson-"+i).status])+'</p></div><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(progress.rows.get("lesson-"+i).submitted?"Review":"Study")+'</button></div>';
   }).join("");
-  const mocks=(plan.mocks||[{title:"Final mock examination"}]).map((m,i)=>'<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+esc(m.title)+'</b><p>'+(m.questions?total(m)+" marks":"Full course scope")+'</p><p data-assessment-status="'+(i?"mock-"+i:"mock")+'">'+esc(progressLabels[progress.rows.get(i?"mock-"+i:"mock").status])+'</p></div>'+localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>').join("");
+  const mocks=mockExamCards(state,progress);
   const sources = plan.sources || state.files.map(f=>[f.name,f.role]);
   const sourcePanel = sources.length ? panel("Study sources",'<div class="prose">'+table([["Document","Purpose"],...sources])+'</div>') : "";
   return hero("Study roadmap",plan.subject,plan.format)+panel("Lesson assessment progress",progressSummary(progress.lessons,"Lesson")+rows)+panel("Mock exam progress",progressSummary(progress.mocks,"Mock exam")+mocks)+sourcePanel;
@@ -664,8 +684,8 @@ function studyRequest(index,mockIndex=state.mockIndex||0) {
     throw Error("Choose a valid lesson or mock examination.");
   const mock=index===course.lessons.length;
   if (mock && (!Number.isInteger(mockIndex) || mockIndex<0 ||
-      mockIndex>=(course.mocks||[Sample.mock]).length)) throw Error("Choose a valid mock examination.");
-  const k=mock ? (mockIndex ? "mock-"+mockIndex : "mock") : "lesson-"+index;
+      mockIndex>=availableMocks(course).length)) throw Error("Choose a valid mock examination.");
+  const k=mock ? mockExamKey(mockIndex) : "lesson-"+index;
   return {workspace,scope,course,index,mockIndex,mock,k};
 }
 function ownsStudyRequest(r) {
@@ -733,7 +753,7 @@ async function ensureTest(r=studyRequest(state.current)) {
     const {course,k,mock,index,mockIndex}=r, info=course.lessons[index];
     const local=course.offline||course.sample;
     let raw;
-    if (local) raw=mock ? (course.mocks||[Sample.mock])[mockIndex] : info;
+    if (local) raw=mock ? availableMocks(course)[mockIndex] : info;
     else {
       const context=await contextFor(index);
       requireStudyOwner(r);
@@ -751,6 +771,8 @@ async function ensureTest(r=studyRequest(state.current)) {
 
 function openLesson(i) {
   if (busy || !state.plan || !Number.isInteger(i) || i<0 || i>state.plan.lessons.length) return;
+  if(i===state.plan.lessons.length && !availableMocks().length)
+    return navigate(room.kind,room.id,"mock-exams");
   const request=studyRequest(i), guard=selectionGuardFor(request);
   if (request.mock && state.results[request.k]) {
     commitStudySelection(request);
@@ -830,7 +852,7 @@ function sourceTextPlain(a) {
 function renderTest() {
   const t = currentTest();
   if (!t) return renderRoadmap();
-  return hero(activeKey() === "mock" ? "Final examination" : "Stage B · Assessment", t.title, t.subject) + combo(
+  return hero(activeKey().startsWith("mock") ? "Final examination" : "Stage B · Assessment", t.title, t.subject) + combo(
     assessment(t) + submission(t) + assessmentTools(), progressCard(t));
 }
 
@@ -840,7 +862,7 @@ function selectedResult() {
 }
 
 function nextPreview(result) {
-  if (result.k === "mock") return "";
+  if (result.k.startsWith("mock")) return "";
   const index = Number(result.k.slice(7)) + 1;
   const lesson = state.lessons["lesson-" + index];
   if (!lesson) return "";

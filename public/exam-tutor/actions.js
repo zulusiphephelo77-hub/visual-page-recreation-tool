@@ -104,7 +104,9 @@ async function handleAction(el) {
       break;
     case "continue": {
       const r = selectedResult();
-      await openLesson(Number(r.k.slice(7)) + 1);
+      const next=Number(r.k.slice(7))+1;
+      if(next>=state.plan.lessons.length)navigate(room.kind,room.id,"mock-exams");
+      else await openLesson(next);
       break;
     }
     case "starttest": await startAssessment(); break;

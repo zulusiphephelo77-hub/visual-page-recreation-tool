@@ -34,6 +34,7 @@ async function installMock(fixture){
  await page.evaluate(f=>{
   window.fixtureCalls=[];
   window.failFirstMark=Boolean(f.code);
+  window.failFirstMock=f.marker==="BIO_FIXTURE_CELL";
   window.requestFolioTutor=async ({data})=>{
    const ctx=JSON.parse(data.context);
    window.fixtureCalls.push({task:data.task,context:ctx});
@@ -45,7 +46,11 @@ async function installMock(fixture){
    if(data.task==="chat")payload={answer:"From "+f.file+": "+f.text};
    else if(data.task==="roadmap")payload={subject:f.name,format:"Fixture training",lessons:[{title:f.topic,chapter:"Foundations",difficulty:"Easy",topics:[f.topic],refs:[f.file]}]};
    else if(data.task==="lesson")payload={sections:[{title:"Concept",text:f.text},{title:"Worked example",text:f.questions[0].model,table:[["Source","Topic"],[f.file,f.topic]],explorer:{title:"Review",steps:[{label:"Read",detail:f.text},{label:"Apply",detail:f.questions[0].model}]}},...(f.code?[{title:"Code example",text:"Push then pop.",code:f.questions[1].model}]:[])]};
-   else if(data.task==="test"||data.task==="mock")payload={title:f.topic+" assessment",questions:f.questions};
+   else if(data.task==="test")payload={title:f.topic+" assessment",questions:f.questions};
+   else if(data.task==="mock"){
+    if(window.failFirstMock){window.failFirstMock=false;return {ok:false,code:"AI_SERVICE_UNAVAILABLE",error:"Injected mock generation failure"};}
+    payload={title:f.topic+" mock examination",questions:f.marker==="BIO_FIXTURE_CELL"?[{...f.questions[0],prompt:"Which structure contains genetic material?",correct:"Nucleus",model:"The nucleus contains genetic material."}]:f.questions};
+   }
    else if(data.task==="mark"){
     if(window.failFirstMark){window.failFirstMark=false;return {ok:false,code:"AI_SERVICE_UNAVAILABLE",error:"Injected marking failure"};}
     if(ctx.questions.length!==1||ctx.questions[0].type!=="programming"||ctx.answers[ctx.questions[0].key]!==f.code)
@@ -130,6 +135,49 @@ try{
     assert.ok(call.context.sources.includes(f.marker));
     for(const other of subjects.filter(x=>x!==f))assert.ok(!call.context.sources.includes(other.marker),"Cross-subject source contamination");
    }
+   let mockAttempt=null;
+   if(f.marker==="BIO_FIXTURE_CELL"){
+    // The final lesson links to Mock Exams, not back to the lesson roadmap.
+    await click('[data-library="next-lesson"]');
+    await page.waitForFunction(()=>document.body.dataset.surface==="mock-exams");
+    await visible('[data-library="mock-paper"][data-index="0"]');
+    assert.equal(await page.locator('[data-assessment-status="mock"]').innerText(),"Not started");
+    await click('[data-library="mock-paper"][data-index="0"]');
+    await page.getByRole("alert").filter({hasText:"Injected mock generation failure"}).waitFor();
+    assert.equal(await page.evaluate(()=>state.current),0);
+    assert.equal(await page.evaluate(()=>Boolean(state.tests.mock)),false);
+    await click('[data-action="retry"]');
+    await visible(".testhead");
+    await idle();
+    assert.equal(await page.evaluate(()=>activeKey()),"mock");
+    assert.match(await page.locator("#main").innerText(),/Which structure contains genetic material/);
+    await page.locator(".option").filter({hasText:"Nucleus"}).locator("input").check();
+    const mockBackup=await download('[data-library="download-draft"]');
+    assert.notEqual(mockBackup.assessment.id,backup.assessment.id);
+    assert.equal(mockBackup.answers.q1,"Nucleus");
+    assert.equal(await page.evaluate(id=>state.answers[id].q1,backup.assessment.id),f.answer);
+    await click('[data-action="submit"]');await visible("#attempt-picker");await idle();
+    mockAttempt=await download('[data-library="export-attempt"]');
+    assert.equal(mockAttempt.k,"mock");
+    assert.equal(mockAttempt.result.earned,2);
+    assert.equal(mockAttempt.result.max,2);
+    assert.deepEqual(await page.evaluate(()=>cumulativeReviewed()),[4,4,4]);
+    const mockCalls=await page.evaluate(()=>window.fixtureCalls.filter(c=>c.task==="mock"));
+    assert.equal(mockCalls.length,2);
+    for(const call of mockCalls){
+      assert.equal(call.context.lesson,"Full course");
+      assert.ok(call.context.sources.includes(f.marker));
+      for(const other of subjects.filter(x=>x!==f))assert.ok(!call.context.sources.includes(other.marker));
+    }
+    await tab("mock-exams");
+    assert.equal(await page.locator('[data-assessment-status="mock"]').innerText(),"Fully marked");
+    assert.match(await page.locator("#main").innerText(),/2 marks/);
+    await click('[data-library="mock-paper"][data-index="0"]');await visible("#attempt-picker");
+    assert.deepEqual(await download('[data-library="export-attempt"]'),mockAttempt);
+    await page.locator("#attempt-picker").selectOption(attempt.id);
+    assert.deepEqual(await download('[data-library="export-attempt"]'),attempt);
+    console.log("PASS universal mock generation, retry, independent draft, scoring and review");
+   }
    await tab("revision");
    await page.getByRole("heading",{name:"Revision priorities",exact:true}).waitFor();
    if(f.code)assert.ok((await page.locator("#main").innerText()).includes("Practise pop"));
@@ -138,7 +186,12 @@ try{
    await page.waitForFunction(()=>historyStatus==="ready");
    const restored=await download('[data-library="export-attempt"]');
    assert.deepEqual(restored,attempt);
-   completed.push({id,name:f.name,attempt});
+   if(mockAttempt){
+    await page.locator("#attempt-picker").selectOption(mockAttempt.id);
+    assert.deepEqual(await download('[data-library="export-attempt"]'),mockAttempt);
+    await page.locator("#attempt-picker").selectOption(attempt.id);
+   }
+   completed.push({id,name:f.name,attempt,mockAttempt});
    await page.screenshot({path:resolve(report,"universal-"+completed.length+".png"),fullPage:true});
    results.push({name:f.name,status:"passed",score:attempt.result.earned,max:f.max});
    console.log("PASS universal workflow: "+f.name);
@@ -151,8 +204,13 @@ try{
   await tab("results");
   await visible("#attempt-picker");
   await page.waitForFunction(()=>historyStatus==="ready");
-  assert.equal(await page.locator("#attempt-picker option").count(),1);
+  assert.equal(await page.locator("#attempt-picker option").count(),record.mockAttempt?2:1);
+  await page.locator("#attempt-picker").selectOption(record.attempt.id);
   assert.deepEqual(await download('[data-library="export-attempt"]'),record.attempt);
+  if(record.mockAttempt){
+   await page.locator("#attempt-picker").selectOption(record.mockAttempt.id);
+   assert.deepEqual(await download('[data-library="export-attempt"]'),record.mockAttempt);
+  }
   await home();
  }
  assert.deepEqual(requests,[]);

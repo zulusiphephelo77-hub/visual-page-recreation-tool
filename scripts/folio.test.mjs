@@ -1159,3 +1159,48 @@ test("built-in practice packs are deferred until first use and retain full origi
    assert.equal(clones,2+i,"repeat lookup must reuse the pack");
  }
 });
+
+test("mock availability is consistent for generated courses, local papers and explicit empty lists",()=>{
+ const run=load({},true);
+ assert.equal(run("availableMocks(null).length"),0);
+ run("state=fresh();state.plan={id:'live',lessons:[{}]}");
+ assert.equal(run("availableMocks()[0].title"),"Final mock examination");
+ assert.equal(run("JSON.stringify(courseAssessmentKeys(state).mocks)"),'["mock"]');
+ assert.equal(run("studyRequest(1,0).k"),"mock");
+ assert.throws(()=>run("studyRequest(1,1)"),/valid mock examination/);
+ assert.equal(run("courseProgress().mocks.total"),1);
+ run("state.plan.mocks=[]");
+ assert.equal(run("availableMocks().length"),0);
+ assert.equal(run("courseProgress().mocks.total"),0);
+ assert.throws(()=>run("studyRequest(1,0)"),/valid mock examination/);
+ run("delete state.plan.mocks;state.plan.offline=true");
+ assert.equal(run("availableMocks().length"),0,"offline course must not inherit a different subject's exam");
+ run("state.plan.mock={title:'Legacy paper',questions:[{id:'q',prompt:'Q',type:'short',marks:1}]}");
+ assert.equal(run("availableMocks()[0].title"),"Legacy paper");
+ run("state.plan.mocks=[{title:'First'},{title:'Second'}]");
+ assert.equal(run("studyRequest(1,1).k"),"mock-1");
+ assert.equal(run("JSON.stringify(courseAssessmentKeys(state).mocks)"),'["mock","mock-1"]');
+});
+test("mock cards show saved paper allocation without regenerating or changing course metadata",()=>{
+ const run=load({},true);
+ run("state=fresh();state.plan={id:'live',lessons:[{}]};state.tests.mock={id:'live/mock',title:'Saved paper',questions:[{id:'q',prompt:'Q',type:'short',marks:7}]}");
+ const cards=run("mockExamCards(state,courseProgress())");
+ assert.match(cards,/Saved paper/);
+ assert.match(cards,/7 marks/);
+ assert.match(cards,/Ready to start/);
+ assert.match(cards,/data-index="0"/);
+ assert.equal(run("state.plan.mocks"),undefined);
+});
+test("opening a completed mock reviews it while an explicit retake resumes its draft",async()=>{
+ const run=load();
+ run(`state=fresh();sessionKey='A';state.plan={id:'live',lessons:[{}]};state.tests.mock={id:'live/mock',questions:[]};
+   historyOwner={scope:sessionKey,workspace:state};var a={id:'saved',time:1,k:'mock',test:{id:'live/mock'},result:{earned:1}};
+   attemptRows=[a];var calls=[];change=v=>calls.push(v);startAssessment=async(i,m)=>calls.push([i,m]);`);
+ await run("assessmentAction('mock-paper',{dataset:{index:'0'}})");
+ assert.equal(run("state.selectedAttempt"),"saved");
+ assert.equal(run("state.current"),1);
+ assert.equal(run("JSON.stringify(calls)"),'["results"]');
+ run("startRetake(state,a,attemptRows)");
+ await run("assessmentAction('mock-paper',{dataset:{index:'0'}})");
+ assert.equal(run("JSON.stringify(calls)"),'["results",[1,0]]');
+});

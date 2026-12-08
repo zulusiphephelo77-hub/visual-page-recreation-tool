@@ -347,7 +347,7 @@ const progressLabels={notStarted:"Not started",ready:"Ready to start",draft:"Dra
 function courseAssessmentKeys(workspace) {
   if (!workspace.plan) return {lessons:[],mocks:[]};
   return {lessons:(workspace.plan.lessons||[]).map((_,i)=>"lesson-"+i),
-    mocks:(workspace.plan.mocks||[{}]).map((_,i)=>i?"mock-"+i:"mock")};
+    mocks:availableMocks(workspace.plan).map((_,i)=>mockExamKey(i))};
 }
 function currentHistory() {
   return historyOwner?.workspace===state && historyOwner.scope===sessionKey ? attemptRows : [];
@@ -750,11 +750,21 @@ async function assessmentAction(a, el) {
   }
   if (a === "next-lesson") {
     const i = Number(el.dataset.index);
-    if (i >= state.plan.lessons.length) change("roadmap");
+    if (i >= state.plan.lessons.length) navigate(room.kind,room.id,"mock-exams");
     else await openLesson(i);
   }
   if (a === "mock-paper") {
-    await startAssessment(state.plan.lessons.length,Number(el.dataset.index));
+    const index=Number(el.dataset.index),request=studyRequest(state.plan.lessons.length,index);
+    // A completed paper opens its existing result unless an explicit retake
+    // of that attempt is in progress. Never generate another paper on review.
+    const latest=currentHistory().filter(a=>a.k===request.k && belongsToCurrentAssessment(state,a))
+      .sort((a,b)=>compareAttemptOrder(b,a))[0];
+    if(latest?.result && state.retakeFromByTest?.[latest.test.id]!==latest.id){
+      commitStudySelection(request);
+      state.selectedAttempt=latest.id;
+      state.last=request.k;
+      change("results");
+    }else await startAssessment(request.index,index);
   }
 }
 
