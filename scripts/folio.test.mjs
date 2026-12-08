@@ -1322,3 +1322,21 @@ test("clearing a document preview invalidates pending reads and revokes its URL 
  assert.equal(run("previewSource"),null);
  assert.equal(created.length,1);
 });
+
+test("submission committed after workspace replacement never publishes into the new visit",async()=>{
+ let release,started;
+ const ready=new Promise(resolve=>{started=resolve;});
+ const committed=[];
+ const run=recoveryHarness({attemptKeys:async()=>[],get:async()=>null,add:a=>new Promise(resolve=>{release=()=>{committed.push(a);resolve();};started();})});
+ const submitting=run("submit()");
+ await ready;
+ run("sessionKey='other';state=fresh();attemptRows=[]");
+ release();
+ await submitting;
+ assert.equal(committed.length,1);
+ assert.equal(committed[0].scope,"room");
+ assert.equal(committed[0].answers.q,"  original code\n");
+ assert.equal(run("attemptRows.length"),0);
+ assert.equal(run("graded.length"),0);
+ assert.equal(run("state.selectedAttempt")==null,true);
+});
