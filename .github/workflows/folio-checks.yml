@@ -61,6 +61,8 @@ jobs:
         run: node scripts/folio-browser.mjs
       - name: Universal document-to-results acceptance
         run: node scripts/folio-universal-browser.mjs
+      - name: Multi-tab storage conflict and recovery acceptance
+        run: node scripts/folio-concurrency-browser.mjs
       - name: Throttled tutor layout evidence
         run: node scripts/folio-layout-browser.mjs
       - name: Upload browser test evidence

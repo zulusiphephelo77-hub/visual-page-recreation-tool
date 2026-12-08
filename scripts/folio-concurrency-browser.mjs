@@ -1,0 +1,160 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const report=resolve("folio-browser-report");
+await mkdir(report,{recursive:true});
+const url=pathToFileURL(resolve("folio-release/Folio_SDS600_Offline.html")).href;
+const browser=await chromium.launch({headless:true});
+const context=await browser.newContext({offline:true,acceptDownloads:true,viewport:{width:1280,height:900}});
+const results=[],errors=[],requests=[];
+await context.route(/^https?:/,route=>{requests.push(route.request().url());return route.abort();});
+async function open(target=url){
+ const page=await context.newPage();
+ page.on("pageerror",e=>errors.push(e.message));
+ page.on("dialog",d=>d.accept());
+ await page.goto(target);
+ return page;
+}
+const click=(page,selector)=>page.locator(selector).first().click();
+const visible=(page,selector)=>page.locator(selector).first().waitFor({state:"visible"});
+const idle=page=>page.waitForFunction(()=>!busy);
+const download=async(page,selector)=>{
+ const [file]=await Promise.all([page.waitForEvent("download"),click(page,selector)]);
+ return JSON.parse(await readFile(await file.path(),"utf8"));
+};
+const step=async(name,fn)=>{
+ try{await fn();results.push({name,status:"passed"});console.log("PASS "+name);}
+ catch(e){results.push({name,status:"failed",error:String(e)});throw e;}
+};
+async function createFolder(page,name){
+ await click(page,'[data-library="newfolder"]');
+ await visible(page,"#folder-name");
+ await page.locator("#folder-name").fill(name);
+ await click(page,"#folder-form button");
+}
+const questions=[
+ {id:"choice",type:"single",prompt:"Which value is correct?",options:["A","B","C","D"],correct:"A",marks:2,model:"A is correct."},
+ {id:"code",type:"programming",prompt:"Write a short program.",marks:3}
+];
+const fixture={schema:"folio-pack-v1",subject:"Concurrent storage fixture",format:"Training",training:true,
+ lessons:[{id:"lesson",title:"Concurrent writes",topics:["Storage"],refs:[],sections:[{title:"Storage",text:"Preserve earlier work."}],questions}],
+ mocks:[{id:"mock",title:"Mock paper",questions}]};
+const feedback=(attempt,mark,label)=>({schema:"folio-feedback-v1",attemptId:attempt.id,
+ rows:attempt.result.rows.map(row=>({key:row.key,earned:row.earned??mark,feedback:label,model:"Review"})),
+ strengths:[],weaknesses:[],priorities:[],worked:""});
+const uploadFeedback=(page,data)=>page.locator("#import-feedback").setInputFiles({name:"feedback.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(data))});
+const catalogRaw=page=>page.evaluate(()=>localStorage.getItem("folio.library.v2"));
+let a,b,assessmentUrl,scope,key,attempt;
+const firstAnswer="  first tab answer\n    exact indentation\n",secondAnswer="  second tab answer\n    keep my draft\n";
+try{
+ a=await open();await visible(a,'[data-library="newfolder"]');
+ b=await open();await visible(b,'[data-library="newfolder"]');
+ await step("Two offline tabs share a library; stale catalog writes fail closed and export",async()=>{
+  await createFolder(a,"First tab subject");
+  await a.waitForFunction(()=>document.body.dataset.surface==="overview");
+  const saved=await catalogRaw(a);
+  assert.equal(await catalogRaw(b),saved,"The second page must see the same durable storage");
+  await createFolder(b,"Second tab subject");
+  await visible(b,'[data-library="export-catalog-conflict"]');
+  assert.equal(await catalogRaw(a),saved);
+  assert.match(await b.locator("#saved").innerText(),/conflict/i);
+  const rejected=await download(b,'[data-library="export-catalog-conflict"]');
+  assert.ok(rejected.folders.some(f=>f.name==="Second tab subject"));
+  await b.screenshot({path:resolve(report,"concurrent-catalog-conflict.png"),fullPage:true});
+  await click(b,'[data-library="recover-catalog-conflict"]');
+  await visible(b,'[data-library="newfolder"]');
+  assert.equal(await b.evaluate(()=>catalogWriteConflict),null);
+  assert.equal(await catalogRaw(b),saved);
+  await createFolder(b,"Second tab subject");
+  await b.waitForFunction(()=>document.body.dataset.surface==="overview");
+  const both=JSON.parse(await catalogRaw(a));
+  assert.deepEqual(both.folders.map(f=>f.name).sort(),["First tab subject","Second tab subject"]);
+  await b.close();b=null;
+ });
+ await step("Create a real offline assessment and open it in a second tab",async()=>{
+  // Reload first to observe the newer catalog rather than attempting a stale import.
+  await a.goto(url);await visible(a,'[data-library="newfolder"]');
+  await a.locator("#import-pack").setInputFiles({name:"concurrency-pack.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});
+  await visible(a,'[data-action="openlesson"]');
+  await click(a,'[data-action="openlesson"][data-i="0"]');
+  await click(a,'[data-action="starttest"]');
+  await visible(a,'textarea[data-key]');
+  await idle(a);
+  assessmentUrl=a.url();
+  ({scope,key}=await a.evaluate(()=>({scope:sessionKey,key:draftPrefix(currentTest())+document.querySelector("textarea[data-key]").dataset.key})));
+  b=await open(assessmentUrl);
+  await visible(b,'textarea[data-key]');
+  await b.waitForFunction(()=>historyStatus==="ready");
+  assert.equal(await b.evaluate(()=>sessionKey),scope);
+ });
+ await step("Stale draft and workspace edits retain exact unsaved data without replacing the first tab",async()=>{
+  await a.locator('textarea[data-key]').first().fill(firstAnswer);
+  assert.equal(await b.evaluate(k=>JSON.parse(localStorage.getItem(k)),key),firstAnswer);
+  await b.locator('textarea[data-key]').first().fill(secondAnswer);
+  assert.equal(await a.evaluate(k=>JSON.parse(localStorage.getItem(k)),key),firstAnswer);
+  assert.equal(await b.locator('textarea[data-key]').first().inputValue(),secondAnswer);
+  assert.match(await b.locator("#saved").innerText(),/save failed/i);
+  const draft=await download(b,'[data-library="download-draft"]');
+  assert.equal(draft.answers.code,secondAnswer);
+  await a.evaluate(()=>{state.notes="First tab workspace metadata";save();});
+  const firstWorkspace=await a.evaluate(k=>localStorage.getItem(k),scope);
+  await b.evaluate(()=>{state.notes="  Second tab unsaved metadata";save();render();});
+  assert.equal(await b.evaluate(k=>localStorage.getItem(k),scope),firstWorkspace);
+  await visible(b,'[data-library="export-unsaved-workspaces"]');
+  const backup=await download(b,'[data-library="export-unsaved-workspaces"]');
+  assert.equal(backup.workspaces[scope].notes,"  Second tab unsaved metadata");
+  assert.equal(backup.unsavedAnswers[key],secondAnswer);
+  await click(b,'[data-library="retry-workspace-write"]');
+  assert.equal(await b.evaluate(k=>localStorage.getItem(k),scope),firstWorkspace);
+  assert.match(await b.locator("#saved").innerText(),/conflict/i);
+  await b.screenshot({path:resolve(report,"concurrent-workspace-conflict.png"),fullPage:true});
+  await b.close();b=null;
+  await a.reload();await visible(a,'textarea[data-key]');
+  assert.equal(await a.locator('textarea[data-key]').first().inputValue(),firstAnswer);
+  assert.equal(await a.evaluate(()=>state.notes),"First tab workspace metadata");
+ });
+ await step("Frozen submission and partial grade are shared between tabs",async()=>{
+  await a.locator('input[type=radio][data-key="choice"]').first().check();
+  await click(a,'[data-action="submit"]');
+  await visible(a,"#attempt-picker");await idle(a);
+  attempt=await download(a,'[data-library="export-attempt"]');
+  assert.equal(attempt.answers.code,firstAnswer);
+  assert.equal(attempt.result.rows.find(r=>r.key==="code").earned,null);
+  b=await open(a.url());
+  await visible(b,"#attempt-picker");
+  await b.waitForFunction(()=>historyStatus==="ready");
+  const same=await download(b,'[data-library="export-attempt"]');
+  assert.equal(same.id,attempt.id);
+  assert.deepEqual(same.answers,attempt.answers);
+  assert.deepEqual(same.result,attempt.result);
+ });
+ await step("A stale feedback import cannot replace a newer grade in real IndexedDB",async()=>{
+  await uploadFeedback(a,feedback(attempt,3,"First tab awarded feedback"));
+  await a.waitForFunction(()=>chosenAttempt()?.result?.rows.some(r=>r.feedback==="First tab awarded feedback"));
+  const committed=await download(a,'[data-library="export-attempt"]');
+  assert.equal(committed.result.earned,5);
+  const stored=await a.evaluate(id=>Materials.get("grade/"+id),attempt.id);
+  await uploadFeedback(b,feedback(attempt,1,"Stale second tab feedback"));
+  await b.getByRole("alert").filter({hasText:"Feedback changed in another tab"}).waitFor();
+  assert.deepEqual(await b.evaluate(id=>Materials.get("grade/"+id),attempt.id),stored);
+  assert.deepEqual(await b.evaluate(id=>Materials.get(id),attempt.id),await a.evaluate(id=>Materials.get(id),attempt.id));
+  assert.equal((await b.evaluate(id=>Materials.get(id),attempt.id)).answers.code,firstAnswer);
+  await b.screenshot({path:resolve(report,"concurrent-grade-conflict.png"),fullPage:true});
+  await b.reload();await visible(b,"#attempt-picker");await b.waitForFunction(()=>historyStatus==="ready");
+  const restored=await download(b,'[data-library="export-attempt"]');
+  assert.equal(restored.id,attempt.id);
+  assert.deepEqual(restored.answers,attempt.answers);
+  assert.deepEqual(restored.result,committed.result);
+ });
+ await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
+}catch(e){
+ for(const [name,page] of [["first",a],["second",b]])if(page&&!page.isClosed())
+  await page.screenshot({path:resolve(report,"concurrency-failure-"+name+".png"),fullPage:true}).catch(()=>{});
+ throw e;
+}finally{
+ await writeFile(resolve(report,"concurrency-results.json"),JSON.stringify({results,errors,requests},null,2));
+ await browser.close();
+}
