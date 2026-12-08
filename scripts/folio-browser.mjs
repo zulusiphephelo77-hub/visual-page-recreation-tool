@@ -234,6 +234,7 @@ try{
   }
   await page.keyboard.press("Escape");
   await page.locator("#drawer").waitFor({state:"hidden"});
+  await page.waitForFunction(()=>drawerOpener===null);
   assert.ok(await page.evaluate(()=>document.activeElement.matches('.room-tabs [aria-current="page"]')));
   await page.evaluate(()=>{
     const h=document.querySelector(".hero h1")||document.querySelector(".room-head h1");
@@ -244,6 +245,22 @@ try{
     wrap.innerHTML=table([["Wide column ".repeat(12),"Column two"],["Z".repeat(500),"Value"]]);
     document.querySelector("#main").append(wrap);
   });
+  // Native close returns before the queued close event. A learner moving
+  // focus in that interval must not be sent back to the previous opener.
+  const keptFocus=await page.evaluate(async()=>{
+    const opener=document.querySelector('.room-tabs [aria-current="page"]');
+    const target=document.querySelector("#qa-wide-table .scrollbox");
+    opener.focus();
+    modal("Focus recovery test",'<p>Close and continue reading.</p>');
+    const drawer=document.querySelector("#drawer");
+    const closed=new Promise(resolve=>drawer.addEventListener("close",resolve,{once:true}));
+    drawer.close();
+    target.focus({preventScroll:true});
+    if(document.activeElement!==target)throw Error("Could not focus the table after closing the dialog");
+    await closed;
+    return document.activeElement===target && drawerOpener===null;
+  });
+  assert.equal(keptFocus,true,"Delayed dialog close must not steal table focus");
   for(const width of [320,360,768,1280]){
     await page.setViewportSize({width,height:844});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Long content overflow at "+width);
