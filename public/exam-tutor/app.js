@@ -224,7 +224,7 @@ function change(view) {
 function errorText(err) {
   return err instanceof Error ? err.message : String(err);
 }
-async function run(label, fn, {selectionGuard=null}={}) {
+async function run(label, fn, {selectionGuard=null,operationGuard=null}={}) {
   if (busy) return;
   const owner=state, scope=sessionKey;
   const hash=typeof location==="undefined" ? null : location.hash;
@@ -238,17 +238,23 @@ async function run(label, fn, {selectionGuard=null}={}) {
     await fn();
   } catch (e) {
     failed=true;
-    if (stillOwned()) {
+    if (stillOwned() && (!operationGuard || operationGuard())) {
       appendProblem(e);
       const retryAction=()=>{
         if (retry!==retryAction || !stillOwned()) return;
+        if (operationGuard && !operationGuard()) {
+          retry=null;
+          problem="The original request changed. Start the current operation again.";
+          render();
+          return;
+        }
         if (selectionGuard && !selectionGuard()) {
           retry=null;
           problem="The original lesson or assessment is no longer active.";
           render();
           return;
         }
-        return run(label,fn,{selectionGuard});
+        return run(label,fn,{selectionGuard,operationGuard});
       };
       retry=retryAction;
     }
@@ -561,16 +567,17 @@ async function sourceBundle(request=sourceRequest()) {
   request.check();
   return combined;
 }
-async function installPlan(plan, source) {
+async function installPlan(plan, source, request=null) {
+  request?.check();
   if (typeof plan.subject !== "string" || !Array.isArray(plan.lessons) || plan.lessons.some(l => !l || typeof l
       .title !== "string" || !Array.isArray(l.topics) || !Array.isArray(l.refs))) throw Error(
     "The roadmap was incomplete. Retry generation.");
   if (!plan.lessons.length) throw Error(plan.format || "No remaining lessons match these exam pointers.");
-  if (source) await Materials.put({
-    id: "index-" + plan.id,
-    units: [],
-    digest: source
-  });
+  if (source) {
+    // The index has a fresh course ID. Never overwrite an existing index.
+    await Materials.add({id:"index-"+plan.id,units:[],digest:source});
+    request?.check();
+  }
   state.nextFailure = null;
   state.plan = plan;
   state.current = 0;
@@ -589,6 +596,7 @@ async function installPlan(plan, source) {
   change("roadmap");
 }
 async function createPlan(sample) {
+  if (busy) return;
   if (!sample && !state.files.length) {
     toast("Add at least one learning source first.");
     return;
@@ -596,26 +604,26 @@ async function createPlan(sample) {
   if (state.plan && !window.confirm(
       "Start a new course? This replaces the current roadmap and score history. Your submitted answers remain in Conversation."
       )) return;
+  const pointers=state.notes,preferences=structuredClone(state.preferences||answersFor("setup"));
+  const request=ownedSourceRequest(()=>state.notes===pointers &&
+    JSON.stringify(state.preferences||answersFor("setup"))===JSON.stringify(preferences));
   return run(sample ? "Opening the sample course…" : "Building your study roadmap…", async () => {
+    request.check();
     if (sample) await installPlan({
       ...Sample,
       id: "sample-" + uid(),
       sample: true
-    });
+    },null,request);
     else {
-      const sources = await sourceBundle();
-      const plan = await ask("roadmap", {
-        sources,
-        pointers: state.notes,
-        preferences: state.preferences||answersFor("setup")
-      });
+      const sources = await sourceBundle(request);
+      const plan = await request.ask("roadmap", {sources,pointers,preferences});
       await installPlan({
         ...validateRoadmap(plan),
         id: uid(),
-        scope: state.notes
-      }, sources);
+        scope: pointers
+      }, sources,request);
     }
-  });
+  },{operationGuard:request.owns});
 }
 
 // One selector owns the available mock examination slots. Keep legacy slot IDs.
