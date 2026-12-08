@@ -615,6 +615,40 @@ try{
   });
   assert.deepEqual(result,{names:["mcq","math","python"],counts:[14,14,14],trainingCount:14,mocks:[100,100],stable:true,distinct:true});
  });
+ await step("All archived mode routes preserve lesson and mock assessment identities",async()=>{
+  await page.setViewportSize({width:1440,height:1000});
+  for(const mode of ["mcq","math","python"]){
+   const id="sds600-mode-"+mode;
+   await click('[data-library="home"]');
+   await page.waitForFunction(()=>location.hash===""&&document.body.dataset.surface==="library");
+   await room(id);await visible('[data-action="openlesson"]');
+   await page.waitForFunction(id=>room?.id===id&&!busy&&historyStatus==="ready",id);
+   await roadmap();
+   const expected=await page.evaluate(id=>{
+    const p=legacyPack(id);
+    return {lesson:p.lessons[0].questions,mock:availableMocks(p)[0].questions};
+   },id);
+   const verify=async(key,questions)=>{
+    await visible(".testhead");
+    await page.waitForFunction(()=>!busy&&historyStatus==="ready");
+    const test=await page.evaluate(()=>({scope:sessionKey,id:currentTest().id,questions:currentTest().questions,total:total(currentTest())}));
+    assert.equal(test.scope,"folio.room.pack."+id);
+    assert.equal(test.id,"pack-"+id+"/"+key);
+    assert.deepEqual(test.questions,questions);
+    assert.ok(test.total>0);
+    await page.screenshot({path:resolve(report,"archive-"+mode+"-"+key+".png"),fullPage:true});
+    await page.reload();await visible(".testhead");
+    await page.waitForFunction(()=>!busy&&historyStatus==="ready");
+    assert.deepEqual(await page.evaluate(()=>({scope:sessionKey,id:currentTest().id,questions:currentTest().questions,total:total(currentTest())})),test);
+   };
+   await click('[data-action="openlesson"][data-i="0"]');await visible('[data-action="starttest"]');
+   await click('[data-action="starttest"]');
+   await verify("lesson-0",expected.lesson);
+   await click('[data-library="tab"][data-id="teach"]');await roadmap();
+   await click('[data-library="mock-paper"][data-index="0"]');
+   await verify("mock",expected.mock);
+  }
+ });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
 finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests,startup},null,2));await browser.close();}

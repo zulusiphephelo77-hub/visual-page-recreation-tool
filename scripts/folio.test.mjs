@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import {readFileSync} from "node:fs";
+import {readFileSync,existsSync} from "node:fs";
+import {createHash} from "node:crypto";
 const base=new URL("../public/exam-tutor/",import.meta.url);
 function load(globals={},withLibrary=false,withArchive=true){
   const context=vm.createContext({structuredClone,document:{addEventListener(){},querySelector(){return null;}},crypto:globalThis.crypto,...globals});
@@ -2303,4 +2304,22 @@ test("retake history read cannot move a superseded Results selection",async()=>{
  assert.equal(run("state.selectedAttempt"),"different-selection");
  assert.equal(run("state.view"),"results");
  assert.equal(run("state.retakeFromByTest?.t"),undefined);
+});
+
+test("consolidated archive retains the deleted v1 source and audited compatibility bytes",()=>{
+ // Git blob IDs from the parent of 3fa7d85 and audited main f3eeb8b.
+ // Update these only with a reviewed content change and compatibility proof.
+ const gitBlob=bytes=>createHash("sha1").update("blob "+bytes.length+"\0").update(bytes).digest("hex");
+ assert.equal(existsSync(new URL("sds600.js",base)),false,"Do not reintroduce the duplicated original script");
+ const v2=readFileSync(new URL("sds600-v2.js",base));
+ assert.equal(gitBlob(v2.subarray(0,19930)),"dda9d1f1b078960bb9055e215623516a85346d78","Original v1 bytes changed");
+ for(const [name,sha] of Object.entries({
+  "sds600-v2.js":"58ab2504cf7ebfb7c42bba2340f2e64101e9024c",
+  "sds600-memo.js":"274a66450bbfb25bad050fbeb0bb4037ba86b4aa",
+  "sds600-modes.js":"25df4f0755d940fe369d8654ee73e8fcf8aae3fc"
+ }))assert.equal(gitBlob(readFileSync(new URL(name,base))),sha,name+" audited archive bytes changed");
+ const run=load({},true);
+ assert.equal(run("legacyPack('sds600')===SDS600Pack && legacyPack('sds600-v2')===SDS600Expanded && legacyPack('sds600-training')===getSDS600Training()"),true);
+ for(const name of ["mcq","math","python"])
+  assert.equal(run("legacyPack('sds600-mode-"+name+"')===SDS600Modes.packs["+JSON.stringify(name)+"]"),true);
 });
