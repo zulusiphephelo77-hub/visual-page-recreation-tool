@@ -1257,3 +1257,12 @@ test("existing legacy folders and documents remain unchanged and imported course
   assert.equal(run("JSON.stringify(legacyArchiveLabels)"),run("JSON.stringify(SDS600Modes.labels)"));
   assert.equal(run("Object.isFrozen(legacyArchiveLabels)"),true);
 });
+
+test("legacy archive routing recognizes only bundled IDs",()=>{
+  const run=load({},true);
+  assert.equal(run('legacyPackId("sds600-training")'),true);
+  assert.equal(run('legacyPackId("sds600-mode-math")'),true);
+  assert.equal(run('legacyPackId("sds600-mode-unknown")'),false);
+  assert.equal(run('legacyPackId("sds600-custom")'),false);
+  assert.equal(run('legacyPack("sds600")===SDS600Pack'),true);
+});
