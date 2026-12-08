@@ -670,3 +670,8 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
   .reader-head {flex-wrap:wrap}
   .reader-head select {max-width:100%}
 }
+
+/* Subject card labels must wrap even when button defaults prevent wrapping. */
+.folder-card.subject-card {white-space:normal;max-width:100%;min-width:0}
+.folder-card.subject-card strong,.folder-card.subject-card span {white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%}
+.doc-grid,.pack-grid {min-width:0;max-width:100%}
