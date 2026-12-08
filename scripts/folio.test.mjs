@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import {readFileSync} from "node:fs";
 const base=new URL("../public/exam-tutor/",import.meta.url);
-function load(globals={},withLibrary=false){
+function load(globals={},withLibrary=false,withArchive=true){
   const context=vm.createContext({structuredClone,document:{addEventListener(){},querySelector(){return null;}},crypto:globalThis.crypto,...globals});
-  for(const file of ["course.js","sds600-v2.js","sds600-memo.js","sds600-modes.js","app.js","attempts.js",...(withLibrary?["library.js"]:[])])
+  for(const file of ["course.js",...(withArchive?["sds600-v2.js","sds600-memo.js","sds600-modes.js"]:[]),"app.js","attempts.js",...(withLibrary?["library.js"]:[])])
     vm.runInContext(readFileSync(new URL(file,base),"utf8"),context,{filename:file});
   return expression=>vm.runInContext(expression,context);
 }
@@ -1265,4 +1265,36 @@ test("legacy archive routing recognizes only bundled IDs",()=>{
   assert.equal(run('legacyPackId("sds600-mode-unknown")'),false);
   assert.equal(run('legacyPackId("sds600-custom")'),false);
   assert.equal(run('legacyPack("sds600")===SDS600Pack'),true);
+});
+
+test("lazy archive retries a failed script without replaying completed scripts",async()=>{
+ const requests=[];
+ let fail=true,run;
+ const document={addEventListener(){},querySelector(){return null;},baseURI:"https://example.test/exam-tutor/",
+   createElement(){return {remove(){}};},
+   head:{appendChild(script){
+     const name=script.src.split("/").pop();
+     requests.push(name);
+     if(name==="sds600-memo.js"&&fail){fail=false;script.onerror();return;}
+     run(readFileSync(new URL(name,base),"utf8"));
+     script.onload();
+   }}
+ };
+ run=load({document,URL},true,false);
+ assert.equal(run("legacyReady()"),false);
+ await assert.rejects(run("ensureLegacyArchive()"),/Could not load archive/);
+ assert.equal(run("legacyStage"),1);
+ await run("ensureLegacyArchive()");
+ assert.equal(run("legacyReady()"),true);
+ assert.deepEqual(requests,["sds600-v2.js","sds600-memo.js","sds600-memo.js","sds600-modes.js"]);
+ await run("ensureLegacyArchive()");
+ assert.equal(requests.length,4);
+ assert.equal(run("legacyPack('sds600')===SDS600Pack"),true);
+ assert.equal(run("legacyPack('sds600-v2')===SDS600Expanded"),true);
+});
+
+test("historical memorandum lookup is safe before archive initialization",()=>{
+ const run=load({},true,false);
+ assert.equal(run("bundledMemo({id:'pack-sds600-v2/lesson-0'},'unknown')"),null);
+ assert.equal(run("legacyReady()"),false);
 });
