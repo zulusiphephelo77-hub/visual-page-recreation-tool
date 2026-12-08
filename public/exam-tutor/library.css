@@ -62,7 +62,11 @@ body[data-surface=documents] {
   align-items: center;
   margin-left: auto;
   color: var(--muted);
-  font-size: 12px
+  font-size: 12px;
+  /* Reserve the same slot for checking, saved and recovery messages. */
+  flex: 0 1 20rem;
+  min-height: 36px;
+  line-height: 18px
 }
 
 .save-state.warn {
@@ -660,7 +664,7 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
 #chat-input {min-width:0}
 @media(max-width:750px){
   .header-inner .brand {flex:none;min-height:44px}
-  .header-inner .save-state {max-width:60%;font-size:12px}
+  .header-inner .save-state {flex-basis:60%;max-width:60%;font-size:12px;min-height:54px}
   .room-columns {grid-template-columns:minmax(0,1fr)}
   .room-head {flex-wrap:wrap}
   .room-head h1 {flex:1 1 100%;order:1}
