@@ -66,6 +66,35 @@ try{
  await visible('[data-library="newfolder"]');
  assert.equal(await page.locator(".subject-card").count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.length),0);
+ // Exercise real empty and long-title surfaces before the subject workflows.
+ await page.setViewportSize({width:320,height:800});
+ const noOverflow=()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2);
+ await page.getByText("Create your first subject folder or import a study pack to begin learning.",{exact:true}).waitFor();
+ assert.ok(await noOverflow(),"Empty library overflows at 320px");
+ await page.screenshot({path:resolve(report,"ux-empty-library-320.png"),fullPage:true});
+ const longTitle="Subject_"+"UnbrokenTitle".repeat(12);
+ const longFile="Document_"+"UnbrokenName".repeat(12)+".txt";
+ await click('[data-library="newfolder"]');
+ await visible("#folder-name");
+ await page.locator("#folder-name").fill(longTitle);
+ await click("#folder-form button");
+ await tab("documents");
+ await page.getByText("Add documents to this folder from your library.",{exact:true}).waitFor();
+ assert.ok(await noOverflow(),"Empty folder overflows at 320px");
+ await page.screenshot({path:resolve(report,"ux-empty-folder-320.png"),fullPage:true});
+ await tab("mock-exams");
+ await page.getByText("Start with a roadmap",{exact:true}).waitFor();
+ assert.ok(await noOverflow(),"Empty mock surface overflows at 320px");
+ await tab("documents");
+ await page.locator("#folder-upload").setInputFiles({name:longFile,mimeType:"text/plain",buffer:Buffer.from("Long title source")});
+ await page.waitForFunction(file=>state.files.some(x=>x.name===file)&&!busy,longFile);
+ await page.getByText(longFile,{exact:true}).first().waitFor();
+ assert.ok(await noOverflow(),"Long document title overflows at 320px");
+ await page.screenshot({path:resolve(report,"ux-long-document-320.png"),fullPage:true});
+ await home();
+ assert.ok(await noOverflow(),"Long subject title overflows at 320px: "+JSON.stringify(await page.evaluate(()=>Array.from(document.querySelectorAll("body *")).filter(e=>e.getBoundingClientRect().right>innerWidth+2).slice(0,15).map(e=>({tag:e.tagName,id:e.id,cls:e.className,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})))));
+ await page.setViewportSize({width:1280,height:900});
+ results.push({name:"Empty surfaces and long titles at 320px",status:"passed"});
  for(const f of subjects){
   try{
    await installMock(f);
