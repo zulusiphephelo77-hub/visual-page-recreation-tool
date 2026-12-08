@@ -2026,3 +2026,49 @@ test("pack file read navigation pauses before insert and prevents replacing the 
  assert.equal(run("hasUncommittedLearnerWork()"),false);
  assert.equal(records.size,1);
 });
+
+ // PR 68: catalog conflicts cannot authorize destructive import rollback.
+test("document rollback protects a source registered in a newer durable catalog",async()=>{
+ const {run,records,events}=uploadHarness();
+ const id=run("queue[0].meta.id");
+ run(`var baseline=JSON.stringify(catalog),durable=baseline;
+ observedCatalogBytes=baseline;localStorage.getItem=()=>durable;
+ var originalAdd=Materials.add;Materials.add=async record=>{
+   await originalAdd(record);
+   var newer=JSON.parse(baseline);newer.files.push({...queue[0].meta});
+   newer.folders.push({id:'concurrent',name:'Concurrent subject'});durable=JSON.stringify(newer);
+ };`);
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/Could not register/);
+ assert.equal(run("catalogWriteConflict!==null"),true);
+ assert.equal(run("queue[0].stored"),true);
+ assert.equal(records.has(id),true);
+ assert.equal(events.some(e=>e[0]==="remove"),false);
+ assert.equal(run("JSON.parse(durable).files.some(f=>f.id===queue[0].meta.id)"),true);
+});
+test("pack rollback retains stored pack when the catalog changed in another tab",async()=>{
+ const {run,records,events}=packImportHarness();
+ run(`var baseline=JSON.stringify(catalog),durable=baseline;
+ observedCatalogBytes=baseline;localStorage.getItem=()=>durable;
+ var originalAdd=Materials.add;Materials.add=async record=>{
+   await originalAdd(record);
+   var newer=JSON.parse(baseline);newer.packs.push({id:item.id,name:item.pack.subject});
+   newer.folders.push({id:'concurrent',name:'Concurrent subject'});durable=JSON.stringify(newer);
+ };`);
+ await assert.rejects(run("registerPackImport(item,catalog)"),/Could not register/);
+ assert.equal(run("item.stored"),true);
+ assert.equal(records.has("pack/new"),true);
+ assert.equal(events.some(e=>e[0]==="remove"),false);
+ assert.equal(run("JSON.parse(durable).packs[1].id"),"new");
+});
+test("rollback guard fails closed on unreadable, missing or changed durable catalog",()=>{
+ const {run}=uploadHarness();
+ run("var baseline=JSON.stringify(catalog),durable=baseline;observedCatalogBytes=baseline;localStorage.getItem=()=>durable");
+ assert.equal(run("canRollbackImport(catalog,'document',queue[0].meta.id)"),true);
+ for(const expr of ["null","'malformed'","JSON.stringify({...catalog,files:[]})"]){
+   run("durable="+expr);
+   assert.equal(run("canRollbackImport(catalog,'document',queue[0].meta.id)"),false);
+   assert.throws(()=>run("guardImportRollback(catalog,'document',queue[0].meta.id)"),/stored original is protected/);
+ }
+ run("localStorage.getItem=()=>{throw Error('unavailable')}");
+ assert.equal(run("canRollbackImport(catalog,'document',queue[0].meta.id)"),false);
+});

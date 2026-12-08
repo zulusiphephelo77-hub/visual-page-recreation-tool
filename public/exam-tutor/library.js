@@ -622,6 +622,23 @@ function requireUploadCatalog(owner,folder) {
   if (folder && !owner.folders.some(f=>f.id===folder) && !owner.packs.some(p=>p.id===folder))
     throw Error("The destination subject is no longer available.");
 }
+// A failed catalog write is not proof that the inserted source is orphaned.
+function canRollbackImport(owner,kind,id) {
+  if (catalog!==owner || catalogRestoreError || catalogWriteConflict) return false;
+  const referenced=record=>kind==="pack"
+    ?record.packs.some(p=>p.id===id)||record.folders.some(f=>f.id===id)
+    :record.files.some(f=>f.id===id);
+  if (referenced(owner)) return false;
+  try {
+    const raw=localStorage.getItem(catalogKey);
+    if (observedCatalogBytes!==undefined && raw!==observedCatalogBytes) return false;
+    return raw===null || !referenced(validateCatalogRecord(JSON.parse(raw)));
+  } catch {return false;}
+}
+function guardImportRollback(owner,kind,id) {
+  if (!canRollbackImport(owner,kind,id))
+    throw Error("The library changed before rollback. The stored original is protected.");
+}
 async function registerUpload(item,owner) {
   const {file,meta}=item, id=meta.id;
   item.check?.();
@@ -670,9 +687,9 @@ async function registerUpload(item,owner) {
   } catch(error) {
     // Only remove our own newly inserted, unregistered record. If cleanup
     // fails, keep the ID and stored flag so a retry registers that same blob.
-    if (catalog===owner && !catalogRestoreError && !owner.files.some(f=>f.id===id)) {
+    if (canRollbackImport(owner,"document",id)) {
       try {
-        await Materials.remove(id);
+        await Materials.remove(id,()=>guardImportRollback(owner,"document",id));
         item.stored=false;
       } catch(cleanupError) {
         throw Error("Could not register "+file.name+"; rollback also failed. Retry to register the same stored document. "+

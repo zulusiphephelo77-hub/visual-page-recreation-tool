@@ -279,6 +279,15 @@ const Materials = (() => {
       return read;
     }),
     get: id => storage("readonly", s => s.get(id)),
-    remove: id => storage("readwrite", s => s.delete(id))
+    remove: (id,guard) => storage("readwrite", (s,abort) => {
+      if (!guard) return s.delete(id);
+      // Recheck at transaction execution, not just before opening the DB.
+      const read=s.get(id);
+      read.onsuccess=()=>{
+        try {guard();s.delete(id);}
+        catch(error){abort(error);}
+      };
+      return read;
+    })
   };
 })();
