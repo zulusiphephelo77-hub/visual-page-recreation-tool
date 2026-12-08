@@ -139,7 +139,7 @@ try{
    const restored=await rects();
    stable(baseline,restored,["header","brand","status","heading","action"],"Restored status");
    await page.evaluate(()=>{
-    document.querySelector('[data-action="starttest"]').focus({preventScroll:true});
+    document.querySelector('.room-tabs [aria-current="page"]').focus({preventScroll:true});
     modal("Layout drawer fixture","<p>Review without changing your lesson.</p>");
    });
    await page.locator("#drawer").waitFor();
@@ -152,7 +152,7 @@ try{
    await page.waitForFunction(()=>drawerOpener===null);
    const drawerClosed=await rects();
    stable(baseline,drawerClosed,["header","brand","status","heading","action"],"Drawer closed");
-   assert.ok(await page.evaluate(()=>document.activeElement.matches('[data-action="starttest"]')));
+   assert.ok(await page.evaluate(()=>document.activeElement.matches('.room-tabs [aria-current="page"]')));
    assert.deepEqual(errors,[]);
    results.push({width,startup,documentState,folderBefore,folderAfter,lessonNavigationMs,lessonState,
      geometry:{baseline,...statuses,restored,drawerOpen,drawerClosed}});
