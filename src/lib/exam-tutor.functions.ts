@@ -29,7 +29,8 @@ const instructions = {
 // Reject malformed content envelopes before returning data across the bridge.
  // The classic-script client additionally validates keys, allocations and
  // normalizes generated questions to preserve offline compatibility.
-const nonEmpty = z.string().trim().min(1);
+// Validate nonblank text without trimming meaningful whitespace in the output.
+const nonEmpty = z.string().refine(value=>Boolean(value.trim()));
 const roadmapLesson = z.object({
   title: nonEmpty, chapter: z.string().optional(), difficulty: z.string().optional(),
   topics: z.array(z.string()), refs: z.array(z.string()),
@@ -42,17 +43,40 @@ const teachingSection = z.object({
 });
 const questionFields = z.object({
   prompt: nonEmpty, topic:z.string().optional(), source:z.string().optional(),
-  model:z.string().optional(), rubric:z.string().optional(),
+  model:z.string().optional(), rubric:z.string().optional(), origin:z.string().optional(),
 });
 const leaf = questionFields.extend({
   type:z.enum(["single","multi","calculation","programming"]),
   marks:z.number().int().positive().safe(),
   options:z.array(z.string()).optional(),
   correct:z.union([z.string(),z.array(z.string()),z.number().finite()]).optional(),
+  parts:z.never().optional(),
+}).refine(p=>{
+  if(p.type==="single" || p.type==="multi"){
+    const options=p.options;
+    if(!options || options.length<4 || options.some(v=>!v.trim()) ||
+      new Set(options.map(v=>v.trim().toLowerCase())).size!==options.length ||
+      !p.model?.trim()) return false;
+    const key=p.correct;
+    return p.type==="single"
+      ? typeof key==="string" && options.includes(key)
+      : Array.isArray(key) && key.length>0 && key.length<options.length &&
+        new Set(key).size===key.length && key.every(v=>options.includes(v));
+  }
+  return p.options===undefined && (p.correct===undefined ||
+    (p.type==="calculation" && typeof p.correct==="number" && Number.isFinite(p.correct)));
 });
 const assessmentEnvelope = z.object({title:nonEmpty.optional(),questions:z.array(z.union([
   questionFields.extend({parts:z.array(leaf).min(1)}),leaf
-])).min(1)});
+])).min(1)}).refine(({questions})=>{
+  let total=0;
+  for(const q of questions){
+    if(q.parts) for(const p of q.parts) total+=p.marks;
+    else if("marks" in q) total+=q.marks;
+    if(!Number.isSafeInteger(total))return false;
+  }
+  return total>0;
+});
 const markRequest = z.object({
   questions:z.array(z.object({key:nonEmpty,marks:z.number().int().positive().safe()})).min(1),
   answers:z.record(z.union([z.string(),z.array(z.string())])),
@@ -176,13 +200,17 @@ export const tutorRequest = createServerFn({ method: "POST" })
       }
       try {
         const result=await response.json();
-        const raw=result.choices?.[0]?.message?.content;
-        if(typeof raw!=="string" || result.choices[0].finish_reason==="length")
+        const choice=result?.choices?.[0];
+        const raw=choice?.message?.content;
+        if(typeof raw!=="string" || (choice.finish_reason!=null && choice.finish_reason!=="stop"))
           return {ok:false,code:"AI_RESPONSE_INCOMPLETE",error:"The generated response was incomplete. Retry with a smaller lesson scope."};
         const json=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,""));
-        if(!responseSchemas[data.task].safeParse(json).success || (marking && !validMarkAllocation(json,marking)))
+        const parsed=responseSchemas[data.task].safeParse(json);
+        if(!parsed.success || (marking && !validMarkAllocation(parsed.data,marking)))
           return {ok:false,code:"AI_RESPONSE_INVALID",error:"The tutor returned invalid "+data.task+" content. Retry the current step."};
-        return {ok:true,content:JSON.stringify(json)};
+        // Project validated fields only, never raw gateway metadata or unknown
+        // authority flags. Validation does not mutate learner-facing whitespace.
+        return {ok:true,content:JSON.stringify(parsed.data)};
       } catch {
         return {ok:false,code:"AI_RESPONSE_INVALID",error:"The tutor response was unreadable. Retry the current step."};
       }
