@@ -15,3 +15,5 @@ Test legacy migration, independent pending records, retake refresh, local marks 
 Remaining: cross-tab storage conflicts, storage failure reporting during hydration, archived course content recovery, scoped document/lesson operation cancellation and stronger AI schema validation.
 
 PR 62: failed history preflight now retains a frozen candidate before any attempted insert. If an earlier saved pending submission is recovered, mark that original submission first while keeping the never-inserted candidate available for download/retry or explicit discard. An attempted insert or imported candidate retains the stricter conflicting-pending rule.
+
+PR 63: grade persistence and Results presentation have independent owners. A committed grade remains in the original history even if the learner changes route or selection; only the original presentation may select Results or prefetch. A submission committed during navigation remains pending without starting a new marking request.
