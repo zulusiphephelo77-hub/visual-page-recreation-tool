@@ -840,7 +840,7 @@ function markingHarness(){
  state.tests['lesson-0']=t;
  var attempt={id:'attempt',scope:'room',k:'lesson-0',test:unsignedTest(t),answers:{a:'A',b:'  exact code',c:''}};
  var response={rows:[{key:'b',earned:2.5,feedback:'Partial credit',model:'Solution'}],strengths:[],weaknesses:[],priorities:[],worked:''};
- var requests=[],writes=[];
+ var requests=[],writes=[],originalBridgeAsk=ask;
  contextFor=async()=>({});
  ask=async(task,context)=>{requests.push(context);return response};
  finishGrade=async(a,rows,insights)=>{writes.push({rows,insights});};
@@ -886,7 +886,7 @@ test("legacy live assessments also protect deterministic scores",async()=>{
 });
 test("bridge propagates classified service failures without inventing an answer",async()=>{
  const run=load({window:{parent:{requestFolioTutor:async()=>({ok:false,code:"AI_CREDITS_EXHAUSTED",error:"Credits exhausted"})}}});
- await assert.rejects(run("ask('chat',{})"),e=>e.code==="AI_CREDITS_EXHAUSTED" && e.message==="Credits exhausted");
+ await assert.rejects(run("ask('chat',{})"),e=>e.code==="AI_CREDITS_EXHAUSTED" && e.message==="Project AI credits are exhausted. Use offline study or retry after credits are restored.");
  run("window.parent.requestFolioTutor=async()=>{throw Error('network')}");
  await assert.rejects(run("ask('chat',{})"),e=>e.code==="AI_BRIDGE_FAILED");
 });
@@ -1947,4 +1947,31 @@ test("submission saved during route navigation stays pending without starting ma
  assert.equal(run("graded.length"),0);
  assert.equal(run("failedSubmissionWrites.size"),0);
  assert.equal(run("location.hash"),"#library");
+});
+
+ // PR 65: free-form bridge errors are never shown or persisted.
+test("bridge failure codes use fixed messages and reject unknown diagnostic content",async()=>{
+ const run=load({window:{parent:{requestFolioTutor:async()=>({ok:false,code:"AI_TIMEOUT",error:"PRIVATE source and credentials"})}}});
+ await assert.rejects(run("ask('chat',{})"),e=>e.code==="AI_TIMEOUT" && e.message==="The tutor request timed out. Retry the current step.");
+ run("window.parent.requestFolioTutor=async()=>({ok:false,code:'AI_PRIVATE_IDENTIFIER',error:'PRIVATE learner answer'})");
+ await assert.rejects(run("ask('chat',{})"),e=>e.code==="AI_SERVICE_UNAVAILABLE" && !e.message.includes("PRIVATE"));
+ run("window.parent.requestFolioTutor=async()=>({ok:'true',content:JSON.stringify({answer:'unverified'})})");
+ await assert.rejects(run("ask('chat',{})"),e=>e.code==="AI_SERVICE_UNAVAILABLE");
+});
+test("bridge cooldown diagnostics only accept matching bounded live metadata",()=>{
+ const run=load();
+ run("var now=Date.now();var block={code:'AI_RATE_LIMIT',until:now+30000}");
+ assert.match(run("bridgeFailure({code:'AI_RATE_LIMIT',gatewayCooldown:block}).message"),/retry in 30 seconds/);
+ for(const expr of ["{...block,until:now+3600000}","{...block,until:now-1000}","{...block,code:'AI_CREDITS_EXHAUSTED'}","{...block,until:'future'}"]){
+   assert.doesNotMatch(run("bridgeFailure({code:'AI_RATE_LIMIT',gatewayCooldown:"+expr+"}).message"),/Gateway cooldown/);
+ }
+ assert.doesNotMatch(run("bridgeFailure({code:'AI_TIMEOUT',gatewayCooldown:block}).message"),/Gateway cooldown/);
+});
+test("initial marking retains local marks without persisting raw bridge diagnostics",async()=>{
+ const run=markingHarness();
+ run("var window={parent:{requestFolioTutor:async()=>({ok:false,code:'AI_NETWORK_FAILED',error:'PRIVATE frozen answer and server token'})}};ask=originalBridgeAsk");
+ await run("gradeAttempt(attempt)");
+ assert.equal(run("JSON.stringify(writes[0].rows.map(r=>r.earned))"),"[2,null,0]");
+ assert.match(run("writes[0].insights.priorities[0]"),/connection was interrupted/);
+ assert.doesNotMatch(run("JSON.stringify(writes[0])"),/PRIVATE/);
 });

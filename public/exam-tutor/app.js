@@ -358,6 +358,32 @@ function tutorServiceError(code,message) {
   error.code=code;
   return error;
 }
+// The bridge is a data boundary. Never display or persist its free-form
+// error string (which could contain source excerpts or upstream diagnostics).
+const tutorFailureMessages=Object.freeze({
+  AI_UNAUTHORISED:"Live AI is restricted. Sign in with an authorised account or use an offline study pack.",
+  AI_CREDENTIAL_MISSING:"The project owner needs to configure the AI credential. Offline study is still available.",
+  AI_CREDENTIAL_REJECTED:"The project AI credential was rejected. Contact the project owner.",
+  AI_CREDITS_EXHAUSTED:"Project AI credits are exhausted. Use offline study or retry after credits are restored.",
+  AI_RATE_LIMIT:"The tutor is rate limited. Retry in a minute.",
+  AI_REQUEST_INVALID:"The tutor request was invalid. Reopen the current step and retry.",
+  AI_RESPONSE_INCOMPLETE:"The tutor response was incomplete. Retry with a smaller lesson scope.",
+  AI_RESPONSE_INVALID:"The tutor returned invalid content. Retry the current step.",
+  AI_TIMEOUT:"The tutor request timed out. Retry the current step.",
+  AI_NETWORK_FAILED:"The tutor connection was interrupted. Retry the current step.",
+  AI_SERVICE_UNAVAILABLE:"The tutor service is unavailable. Please retry."
+});
+function bridgeFailure(response) {
+  const code=typeof response?.code==="string" && Object.hasOwn(tutorFailureMessages,response.code)
+    ?response.code:"AI_SERVICE_UNAVAILABLE";
+  let message=tutorFailureMessages[code];
+  const block=response?.gatewayCooldown;
+  const max=code==="AI_CREDITS_EXHAUSTED"?300000:code==="AI_RATE_LIMIT"?60000:0;
+  const remaining=Number.isSafeInteger(block?.until)?block.until-Date.now():0;
+  if(max && block?.code===code && remaining>0 && remaining<=max)
+    message+=" Gateway cooldown: retry in "+Math.ceil(remaining/1000)+" seconds.";
+  return tutorServiceError(code,message);
+}
 async function ask(task, context, image) {
   const bridge = window.parent.requestFolioTutor;
   if (typeof bridge !== "function") throw tutorServiceError("AI_BRIDGE_UNAVAILABLE",
@@ -371,8 +397,7 @@ async function ask(task, context, image) {
     "This lesson contains too much material for one request. Narrow the exam pointers and try again.");
   let r;
   try { r=await bridge({data}); } catch { throw tutorServiceError("AI_BRIDGE_FAILED","Live AI could not be reached with this account. Use an offline study pack or sign in with an authorised account and retry."); }
-  if (!r?.ok) throw tutorServiceError(typeof r?.code==="string" && /^AI_[A-Z_]+$/.test(r.code)?r.code:"AI_SERVICE_UNAVAILABLE",
-    responseText(r?.error)?r.error:"The tutor service is unavailable. Please retry.");
+  if (r?.ok!==true) throw bridgeFailure(r);
   let result;
   try {
     if (typeof r.content!=="string") invalidTutorResponse("response");
