@@ -1700,3 +1700,62 @@ test("digest processing stops at the first superseded response without caching p
  assert.equal(run("aiCalls"),1);
  assert.equal(writes,0);
 });
+
+// PR 58: final AI responses and index publication retain original request ownership.
+function finalRequestHarness(materials){
+ const run=sourceHarness(materials);
+ run("render=()=>{};save=()=>{};syncLocation=()=>{};change=()=>{};room={kind:'folder',id:'subject',name:'Subject'};state.notes='Original pointers';state.preferences=['Original preference'];sourceBundle=async()=> 'Original sources';var window={confirm:()=>true}");
+ return run;
+}
+test("roadmap generation refuses stale AI results and preserves old course progress",async()=>{
+ let writes=0;
+ const run=finalRequestHarness({add:async()=>{writes++;}});
+ run("state.plan={id:'old',lessons:[{}]};state.submitted=['lesson-0'];state.answers.old={q:'exact answer'};var finish;ask=()=>new Promise(resolve=>finish=resolve)");
+ const pending=run("createPlan(false)");
+ await Promise.resolve();await Promise.resolve();
+ run("location.hash='#other';finish({subject:'New',lessons:[{title:'One',topics:[],refs:[]}]})");
+ await pending;
+ assert.equal(writes,0);
+ assert.equal(run("state.plan.id"),"old");
+ assert.equal(run("state.submitted[0]"),"lesson-0");
+ assert.equal(run("state.answers.old.q"),"exact answer");
+ assert.equal(run("retry"),null);
+ assert.equal(run("problem"),"");
+});
+test("roadmap index commit cannot publish after original inputs or visit change",async()=>{
+ let release;const writes=[];
+ const run=finalRequestHarness({add:async index=>{writes.push(index);await new Promise(resolve=>{release=resolve;});}});
+ run("state.plan={id:'old',lessons:[{}]};state.results={'lesson-0':{earned:2}};ask=async()=>({subject:'New',lessons:[{title:'One',topics:[],refs:[]}]})");
+ const pending=run("createPlan(false)");
+ for(let i=0;i<12&&!release;i++)await Promise.resolve();
+ assert.equal(typeof release,"function");
+ run("state.notes='New pointers'");
+ release();await pending;
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].digest,"Original sources");
+ assert.equal(run("state.plan.id"),"old");
+ assert.equal(run("state.results['lesson-0'].earned"),2);
+ assert.equal(run("state.notes"),"New pointers");
+ assert.equal(run("retry"),null);
+});
+test("chat response preserves a changed draft and same-scope retry never duplicates the original message",async()=>{
+ const run=finalRequestHarness({});
+ run("state.chatDraft='Original question';var finish;ask=()=>new Promise(resolve=>finish=resolve)");
+ const pending=run("sendChat()");
+ await Promise.resolve();await Promise.resolve();
+ run("state.chatDraft='New question';finish({answer:'Old reply'})");
+ await pending;
+ assert.equal(run("state.chatDraft"),"New question");
+ assert.equal(run("state.chats.length"),1);
+ assert.equal(run("state.chats[0].text"),"Original question");
+ assert.equal(run("retry"),null);
+ run("ask=async()=>{throw Error('Temporary failure')}");
+ await run("sendChat()");
+ assert.match(run("problem"),/Temporary failure/);
+ assert.equal(run("state.chats.length"),2);
+ run("ask=async()=>({answer:'New reply'})");
+ await run("retry()");
+ assert.equal(run("state.chats.length"),3);
+ assert.equal(run("state.chats[2].text"),"New reply");
+ assert.equal(run("state.chatDraft"),"");
+});

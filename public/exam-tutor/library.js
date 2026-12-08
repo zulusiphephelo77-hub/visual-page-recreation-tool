@@ -529,6 +529,23 @@ function sourceRequest() {
     return result;
   },progress:text=>{check();progress(text);}};
 }
+// Roadmap and chat add their own immutable input selection to the source guard.
+function ownedSourceRequest(inputMatches) {
+  const source=sourceRequest();
+  const owns=()=>{
+    try {source.check();return inputMatches();}
+    catch {return false;}
+  };
+  const check=()=>{
+    if (!owns()) throw Error("The original request changed. Start the current operation again.");
+  };
+  return {...source,owns,check,ask:async(...args)=>{
+    check();
+    const result=await source.ask(...args);
+    check();
+    return result;
+  },progress:text=>{check();source.progress(text);}};
+}
 function sourceCacheBaseline(record) {
   return JSON.stringify([record?.id,record?.units,record?.digest,record?.blob?.size,record?.blob?.type]);
 }
@@ -864,6 +881,7 @@ function renderChat() {
     readerPanel() + '</div>';
 }
 async function sendChat() {
+  if (busy) return;
   const value = state.chatDraft || "";
   if (!value.trim()) return;
   const thread = state.chats.slice(-8).map(c => ({
@@ -872,13 +890,16 @@ async function sendChat() {
   }));
   const last = state.chats.at(-1);
   const msg = last?.who === "You" && last.text === value ? last.id : uid();
+  const request=ownedSourceRequest(()=>state.chatDraft===value);
   return run("Reading your question…", async () => {
+    request.check();
     message("You", value, msg);
     const sources = room.kind === "pack" ? state.plan.lessons.map(l => l.title + "\n" + (l.sections || [])
         .map(s => [s.text, s.code].filter(Boolean).join("\n")).join("\n")).join("\n").slice(0, 72000) :
-      await sourceBundle();
+      await sourceBundle(request);
+    request.check();
     if (!sources) throw Error("Add at least one document to this folder first.");
-    const r = await ask("chat", {
+    const r = await request.ask("chat", {
       question: value,
       conversation: thread,
       sources,
@@ -889,7 +910,7 @@ async function sendChat() {
     message("Tutor", r.answer, msg + "-reply");
     state.chatDraft = "";
     save();
-  });
+  },{operationGuard:request.owns});
 }
 
 function render() {
