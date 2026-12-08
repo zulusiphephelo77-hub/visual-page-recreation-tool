@@ -1123,10 +1123,9 @@ async function registerPackImport(item,owner) {
       throw error;
     }
   } catch(error) {
-    if (catalog===owner && !catalogRestoreError &&
-        !owner.packs.some(p=>p.id===id) && !owner.folders.some(f=>f.id===id)) {
+    if (canRollbackImport(owner,"pack",id)) {
       try {
-        await Materials.remove(key);
+        await Materials.remove(key,()=>guardImportRollback(owner,"pack",id));
         item.stored=false;
       } catch(cleanupError) {
         throw Error("Could not register the study pack; rollback also failed. Retry to register the same stored pack. "+
