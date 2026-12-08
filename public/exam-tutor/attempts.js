@@ -119,6 +119,7 @@ function preserveMarkedRows(previous, rows) {
   const prior=new Map((previous?.rows||[]).filter(r=>r.earned!==null && Number.isFinite(r.earned)).map(r=>[r.key,r]));
   return rows.map(r=>prior.get(r.key)||r);
 }
+let historyStatus="idle";
 function hydrateDrafts({preserveHistory=false}={}) {
   const generation=++hydrationGeneration;
   const scope=sessionKey, workspace=state;
@@ -130,7 +131,9 @@ function hydrateDrafts({preserveHistory=false}={}) {
   // A recovery retry must not restore older storage values over an edited draft.
   if (!preserveHistory) for (const t of Object.values(state.tests)) restoreDraft(t);
   historyOwner={scope,workspace};
-  if (!scope) {historyLoad=null;return Promise.resolve(false);}
+  if (!scope) {historyLoad=null;historyStatus="idle";updateSaved();return Promise.resolve(false);}
+  historyStatus="loading";
+  updateSaved();
   historyLoad=(async()=>Materials.attemptKeys(scope))().then(async keys => {
     const list = await Promise.all(keys.map(k => Materials.get(k)));
     if (list.some((a,i)=>!a || a.id!==keys[i])) throw Error("A saved submission could not be recovered.");
@@ -142,6 +145,8 @@ function hydrateDrafts({preserveHistory=false}={}) {
       attemptRows=mergeAttemptHistory(attemptRows,items);
       reconcilePending(state,attemptRows);
       refreshLatestMarkedResults(state,attemptRows);
+      historyStatus="ready";
+      updateSaved();
       if (tab === "results" || (!busy && (["overview","roadmap","mock-exams"].includes(tab) ||
           (tab==="teach" && state.view==="roadmap")))) render();
       return true;
@@ -150,6 +155,8 @@ function hydrateDrafts({preserveHistory=false}={}) {
   }).catch(e => {
     if (scope===sessionKey && workspace===state && generation===hydrationGeneration) {
       historyLoad=null;
+      historyStatus="failed";
+      updateSaved();
       report(e);
     }
     return false;

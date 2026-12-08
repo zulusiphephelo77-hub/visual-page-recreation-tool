@@ -48,6 +48,10 @@ const fresh = () => ({
 });
 let state = fresh(),
   storageOK = true;
+let catalogChecked=false;
+// Retain failed workspace writes separately from per-answer draft failures.
+// Each entry owns a detached snapshot; returning to a room creates a new visit.
+const failedWorkspaceWrites=new Map();
 // Only the active failed restoration owns this write guard.
 let workspaceRestoreError = null;
 let catalogRestoreError = null;
@@ -80,22 +84,39 @@ function save() {
     updateSaved();
     return;
   }
+  if (!sessionKey) {
+    storageOK=true;
+    updateSaved();
+    return;
+  }
+  const snapshot={...state,answers:undefined,files:undefined};
   try {
-    if (sessionKey) localStorage.setItem(sessionKey, JSON.stringify({...state, answers: undefined, files: undefined}));
-    storageOK = true;
+    localStorage.setItem(sessionKey,JSON.stringify(snapshot));
+    failedWorkspaceWrites.delete(sessionKey);
+    storageOK=true;
   } catch {
-    storageOK = false;
+    failedWorkspaceWrites.set(sessionKey,structuredClone(snapshot));
+    storageOK=false;
   }
   updateSaved();
 }
-
+function savedStatus() {
+  if (workspaceRecoveryActive() || catalogRestoreError!==null)
+    return {text:"Restore failed · original protected",ok:false};
+  if (!storageOK || failedWorkspaceWrites.size || hasDraftFailures())
+    return {text:"Save failed · back up answers",ok:false};
+  if (historyOwner?.workspace===state && historyOwner.scope===sessionKey && historyStatus==="failed")
+    return {text:"Submission history unavailable",ok:false};
+  if (!catalogChecked || (historyOwner?.workspace===state && historyOwner.scope===sessionKey && historyStatus==="loading"))
+    return {text:"Checking local storage…",ok:false};
+  return {text:navigator.onLine?"Saved on this device":"Offline · saved on this device",ok:true};
+}
 function updateSaved() {
-  const node = $("#saved");
-  if (node) {
-    const recovery=workspaceRecoveryActive() || catalogRestoreError!==null;
-    const ok=!recovery && storageOK && !hasDraftFailures();
-    node.textContent = recovery ? "Restore failed · original protected" : ok ? (navigator.onLine ? "Saved on this device" : "Offline · saved on this device") : "Save failed · back up answers";
-    node.parentElement.classList.toggle("warn", !ok);
+  const node=$("#saved");
+  if(node) {
+    const status=savedStatus();
+    node.textContent=status.text;
+    node.parentElement.classList.toggle("warn",!status.ok);
   }
 }
 

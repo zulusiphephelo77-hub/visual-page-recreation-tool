@@ -54,6 +54,49 @@ try{
  await click('[data-library="home"]');await room("sds600");await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');assert.equal(await input().first().inputValue(),"Legacy draft");
  await click('[data-library="home"]');await room("sds600-v2");await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');
  });
+ await step("Browser quota failure preserves drafts and workspace metadata across rooms",async()=>{
+  const keys=await page.evaluate(()=>{
+    const t=currentTest(),first=document.querySelector('textarea[data-key]');
+    const key=draftPrefix(t)+first.dataset.key;
+    const scope=sessionKey;
+    const originalSet=Storage.prototype.setItem;
+    window.quotaTest={key,scope,originalSet,blocked:new Set([key,scope]),notes:state.notes};
+    Storage.prototype.setItem=function(k,v){
+      if(window.quotaTest.blocked.has(k))throw new DOMException("Injected quota failure","QuotaExceededError");
+      return originalSet.call(this,k,v);
+    };
+    return {key,scope};
+  });
+  const unsaved="  quota-protected answer\n    exact indentation\n";
+  await input().first().fill(unsaved);
+  await input().nth(1).fill("Second answer");
+  assert.match(await page.locator("#saved").innerText(),/Save failed/);
+  await page.evaluate(()=>{state.notes="Unsaved workspace metadata";save();});
+  const prior=await page.evaluate(k=>JSON.parse(localStorage.getItem(k)).notes,keys.scope);
+  assert.notEqual(prior,"Unsaved workspace metadata");
+  const downloaded=JSON.parse(await download('[data-library="download-draft"]'));
+  assert.ok(Object.values(downloaded.answers).includes(unsaved));
+  await click('[data-library="home"]');await room("sds600");
+  await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');
+  await input().first().fill("Legacy draft");
+  assert.match(await page.locator("#saved").innerText(),/Save failed/);
+  await click('[data-library="home"]');await room("sds600-v2");
+  await click('[data-library="tab"][data-id="assessments"]');await visible('textarea[data-key]');
+  assert.equal(await input().first().inputValue(),unsaved);
+  assert.equal(await page.evaluate(()=>state.notes),"Unsaved workspace metadata");
+  assert.match(await page.locator("#saved").innerText(),/Save failed/);
+  await page.evaluate(()=>{Storage.prototype.setItem=window.quotaTest.originalSet;save();});
+  assert.match(await page.locator("#saved").innerText(),/Save failed/);
+  await input().first().fill(unsaved+"recovered");
+  await input().first().fill(unsaved);
+  await page.waitForFunction(()=>/saved on this device/i.test(document.querySelector("#saved").textContent));
+  await page.reload();await visible('textarea[data-key]');
+  assert.equal(await input().first().inputValue(),unsaved);
+  assert.equal(await page.evaluate(()=>state.notes),"Unsaved workspace metadata");
+  // Restore the earlier fixture for the existing backup and submission checks.
+  await input().first().fill(original);
+  await page.evaluate(n=>{state.notes=n;save();},prior);
+ });
  let backup, frozen;
  await step("Download backup, restore exact content, clipboard fallback",async()=>{
  backup=await download('[data-library="download-draft"]');const parsed=JSON.parse(backup);assert.ok(Object.values(parsed.answers).includes(original));
