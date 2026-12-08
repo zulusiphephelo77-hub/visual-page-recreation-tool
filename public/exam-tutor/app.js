@@ -194,6 +194,74 @@ function progress(t) {
   const p = $("#activity");
   if (p) p.textContent = t;
 }
+const responseRecord=v=>v!==null && typeof v==="object" && !Array.isArray(v);
+const responseText=v=>typeof v==="string" && Boolean(v.trim());
+const responseStrings=v=>Array.isArray(v) && v.every(x=>typeof x==="string");
+function invalidTutorResponse(field) {
+  const error=Error("The tutor returned invalid "+field+". Retry the current step.");
+  error.code="AI_RESPONSE_INVALID";
+  throw error;
+}
+function validateRoadmap(raw) {
+  if (!responseRecord(raw) || !responseText(raw.subject) ||
+      (raw.format!==undefined && typeof raw.format!=="string") || !Array.isArray(raw.lessons))
+    invalidTutorResponse("roadmap");
+  const lessons=raw.lessons.map(l=>{
+    if (!responseRecord(l) || !responseText(l.title) || !responseStrings(l.topics) ||
+        !responseStrings(l.refs) || (l.chapter!==undefined && typeof l.chapter!=="string") ||
+        (l.difficulty!==undefined && typeof l.difficulty!=="string")) invalidTutorResponse("roadmap lesson");
+    return {title:l.title,topics:l.topics,refs:l.refs,chapter:l.chapter||"",difficulty:l.difficulty||""};
+  });
+  // AI may describe content, not set workspace flags, identities or stored results.
+  return {subject:raw.subject,format:raw.format||"",lessons};
+}
+function validateTeachingResponse(raw) {
+  if (!responseRecord(raw) || !Array.isArray(raw.sections) || !raw.sections.length)
+    invalidTutorResponse("teaching sections");
+  return {sections:raw.sections.map(s=>{
+    if (!responseRecord(s) || !responseText(s.title) || !responseText(s.text))
+      invalidTutorResponse("teaching section");
+    const out={title:s.title,text:s.text};
+    for (const field of ["code","math"]) if (s[field]!==undefined) {
+      if (typeof s[field]!=="string") invalidTutorResponse("teaching "+field);
+      out[field]=s[field];
+    }
+    if (s.table!==undefined) {
+      if (!Array.isArray(s.table) || !s.table.length || !Array.isArray(s.table[0]) || !s.table[0].length ||
+          s.table.some(row=>!Array.isArray(row) || row.length!==s.table[0].length ||
+            row.some(cell=>typeof cell!=="string" && !Number.isFinite(cell))))
+        invalidTutorResponse("teaching table");
+      out.table=s.table;
+    }
+    if (s.explorer!==undefined) {
+      const e=s.explorer;
+      if (!responseRecord(e) || !responseText(e.title) || !Array.isArray(e.steps) || !e.steps.length ||
+          e.steps.some(step=>!responseRecord(step) || !responseText(step.label) || !responseText(step.detail)))
+        invalidTutorResponse("interactive example");
+      out.explorer={title:e.title,steps:e.steps.map(step=>({label:step.label,detail:step.detail}))};
+    }
+    return out;
+  })};
+}
+function validateTutorResponse(task,raw) {
+  if (!responseRecord(raw)) invalidTutorResponse("response");
+  switch(task) {
+    case "chat":
+    case "transcribe":
+    case "digest": {
+      const field=task==="chat"?"answer":"text";
+      if (!responseText(raw[field])) invalidTutorResponse(task+" text");
+      return {[field]:raw[field]};
+    }
+    case "roadmap": return validateRoadmap(raw);
+    case "lesson": return validateTeachingResponse(raw);
+    case "test":
+    case "mock": return validateGeneratedAssessment(raw);
+    // Context-dependent score validation remains at the marking boundary.
+    case "mark": return raw;
+    default: invalidTutorResponse("task");
+  }
+}
 async function ask(task, context, image) {
   const bridge = window.parent.requestFolioTutor;
   if (typeof bridge !== "function") throw Error(
@@ -209,11 +277,12 @@ async function ask(task, context, image) {
   let r;
   try { r=await bridge({data}); } catch { throw Error("Live AI could not be reached with this account. Use an offline study pack or sign in with an authorised account and retry."); }
   if (!r?.ok) throw Error(r?.error || "The tutor service is unavailable. Please retry.");
-  const result = JSON.parse(r.content);
-  if (!result || typeof result !== "object") throw Error("The tutor returned an incomplete response.");
-  if (["transcribe", "digest"].includes(task) && !String(result.text || "").trim()) throw Error(
-    "The tutor could not read the source. Try a clearer copy.");
-  return result;
+  let result;
+  try {
+    if (typeof r.content!=="string") invalidTutorResponse("response");
+    result=JSON.parse(r.content);
+  } catch { invalidTutorResponse("response JSON"); }
+  return validateTutorResponse(task,result);
 }
 const navs = [
   ["materials", "Course scope", "files"],
@@ -444,7 +513,7 @@ async function createPlan(sample) {
         preferences: state.preferences||answersFor("setup")
       });
       await installPlan({
-        ...plan,
+        ...validateRoadmap(plan),
         id: uid(),
         scope: state.notes
       }, sources);
@@ -497,43 +566,54 @@ function validateTrainingPart(p) {
   }
   return p;
 }
-function normalizeTest(raw, id, title) {
-  if (!raw || !Array.isArray(raw.questions) || !raw.questions.length) throw Error(
-    "The tutor returned an empty assessment. Retry generation.");
-
-  function part(p) {
-    if (!p || typeof p.prompt !== "string" || !p.prompt.trim() || !Number.isSafeInteger(p.marks) || p.marks < 1)
-      throw Error("A question was missing a prompt or valid marks. Retry generation.");
-    if (["single", "multi"].includes(p.type) && (!Array.isArray(p.options) || list(p.options).length < 2 || new Set(
-        p.options).size !== p.options.length)) throw Error(
-      "A choice question was missing options. Retry generation.");
-    return validateTrainingPart(p);
-  }
-  const questions = raw.questions.map((q, i) => {
-    if (!q || typeof q.prompt !== "string") throw Error("A question was incomplete. Retry generation.");
-    const clean = {
-      ...q,
-      id: "q" + (i + 1),
-      origin: q.origin === "Original exam question" && q.source ? "Original exam question" :
-        "Tutor-created practice"
-    };
-    if (q.parts) {
-      if (!Array.isArray(q.parts) || !q.parts.length) throw Error(
-      "A subquestion is missing. Retry generation.");
-      clean.parts = q.parts.map((p, j) => ({
-        ...part(p),
-        id: "p" + (j + 1)
-      }));
-    } else part(clean);
+function validateGeneratedAssessment(raw) {
+  if (!responseRecord(raw) || !Array.isArray(raw.questions) || !raw.questions.length ||
+      (raw.title!==undefined && !responseText(raw.title))) invalidTutorResponse("assessment");
+  let allocation=0;
+  function metadata(q) {
+    if (!responseRecord(q) || !responseText(q.prompt)) invalidTutorResponse("question prompt");
+    const clean={prompt:q.prompt};
+    for(const field of ["topic","source","model","rubric"]) if(q[field]!==undefined) {
+      if(typeof q[field]!=="string") invalidTutorResponse("question "+field);
+      clean[field]=q[field];
+    }
     return clean;
+  }
+  function part(p) {
+    const clean=metadata(p);
+    if (p.parts!==undefined || !Number.isSafeInteger(p.marks) || p.marks<1)
+      invalidTutorResponse("question marks or nesting");
+    validateTrainingPart(p);
+    allocation+=p.marks;
+    if (!Number.isSafeInteger(allocation)) invalidTutorResponse("assessment allocation");
+    clean.type=p.type;clean.marks=p.marks;
+    if (p.type==="single" || p.type==="multi") {
+      clean.options=p.options.slice();
+      clean.correct=Array.isArray(p.correct)?p.correct.slice():p.correct;
+    } else {
+      if(p.options!==undefined) invalidTutorResponse("practical question options");
+      if(p.correct!==undefined) {
+        if(p.type!=="calculation" || !Number.isFinite(p.correct))
+          invalidTutorResponse("practical answer key");
+        clean.correct=p.correct;
+      }
+    }
+    return clean;
+  }
+  const questions=raw.questions.map((q,i)=>{
+    const clean=metadata(q);
+    const origin=q.origin==="Original exam question" && responseText(q.source)?"Original exam question":"Tutor-created practice";
+    if(q.parts!==undefined) {
+      if(!Array.isArray(q.parts) || !q.parts.length) invalidTutorResponse("subquestions");
+      return {...clean,id:"q"+(i+1),origin,parts:q.parts.map((p,j)=>({...part(p),id:"p"+(j+1)}))};
+    }
+    return {...part(q),id:"q"+(i+1),origin};
   });
-  return {
-    id,
-    title,
-    subject: state.plan.subject,
-    training: true,
-    questions
-  };
+  return {title:raw.title,questions};
+}
+function normalizeTest(raw,id,title) {
+  const valid=validateGeneratedAssessment(raw);
+  return {id,title,subject:state.plan.subject,training:true,questions:valid.questions};
 }
 // Preparation requests are owned by an exact workspace visit and course object.
 function studyRequest(index,mockIndex=state.mockIndex||0) {
@@ -591,7 +671,7 @@ async function ensureLesson(i,request=studyRequest(i)) {
     if (!r.course.offline && !r.course.sample) {
       const context=await contextFor(i);
       requireStudyOwner(r);
-      payload=await ask("lesson",{...context,lesson:info});
+      payload=validateTeachingResponse(await ask("lesson",{...context,lesson:info}));
     }
     requireStudyOwner(r);
     if (!Array.isArray(payload?.sections)||!payload.sections.length||payload.sections.some(s=>typeof s?.title!=="string"||typeof s.text!=="string"))
