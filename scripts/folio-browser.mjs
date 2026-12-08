@@ -456,6 +456,17 @@ try{
   });
   assert.deepEqual(result,{rejected:true,absent:true,duplicate:true,preserved:true});
  });
+ await step("Deferred built-in packs retain room identities and assessment allocations",async()=>{
+  const result=await page.evaluate(()=>{
+    const names=Object.keys(SDS600Modes.packs);
+    const packs=names.map(name=>SDS600Modes.packs[name]);
+    const training=getSDS600Training();
+    return {names,counts:packs.map(p=>p.lessons.length),trainingCount:training.lessons.length,
+      mocks:training.mocks.map(m=>total(m)),stable:training===getSDS600Training(),
+      distinct:packs.every(p=>p!==SDS600Expanded&&p!==training)};
+  });
+  assert.deepEqual(result,{names:["mcq","math","python"],counts:[14,14,14],trainingCount:14,mocks:[100,100],stable:true,distinct:true});
+ });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
 finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests},null,2));await browser.close();}

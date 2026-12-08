@@ -190,7 +190,7 @@ function syncLocation(options={}) {
   let selection = null;
   if (kind === "doc") selection = catalog.files.find(f => f.id === id);
   if (kind === "folder") selection = catalog.folders.find(f => f.id === id);
-  if (kind === "pack") selection = catalog.packs.find(f => f.id === id) || (Object.hasOwn(SDS600Modes.packs,id?.replace(/^sds600-mode-/,"")) && id.startsWith("sds600-mode-") ? {id,name:SDS600Modes.packs[id.slice(12)].subject} : id === "sds600-training" ? {id,name:SDS600Training.subject} : id === "sds600-v2" ? { id, name: "SDS600 · Exam revision v2" } : id === "sds600" ? {
+  if (kind === "pack") selection = catalog.packs.find(f => f.id === id) || (Object.hasOwn(SDS600Modes.labels,id?.replace(/^sds600-mode-/,"")) && id.startsWith("sds600-mode-") ? {id,name:"SDS600 · "+SDS600Modes.labels[id.slice(12)]} : id === "sds600-training" ? {id,name:"SDS600 · Statistics for Data Science"} : id === "sds600-v2" ? { id, name: "SDS600 · Exam revision v2" } : id === "sds600" ? {
     id,
     name: "SDS600 · Statistics for Data Science"
   } : id === "regression" ? {
@@ -236,7 +236,7 @@ function syncLocation(options={}) {
     }
     if (state.view === "check") state.view = "materials";
     if (kind === "pack" && id === "sds600") pack = SDS600Pack;
-    if (kind === "pack" && id === "sds600-training") pack = SDS600Training;
+    if (kind === "pack" && id === "sds600-training") pack = getSDS600Training();
     if (kind === "pack" && id === "sds600-v2") pack = SDS600Expanded;
     if (kind === "pack" && id?.startsWith("sds600-mode-")) pack = SDS600Modes.packs[id.slice(12)];
     if (kind === "pack" && id === "regression") pack = {

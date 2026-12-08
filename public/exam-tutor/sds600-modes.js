@@ -720,12 +720,25 @@ const bank=[
 ];
 const labels={mcq:"MCQ quick revision",math:"Mathematics calculations",python:"Python programming"};
 const choices=bank.map((qs,i)=>qs.map(([prompt,correct,...rest],j)=>{const model=rest.pop();const options=[correct,...rest];const shift=(i+j)%options.length;return {id:"mcq-v1-"+(j+1),prompt,correct,options:options.slice(shift).concat(options.slice(0,shift)),model,marks:1,type:"single",topic:SDS600Expanded.lessons[i].title};}));
-const packs={};for(const mode of Object.keys(labels)){const p=structuredClone(SDS600Expanded);p.subject="SDS600 · "+labels[mode];p.format="Independent versioned practice mode. Your original v2 assessment drafts and attempts stay in the original room. All bundled questions work offline.";p.lessons.forEach((l,i)=>{l.questions=mode==="mcq"?choices[i]:l.questions.filter(q=>mode==="python"?q.type==="programming":q.type!=="programming");if(mode==="python"&&!l.questions.length)l.questions=[{id:"python-v1",prompt:"Write NumPy code to store parcel masses [2,4,6], print their shape and mean, and explain why the mean of parcel IDs is not meaningful.",marks:6,type:"programming",model:"import numpy as np\\nx=np.array([2,4,6]); print(x.shape,x.mean()) # (3,) 4.0. 2 array, 1 shape, 1 mean, 2 label reasoning."}];});p.mocks=mode==="mcq"?[{id:"mcq-v1-review",title:"Comprehensive MCQ revision",questions:choices.flatMap((qs,i)=>qs.map(q=>({...q,id:"l"+i+"-"+q.id})))}]:[p.mocks[mode==="math"?0:1]];packs[mode]=p;}return {packs,labels,choices};})();
+// Register names at startup, but construct complete course copies only on access.
+// Enumerable getters retain the existing packs lookup and iteration contract.
+const packs={};
+for(const mode of Object.keys(labels)){
+ let cached;
+ Object.defineProperty(packs,mode,{enumerable:true,get(){
+  if(cached)return cached;
+  const p=structuredClone(SDS600Expanded);p.subject="SDS600 · "+labels[mode];p.format="Independent versioned practice mode. Your original v2 assessment drafts and attempts stay in the original room. All bundled questions work offline.";p.lessons.forEach((l,i)=>{l.questions=mode==="mcq"?choices[i]:l.questions.filter(q=>mode==="python"?q.type==="programming":q.type!=="programming");if(mode==="python"&&!l.questions.length)l.questions=[{id:"python-v1",prompt:"Write NumPy code to store parcel masses [2,4,6], print their shape and mean, and explain why the mean of parcel IDs is not meaningful.",marks:6,type:"programming",model:"import numpy as np\\nx=np.array([2,4,6]); print(x.shape,x.mean()) # (3,) 4.0. 2 array, 1 shape, 1 mean, 2 label reasoning."}];});p.mocks=mode==="mcq"?[{id:"mcq-v1-review",title:"Comprehensive MCQ revision",questions:choices.flatMap((qs,i)=>qs.map(q=>({...q,id:"l"+i+"-"+q.id})))}]:[p.mocks[mode==="math"?0:1]];cached=p;
+  return cached;
+ }});
+}
+return {packs,labels,choices};})();
 
 
 // New training version: keep earlier rooms and assessment identities untouched.
 // All conceptual work is single-choice; written fields are strictly practical.
-const SDS600Training=(()=>{
+let sds600TrainingCache;
+function getSDS600Training(){
+ if(sds600TrainingCache)return sds600TrainingCache;
  const p=structuredClone(SDS600Expanded);
  p.subject="SDS600 · Statistics for Data Science";
  p.format="Your statistics study folder: 14 lessons, locally marked theory MCQs, written calculations and practical Python. Two full-format exam simulations are separate from training. Earlier attempts remain in the archive.";
@@ -768,5 +781,6 @@ const SDS600Training=(()=>{
   l.questions=[...structuredClone(SDS600Modes.choices[i]),...added,...practical[i].flatMap((q,j)=>q?[{id:"practical-v1-"+j,type:j?"programming":"calculation",prompt:q[0],model:q[1],marks:j?6:8,topic:l.title}]:[])];
  });
  p.mocks.forEach(m=>{m.title="Full-format simulation · "+m.title;});
- return p;
-})();
+ sds600TrainingCache=p;
+ return sds600TrainingCache;
+}

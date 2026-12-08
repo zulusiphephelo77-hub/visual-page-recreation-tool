@@ -99,13 +99,13 @@ test("all practice packs validate and all MCQ keys score correctly",()=>{
 
 test("new SDS600 training validates every theory choice and preserves older rooms",()=>{
  const run=load();
- assert.equal(run("schemaPack(SDS600Training).lessons.length"),14);
- assert.equal(run("SDS600Training.lessons.every(l=>leaves(l).every(p=>validateTrainingPart(p)))"),true);
- assert.equal(run("SDS600Training.lessons.flatMap(l=>leaves(l)).filter(p=>p.type==='single').length"),114);
- assert.equal(run("SDS600Training.mocks.every(m=>total(m)===100)"),true);
+ assert.equal(run("schemaPack(getSDS600Training()).lessons.length"),14);
+ assert.equal(run("getSDS600Training().lessons.every(l=>leaves(l).every(p=>validateTrainingPart(p)))"),true);
+ assert.equal(run("getSDS600Training().lessons.flatMap(l=>leaves(l)).filter(p=>p.type==='single').length"),114);
+ assert.equal(run("getSDS600Training().mocks.every(m=>total(m)===100)"),true);
  assert.equal(run("SDS600Expanded.lessons[0].id"),"v2-sds-1");
- assert.equal(run("SDS600Training.lessons.every(l=>leaves(l).filter(p=>p.type==='single').every(p=>offlineScore(l,{answers:{[p.key]:p.correct}}).find(r=>r.key===p.key).earned===p.marks))"),true);
- assert.equal(run("SDS600Training.lessons.every(l=>leaves(l).filter(p=>p.type==='single').every(p=>{const wrong=p.options.find(v=>v!==p.correct);const r=offlineScore(l,{answers:{[p.key]:wrong}}).find(r=>r.key===p.key);return r.earned===0 && r.feedback.includes(p.correct)}))"),true);
+ assert.equal(run("getSDS600Training().lessons.every(l=>leaves(l).filter(p=>p.type==='single').every(p=>offlineScore(l,{answers:{[p.key]:p.correct}}).find(r=>r.key===p.key).earned===p.marks))"),true);
+ assert.equal(run("getSDS600Training().lessons.every(l=>leaves(l).filter(p=>p.type==='single').every(p=>{const wrong=p.options.find(v=>v!==p.correct);const r=offlineScore(l,{answers:{[p.key]:wrong}}).find(r=>r.key===p.key);return r.earned===0 && r.feedback.includes(p.correct)}))"),true);
 });
 test("new generated theory must have four options, validated keys and explanations",()=>{
  const run=load();
@@ -1133,5 +1133,29 @@ test("recovered assessment keys accept lesson and mock identifiers without accep
  }
  for(const key of ["lesson-d","lesson-","mock-other","mock-","lesson-0x",null,["lesson-0"]]){
   assert.throws(()=>run("validateRecoveredAttempt({...a,k:"+JSON.stringify(key)+"},a.id,a.scope)"),/saved submission is invalid/);
+ }
+});
+
+test("built-in practice packs are deferred until first use and retain full original content",()=>{
+ let clones=0;
+ const run=load({structuredClone:value=>{
+   if(value?.lessons&&value?.mocks)clones++;
+   return structuredClone(value);
+ }});
+ assert.equal(clones,1,"only v1 to v2 clone at startup");
+ assert.equal(run("Object.keys(SDS600Modes.packs).join(',')"),"mcq,math,python");
+ assert.equal(clones,1,"enumeration must not build packs");
+ // Golden fingerprints measured from main dd05f9c before lazy initialization.
+ // Hash and length cover every serialized field, including exact answer keys.
+ const expected={mcq:[79794,"ec86b628"],math:[49246,"4c8e1f35"],python:[44071,"565ede90"],training:[86538,"a6bf49e5"]};
+ for(const [i,name] of Object.keys(expected).entries()){
+   const expression=name==="training"?"getSDS600Training()":"SDS600Modes.packs["+JSON.stringify(name)+"]";
+   const value=run("JSON.stringify("+expression+")");
+   let hash=2166136261;
+   for(let j=0;j<value.length;j++)hash=Math.imul(hash^value.charCodeAt(j),16777619)>>>0;
+   assert.deepEqual([value.length,hash.toString(16)],expected[name],name+" content changed");
+   assert.equal(clones,2+i,name+" should build once");
+   assert.equal(run(expression+" === "+expression),true);
+   assert.equal(clones,2+i,"repeat lookup must reuse the pack");
  }
 });
