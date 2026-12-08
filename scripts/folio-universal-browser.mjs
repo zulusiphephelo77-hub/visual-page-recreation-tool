@@ -1,0 +1,165 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { subjects } from "./folio-universal-fixtures.mjs";
+
+const report=resolve("folio-browser-report");
+await mkdir(report,{recursive:true});
+const url=pathToFileURL(resolve("folio-release/Folio_SDS600_Offline.html")).href;
+const browser=await chromium.launch({headless:true});
+const context=await browser.newContext({offline:true,acceptDownloads:true,viewport:{width:1280,height:900}});
+const requests=[],errors=[],results=[],completed=[];
+await context.route(/^https?:/,r=>{requests.push(r.request().url());return r.abort();});
+const page=await context.newPage();
+page.on("pageerror",e=>errors.push(e.message));
+page.on("dialog",d=>d.accept());
+const click=sel=>page.locator(sel).first().click();
+const visible=sel=>page.locator(sel).first().waitFor({state:"visible"});
+const idle=()=>page.waitForFunction(()=>!busy);
+const tab=async name=>{
+ await click('.room-tabs [data-id="'+name+'"]');
+ await page.waitForFunction(name=>document.body.dataset.surface===name,name);
+};
+const home=async()=>{
+ await click('[data-library="home"]');
+ await page.waitForFunction(()=>document.body.dataset.surface==="library"&&location.hash==="");
+};
+const download=async sel=>{
+ const [d]=await Promise.all([page.waitForEvent("download"),click(sel)]);
+ return JSON.parse(await readFile(await d.path(),"utf8"));
+};
+async function installMock(fixture){
+ await page.evaluate(f=>{
+  window.fixtureCalls=[];
+  window.failFirstMark=Boolean(f.code);
+  window.requestFolioTutor=async ({data})=>{
+   const ctx=JSON.parse(data.context);
+   window.fixtureCalls.push({task:data.task,context:ctx});
+   // Verify the application actually supplied the uploaded source; never
+   // return fixture content when another subject's data was sent.
+   if(typeof ctx.sources!=="string"||!ctx.sources.includes(f.marker))
+     return {ok:false,code:"AI_RESPONSE_INVALID",error:"Fixture source missing"};
+   let payload;
+   if(data.task==="chat")payload={answer:"From "+f.file+": "+f.text};
+   else if(data.task==="roadmap")payload={subject:f.name,format:"Fixture training",lessons:[{title:f.topic,chapter:"Foundations",difficulty:"Easy",topics:[f.topic],refs:[f.file]}]};
+   else if(data.task==="lesson")payload={sections:[{title:"Concept",text:f.text},{title:"Worked example",text:f.questions[0].model,table:[["Source","Topic"],[f.file,f.topic]],explorer:{title:"Review",steps:[{label:"Read",detail:f.text},{label:"Apply",detail:f.questions[0].model}]}},...(f.code?[{title:"Code example",text:"Push then pop.",code:f.questions[1].model}]:[])]};
+   else if(data.task==="test"||data.task==="mock")payload={title:f.topic+" assessment",questions:f.questions};
+   else if(data.task==="mark"){
+    if(window.failFirstMark){window.failFirstMark=false;return {ok:false,code:"AI_SERVICE_UNAVAILABLE",error:"Injected marking failure"};}
+    if(ctx.questions.length!==1||ctx.questions[0].type!=="programming"||ctx.answers[ctx.questions[0].key]!==f.code)
+      return {ok:false,code:"AI_RESPONSE_INVALID",error:"Wrong pending answer"};
+    payload={rows:[{key:ctx.questions[0].key,earned:2,feedback:"Push is present; remove the item as well.",model:f.questions[1].model}],strengths:["Correct stack rule"],weaknesses:["Missing pop"],priorities:["Practise pop"],worked:"stack.pop()"};
+   }else return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected fixture task"};
+   return {ok:true,content:JSON.stringify(payload)};
+  };
+ },fixture);
+}
+try{
+ await page.goto(url);
+ await visible('[data-library="newfolder"]');
+ for(const f of subjects){
+  try{
+   await installMock(f);
+   await click('[data-library="newfolder"]');
+   await visible("#folder-name");
+   await page.locator("#folder-name").fill(f.name);
+   await click("#folder-form button");
+   await page.getByRole("heading",{name:f.name,exact:true}).first().waitFor();
+   const id=new URLSearchParams(new URL(page.url()).hash.slice(1)).get("id");
+   assert.ok(id);
+   await tab("documents");
+   await page.locator("#folder-upload").setInputFiles({name:f.file,mimeType:"text/plain",buffer:Buffer.from(f.marker+"\n"+f.text)});
+   await page.waitForFunction(file=>state.files.some(x=>x.name===file)&&!busy,f.file);
+   await visible(".reader-name");
+   assert.match(await page.locator(".reader-name").innerText(),new RegExp(f.file));
+   await tab("chat");
+   await page.locator("#chat-input").fill("Explain the uploaded source.");
+   await click("#chat-form button");
+   await page.getByText("From "+f.file+": "+f.text,{exact:true}).waitFor();
+   await idle();
+   await tab("roadmap");
+   await click('[data-action="plan"]');
+   await visible('[data-action="openlesson"]');
+   await idle();
+   assert.equal(await page.evaluate(()=>state.plan.subject),f.name);
+   await click('[data-action="openlesson"][data-i="0"]');
+   await visible('[data-action="starttest"]');
+   await idle();
+   assert.ok((await page.locator(".prose").innerText()).includes(f.text));
+   await click('[data-action="starttest"]');
+   await visible(".testhead");
+   await idle();
+   assert.match(await page.locator(".testhead").innerText(),new RegExp(f.max+" marks"));
+   for(const answer of f.multi||[f.answer]){
+    await page.locator(".option").filter({hasText:answer}).first().locator("input").check();
+   }
+   if(f.code||f.calculation)await page.locator("textarea[data-key]").fill(f.code||f.calculation);
+   const backup=await download('[data-library="download-draft"]');
+   assert.equal(Object.keys(backup.answers).length,f.questions.length);
+   if(f.code||f.calculation){
+    await page.locator("textarea[data-key]").fill("temporary edit");
+    await page.locator("#restore-draft").setInputFiles({name:"backup.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(backup))});
+    await page.waitForFunction(value=>document.querySelector("textarea[data-key]")?.value===value,f.code||f.calculation);
+   }
+   await click('[data-action="submit"]');
+   await visible("#attempt-picker");
+   await idle();
+   let attempt=await download('[data-library="export-attempt"]');
+   assert.deepEqual(attempt.answers,backup.answers);
+   if(f.code){
+    assert.equal(attempt.result.earned,2);
+    assert.equal(attempt.result.markedMax,2);
+    assert.equal(attempt.result.max,5);
+    const frozenId=attempt.id;
+    await click('[data-library="retry-mark"]');
+    await idle();
+    await visible("#attempt-picker");
+    attempt=await download('[data-library="export-attempt"]');
+    assert.equal(attempt.id,frozenId);
+    assert.deepEqual(attempt.answers,backup.answers);
+   }
+   assert.equal(attempt.result.earned,f.expected);
+   assert.equal(attempt.result.max,f.max);
+   assert.equal(attempt.result.markedMax,f.max);
+   const calls=await page.evaluate(()=>window.fixtureCalls);
+   for(const task of ["chat","roadmap","lesson","test"])assert.ok(calls.some(c=>c.task===task),task+" was not requested");
+   assert.equal(calls.filter(c=>c.task==="mark").length,f.code?2:0);
+   for(const call of calls){
+    assert.ok(call.context.sources.includes(f.marker));
+    for(const other of subjects.filter(x=>x!==f))assert.ok(!call.context.sources.includes(other.marker),"Cross-subject source contamination");
+   }
+   await tab("revision");
+   await page.getByRole("heading",{name:"Revision priorities",exact:true}).waitFor();
+   if(f.code)assert.ok((await page.locator("#main").innerText()).includes("Practise pop"));
+   await tab("results");
+   await page.reload();await visible("#attempt-picker");await idle();
+   await page.waitForFunction(()=>historyStatus==="ready");
+   const restored=await download('[data-library="export-attempt"]');
+   assert.deepEqual(restored,attempt);
+   completed.push({id,name:f.name,attempt});
+   await page.screenshot({path:resolve(report,"universal-"+completed.length+".png"),fullPage:true});
+   results.push({name:f.name,status:"passed",score:attempt.result.earned,max:f.max});
+   console.log("PASS universal workflow: "+f.name);
+   await home();
+  }catch(e){results.push({name:f.name,status:"failed",error:String(e)});throw e;}
+ }
+ for(const record of completed){
+  await click('.subject-card[data-id="'+record.id+'"]');
+  await page.getByRole("heading",{name:record.name,exact:true}).first().waitFor();
+  await tab("results");
+  await visible("#attempt-picker");
+  await page.waitForFunction(()=>historyStatus==="ready");
+  assert.equal(await page.locator("#attempt-picker option").count(),1);
+  assert.deepEqual(await download('[data-library="export-attempt"]'),record.attempt);
+  await home();
+ }
+ assert.deepEqual(requests,[]);
+ assert.deepEqual(errors,[]);
+ console.log("PASS universal subject isolation and offline reload");
+}catch(e){await page.screenshot({path:resolve(report,"universal-failure.png"),fullPage:true}).catch(()=>{});throw e;}
+finally{
+ await writeFile(resolve(report,"universal-results.json"),JSON.stringify({results,requests,errors},null,2));
+ await browser.close();
+}
