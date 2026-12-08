@@ -1340,3 +1340,54 @@ test("submission committed after workspace replacement never publishes into the 
  assert.equal(run("graded.length"),0);
  assert.equal(run("state.selectedAttempt")==null,true);
 });
+
+// PR 47: concurrent writes and simultaneous error recovery.
+test("a changed stored answer is not overwritten by a stale tab and the exact edit remains available",()=>{
+ const records=new Map(),storage={getItem:k=>records.get(k)??null,setItem:(k,v)=>records.set(k,v)};
+ const left=load({localStorage:storage}),right=load({localStorage:storage});
+ for(const run of [left,right])run("sessionKey='room';var t={id:'t',questions:[{id:'q',type:'short',prompt:'Q',marks:1}]};restoreDraft(t)");
+ const key=left("draftPrefix(t)+'q'");
+ assert.equal(left("persistDraftValue(draftPrefix(t)+'q','first tab')"),true);
+ assert.equal(right("persistDraftValue(draftPrefix(t)+'q','  second tab\\n')"),false);
+ assert.equal(records.get(key),JSON.stringify("first tab"));
+ right("state=fresh();restoreDraft(t)");
+ assert.equal(right("state.answers.t.q"),"  second tab\n");
+ assert.equal(right("hasDraftFailures()"),true);
+ assert.equal(right("persistDraftValue(draftPrefix(t)+'q','  second tab\\n')"),false);
+ assert.equal(records.get(key),JSON.stringify("first tab"));
+});
+test("guarded IndexedDB put reads and rejects a conflicting write before transaction completion",async()=>{
+ const opens=[],transactions=[],writes=[];
+ const context=vm.createContext({TextDecoder,indexedDB:{open(){const r={};opens.push(r);return r;}}});
+ vm.runInContext(readFileSync(new URL("materials.js",base),"utf8"),context);
+ const run=expr=>vm.runInContext(expr,context);
+ const first=run("Materials.put({id:'grade/a',result:'candidate'},record=>{if(record?.result==='newer')throw Object.assign(Error('conflict'),{code:'GRADE_WRITE_CONFLICT'})})");
+ opens[0].result={transaction(){const read={},tx={objectStore:()=>({get:()=>read,put:doc=>writes.push(doc)}),abort(){tx.onabort();}};transactions.push({read,tx});return tx;}};
+ opens[0].onsuccess();await Promise.resolve();await Promise.resolve();
+ transactions[0].read.result={id:"grade/a",result:"newer"};transactions[0].read.onsuccess();
+ await assert.rejects(first,e=>e.code==="GRADE_WRITE_CONFLICT");assert.equal(writes.length,0);
+ const retry=run("Materials.put({id:'grade/a',result:'candidate'},()=>{})");
+ await Promise.resolve();await Promise.resolve();
+ let settled=false;retry.then(()=>settled=true);transactions[1].read.onsuccess();await Promise.resolve();
+ assert.equal(settled,false);assert.equal(writes.length,1);
+ transactions[1].tx.oncomplete();await retry;
+});
+test("grade conflict guard preserves a newer durable result, including pending-to-marked changes",()=>{
+ const run=load();run(`var a={id:'attempt/A/a',k:'lesson-0',time:1,test:{id:'t',title:'Test',questions:[{id:'q',type:'short',prompt:'Q',marks:2}]},answers:{q:'exact'}};
+ var old={k:a.k,time:a.time,answers:a.answers,rows:[{key:'q',earned:null,feedback:'Pending',model:''}],earned:0,max:2,markedMax:0,strengths:[],weaknesses:[],priorities:[],worked:''};
+ var updated={...old,rows:[{key:'q',earned:2,feedback:'Correct',model:''}],earned:2,markedMax:2};
+ var record={id:'grade/'+a.id,result:updated};`);
+ assert.throws(()=>run("guardGradeWrite(a,old,record)"),e=>e.code==="GRADE_WRITE_CONFLICT");
+ assert.doesNotThrow(()=>run("guardGradeWrite(a,updated,record)"));
+ assert.throws(()=>run("guardGradeWrite(a,undefined,record)"),e=>e.code==="GRADE_WRITE_CONFLICT");
+ assert.equal(run("record.result.earned"),2);
+});
+test("simultaneous notices and errors do not hide one another or replace an existing retry",()=>{
+ const node={textContent:""},timers=[];
+ const run=load({document:{addEventListener(){},querySelector:s=>s==="#toast"?node:null},setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){}});
+ run("toast('first');toast('second');toast('third');toast('second')");
+ assert.equal(node.textContent,"first · second · third");
+ timers.at(-1)();assert.equal(node.textContent,"");
+ run("retry=()=>42;appendProblem('first failure');appendProblem('second failure');appendProblem('first failure')");
+ assert.equal(run("problem"),"first failure\nsecond failure");assert.equal(run("retry()"),42);
+});

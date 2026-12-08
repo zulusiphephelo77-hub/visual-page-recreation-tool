@@ -234,3 +234,11 @@ AGENTS.md requires validation before durable writes and publication, truthful sa
 ### Submission commit ownership
 
 After the frozen attempt write or pending-record read completes, submission publication rechecks workspace identity, scope and assessment identity. A committed attempt remains recoverable in its original workspace; a superseded visit must not publish it or start grading in another workspace.
+
+### Concurrent write protection and simultaneous errors — PR 47
+
+READ: finishGrade previously used an unconditional put; a stale marking or import operation could replace a more recent grade. The grade writer now owns a compare-and-write guard inside one IndexedDB readwrite transaction. It compares the validated durable grade with the grade observed by the operation, rejects a changed or missing baseline with GRADE_WRITE_CONFLICT, and publishes only on transaction completion. Marking retry re-reads the durable result before preparing remaining marks. Feedback import conflict requires reviewing the newer grade before retrying; original submission and grade remain untouched. No schema or key change.
+
+READ: per-answer writes previously overwrote the latest localStorage value regardless of the bytes observed at restore or previous write. Draft saves now check those bytes, retain the exact unsaved value and expose a backup-first recovery message on conflict. This is optimistic detection, not an atomic cross-tab compare-and-swap: simultaneous localStorage reads/writes can still race. Workspace/catalog writes and multi-device synchronisation remain out of scope; do not claim full cross-tab safety. No draft keys or values migrated.
+
+READ: the toast region previously replaced each message and the shared problem string could hide another reported failure. Distinct concurrent notices are shown together until expiry; reported errors append without changing the existing scoped retry. Navigation and starting a new operation still clear the operation's previous error. Tests exercise conflicting grade transaction, transaction completion, stale answer detection and exact unsaved recovery, and simultaneous notices/errors. Full real-browser multi-tab conflict and hosted verification remain required. CI must pass before merging.

@@ -412,7 +412,7 @@ async function readableSource(f) {
 }
 
 function report(e) {
-  problem = errorText(e);
+  appendProblem(e);
   render();
 }
 

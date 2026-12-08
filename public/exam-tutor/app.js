@@ -77,6 +77,7 @@ let busy = "",
   problem = "",
   retry = null,
   toastTimer;
+let toastMessages=[];
 
 function save() {
   if (catalogRestoreError || workspaceRecoveryActive()) {
@@ -121,9 +122,20 @@ function updateSaved() {
 }
 
 function toast(t) {
-  $("#toast").textContent = t;
+  const node=$("#toast");
+  if(!node)return;
+  if(!toastMessages.includes(t))toastMessages.push(t);
+  node.textContent=toastMessages.join(" · ");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $("#toast").textContent = "", 3800);
+  toastTimer=setTimeout(()=>{
+    toastMessages=[];
+    node.textContent="";
+  },3800);
+}
+function appendProblem(error) {
+  const message=errorText(error);
+  if(!problem)problem=message;
+  else if(!problem.split("\n").includes(message))problem+="\n"+message;
 }
 
 function message(who, text, id) {
@@ -186,7 +198,7 @@ async function run(label, fn, {selectionGuard=null}={}) {
   } catch (e) {
     failed=true;
     if (stillOwned()) {
-      problem = errorText(e);
+      appendProblem(e);
       const retryAction=()=>{
         if (retry!==retryAction || !stillOwned()) return;
         if (selectionGuard && !selectionGuard()) {
