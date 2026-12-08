@@ -156,24 +156,74 @@ try{
    await idle();
    let attempt=await download('[data-library="export-attempt"]');
    assert.deepEqual(attempt.answers,backup.answers);
+   let callsBeforeMarkingReload=[];
    if(f.code){
     assert.equal(attempt.result.earned,2);
     assert.equal(attempt.result.markedMax,2);
     assert.equal(attempt.result.max,5);
     const frozenId=attempt.id;
+    // Audit Pack v2 §9d: fail marking, reload BEFORE retry, then recover
+    // the exact committed submission and partial grade from real IndexedDB.
+    const partial=attempt;
+    assert.match(partial.result.priorities.join(" "),/AI marking could not finish/);
+    const pendingRows=partial.result.rows.filter(row=>row.earned===null);
+    assert.equal(pendingRows.length,1);
+    const protectedRows=partial.result.rows.filter(row=>row.earned!==null);
+    const durable=await page.evaluate(async ({id,scope})=>({
+      snapshot:await Materials.get(id),grade:await Materials.get("grade/"+id),
+      keys:await Materials.attemptKeys(scope)
+    }),{id:frozenId,scope:partial.scope});
+    assert.deepEqual(durable.keys,[frozenId]);
+    assert.deepEqual(durable.snapshot.answers,backup.answers);
+    assert.deepEqual(durable.snapshot.test,partial.test);
+    assert.deepEqual(durable.grade.result,partial.result);
+    callsBeforeMarkingReload=await page.evaluate(()=>window.fixtureCalls);
+    assert.equal(callsBeforeMarkingReload.filter(c=>c.task==="mark").length,1);
+    await page.screenshot({path:resolve(report,"marking-failure-before-reload.png"),fullPage:true});
+    await page.reload();
+    await visible("#attempt-picker");
+    await page.waitForFunction(()=>historyStatus==="ready"&&!busy);
+    assert.equal(await page.locator("#attempt-picker").inputValue(),frozenId);
+    assert.equal(await page.locator("#attempt-picker option").count(),1);
+    assert.deepEqual(await download('[data-library="export-attempt"]'),partial);
+    assert.deepEqual(await page.evaluate(async ({id,scope})=>({
+      snapshot:await Materials.get(id),grade:await Materials.get("grade/"+id),
+      keys:await Materials.attemptKeys(scope)
+    }),{id:frozenId,scope:partial.scope}),durable);
+    await visible('[data-library="retry-mark"]');
+    assert.match(await page.locator("#main").innerText(),/3 marks await review/);
+    await page.screenshot({path:resolve(report,"marking-failure-after-reload.png"),fullPage:true});
+    // Reinstall only the deterministic test bridge, not any learner state.
+    // Its fresh log makes the explicit post-reload request independently checkable.
+    await installMock(f);
+    await page.evaluate(()=>{window.failFirstMark=false;});
     await click('[data-library="retry-mark"]');
     await idle();
     await visible("#attempt-picker");
     attempt=await download('[data-library="export-attempt"]');
     assert.equal(attempt.id,frozenId);
     assert.deepEqual(attempt.answers,backup.answers);
+    assert.deepEqual(attempt.test,partial.test);
+    for(const row of protectedRows)assert.deepEqual(attempt.result.rows.find(r=>r.key===row.key),row);
+    const retryCalls=await page.evaluate(()=>window.fixtureCalls.filter(c=>c.task==="mark"));
+    assert.equal(retryCalls.length,1);
+    assert.deepEqual(retryCalls[0].context.questions.map(q=>q.key),pendingRows.map(row=>row.key));
+    assert.deepEqual(retryCalls[0].context.answers,Object.fromEntries(pendingRows.map(row=>[row.key,partial.answers[row.key]])));
+    assert.equal(attempt.result.markedMax,f.max);
+    assert.equal(attempt.result.earned,f.expected);
+    assert.deepEqual(await page.evaluate(scope=>Materials.attemptKeys(scope),partial.scope),[frozenId]);
+    assert.deepEqual(await page.evaluate(id=>Materials.get(id),frozenId),durable.snapshot);
+    assert.deepEqual(await page.evaluate(id=>Materials.get("grade/"+id),frozenId),{id:"grade/"+frozenId,result:attempt.result});
+    await page.screenshot({path:resolve(report,"marking-recovered-after-retry.png"),fullPage:true});
+    results.push({name:"Failed marking survives reload before retry",status:"passed",before:{earned:partial.result.earned,markedMax:partial.result.markedMax,max:partial.result.max},after:{earned:attempt.result.earned,markedMax:attempt.result.markedMax,max:attempt.result.max},sameSubmission:true,protectedRowsUnchanged:true});
+    console.log("PASS failed marking survives reload before retry: same frozen snapshot and local marks; only pending rows marked");
    }
    assert.equal(attempt.result.earned,f.expected);
    assert.equal(attempt.result.max,f.max);
    assert.equal(attempt.result.markedMax,f.max);
    // Skeptical learner: exported score must match its immutable answer snapshot.
    assert.deepEqual(attempt.answers,backup.answers);
-   const calls=await page.evaluate(()=>window.fixtureCalls);
+   const calls=[...callsBeforeMarkingReload,...await page.evaluate(()=>window.fixtureCalls)];
    for(const task of ["chat","roadmap","lesson","test"])assert.ok(calls.some(c=>c.task===task),task+" was not requested");
    assert.equal(calls.filter(c=>c.task==="mark").length,f.code?2:0);
    for(const call of calls){
