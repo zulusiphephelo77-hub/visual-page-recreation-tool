@@ -539,10 +539,9 @@ function roomNavigation() {
 
 function renderOverview() {
   const files = visibleFiles();
-  const lessons = state.plan?.lessons?.length || 0;
-  const attempts = resultList().length;
-  const summary = '<div class="tally">' + files.length + '<small> documents</small></div><div class="tally">' +
-    lessons + '<small> lessons</small></div><div class="tally">' + attempts + '<small> marked results</small></div>';
+  const progress=courseProgress();
+  const summary='<div class="tally">'+files.length+'<small> documents</small></div>'+
+    (state.plan?progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"):"");
   const next = state.plan ? localButton("tab", "Continue studying", "primary", 'data-id="teach"', "arrow") :
     localButton("tab", "Build a study roadmap", "primary", 'data-id="roadmap"', "map");
   return '<div class="library-page"><div class="library-intro"><p class="section-label">Subject workspace</p><h2>' +
@@ -572,10 +571,12 @@ function renderMockExams() {
   if (!mocks.length) return hero("Mock Exams", "No mock exams yet") + panel("Course materials",
     '<p>Generate a course plan from this subject’s documents to see its mock examinations here.</p>' +
     localButton("tab", "Open roadmap", "primary", 'data-id="roadmap"', "map"));
+  const progress=courseProgress();
   return hero("Mock Exams", state.plan.subject || scopeTitle(), "Choose a saved mock examination.") +
-    panel("Available exams", mocks.map((mock, index) => '<div class="road"><span class="number">' +
+    panel("Available exams", progressSummary(progress.mocks,"Mock exam")+mocks.map((mock, index) => '<div class="road"><span class="number">' +
       icon("list") + '</span><div><b>' + esc(mock.title || ("Mock exam " + (index + 1))) + '</b><p>' +
-      (mock.questions ? total(mock) + " marks" : "Full course scope") + '</p></div>' +
+      (mock.questions ? total(mock) + " marks" : "Full course scope") + '</p><p data-assessment-status="'+(index?"mock-"+index:"mock")+'">'+
+      esc(progressLabels[progress.rows.get(index?"mock-"+index:"mock").status])+'</p></div>' +
       localButton("mock-paper", "Open exam", "alt", 'data-index="' + index + '"') + '</div>').join(""));
 }
 

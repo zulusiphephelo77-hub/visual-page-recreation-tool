@@ -714,3 +714,63 @@ test("missing imported pack remains recoverable and cannot publish an empty cour
  assert.equal(run("state.plan.id"),"pack-new");
  assert.equal(run("hydrated"),1);
 });
+
+test("progress distinguishes six states, excludes archives and separates mocks",()=>{
+ const run=load();
+ run(`state=fresh();state.plan={id:'course',lessons:Array.from({length:6},()=>({})),mocks:[{}]};
+   for(let i=0;i<4;i++)state.tests['lesson-'+i]={id:'t'+i,questions:[]};
+   state.tests.mock={id:'mock',questions:[]};
+   state.lessons['lesson-4']={title:'Prepared'};
+   state.answers.t3={q:'draft'};
+   var grade={earned:0,max:10,markedMax:10},partial={earned:3,max:10,markedMax:5};
+   var history=[
+    {id:'a',time:1,k:'lesson-0',test:{id:'t0'},result:grade},
+    {id:'b',time:2,k:'lesson-1',test:{id:'t1'},result:partial},
+    {id:'c',time:3,k:'lesson-2',test:{id:'t2'}},
+    {id:'d',time:4,k:'lesson-5',test:{id:'archived'},result:grade},
+    {id:'e',time:5,k:'mock',test:{id:'mock'},result:grade},
+    {id:'f',time:6,k:'lesson-999',test:{id:'outside'},result:grade}
+   ];var progressReport=courseProgress(state,history);`);
+ assert.deepEqual(JSON.parse(run("JSON.stringify(progressReport.lessons)")),{total:6,submitted:3,full:1,partial:1,pending:1,draft:1,ready:1,notStarted:1});
+ assert.equal(run("progressReport.mocks.full"),1);
+ assert.equal(run("progressReport.rows.get('lesson-0').status"),"full");
+});
+test("latest ungraded retake changes progress without discarding previous cumulative score",()=>{
+ const run=load();
+ run(`state=fresh();state.plan={id:'course',lessons:[{}],mocks:[]};state.tests['lesson-0']={id:'t',questions:[]};
+ var grade={earned:7,max:10,markedMax:10,time:1};
+ state.results['lesson-0']=grade;
+ var old={id:'a',time:1,k:'lesson-0',test:{id:'t'},result:grade};
+ var newer={id:'b',time:2,k:'lesson-0',test:{id:'t'}};
+ var p=courseProgress(state,[old,newer]);`);
+ assert.equal(run("p.lessons.pending"),1);
+ assert.equal(run("p.lessons.full"),0);
+ assert.equal(run("p.lessons.submitted"),1);
+ assert.equal(run("JSON.stringify(cumulativeReviewed())"),"[7,10,10]");
+ run("newer.result={earned:2,max:10,markedMax:5};p=courseProgress(state,[newer,old])");
+ assert.equal(run("p.lessons.partial"),1);
+});
+test("legacy reviewed allocation derives only from awarded rows, including zero scores",()=>{
+ const run=load();
+ run(`var t={id:'t',questions:[{id:'a',type:'short',marks:4,prompt:'A'},{id:'b',type:'short',marks:6,prompt:'B'}]};
+ var legacy={earned:0,max:10,rows:[{key:'a',earned:0},{key:'b',earned:null}]};
+ state=fresh();state.plan={lessons:[{}],mocks:[]};state.tests['lesson-0']=t;state.results['lesson-0']=legacy;`);
+ assert.equal(run("reviewedMarks(legacy,t)"),4);
+ assert.equal(run("courseProgress().lessons.partial"),1);
+ assert.equal(run("JSON.stringify(cumulativeReviewed())"),"[0,4,10]");
+ assert.equal(run("reviewedMarks({max:10},t)"),0);
+ assert.equal(run("reviewedMarks({max:10,markedMax:0},t)"),0);
+});
+test("progress ignores history from a different visit and excludes out-of-range cached keys",()=>{
+ const run=load();
+ run(`state=fresh();state.plan={lessons:[{}],mocks:[]};state.tests['lesson-0']={id:'t',questions:[]};
+ state.tests['lesson-9']={id:'outside',questions:[]};state.submitted=['lesson-9'];
+ state.results['lesson-9']={earned:10,max:10,markedMax:10};
+ sessionKey='A';historyOwner={scope:'A',workspace:fresh()};
+ attemptRows=[{id:'a',time:1,k:'lesson-0',test:{id:'t'},result:{earned:10,max:10,markedMax:10}}];`);
+ assert.equal(run("courseProgress().lessons.submitted"),0);
+ assert.equal(run("JSON.stringify(cumulativeReviewed())"),"[0,0,0]");
+ run("historyOwner={scope:'A',workspace:state}");
+ assert.equal(run("courseProgress().lessons.full"),1);
+ assert.equal(run("submittedKeys().size"),1);
+});

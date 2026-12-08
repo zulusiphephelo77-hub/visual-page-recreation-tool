@@ -70,7 +70,8 @@ function localInsights(test, rows) {
 function handleNav(v) {
   if (!canOpen(v)) return;
   if (v === "lesson") {
-    const first = state.plan.lessons.findIndex((_, i) => !state.results["lesson-" + i]);
+    const submitted=submittedKeys();
+    const first = state.plan.lessons.findIndex((_, i) => !submitted.has("lesson-" + i));
     return openLesson(first < 0 ? state.plan.lessons.length : first);
   }
   change(v);

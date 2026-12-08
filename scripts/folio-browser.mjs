@@ -67,10 +67,22 @@ try{
  await click('[data-action="submit"]');await visible("#attempt-picker");
  frozen=JSON.parse(await download('[data-library="export-attempt"]'));assert.ok(Object.values(frozen.answers).includes(original));
  assert.ok(frozen.result.rows.some(r=>r.earned===null),"Written answers must remain pending");
+ const statusBefore=await page.evaluate(()=>courseProgress().rows.get("lesson-0").status);
+ assert.ok(["partial","pending"].includes(statusBefore));
+ await click('[data-library="tab"][data-id="roadmap"]');
+ await visible('[data-assessment-status="lesson-0"]');
+ assert.match(await page.locator('[data-assessment-status="lesson-0"]').innerText(),/Partially marked|Awaiting marking/);
+ await click('[data-library="tab"][data-id="overview"]');
+ await page.getByText("1 / 14 Lesson assessments submitted",{exact:true}).waitFor();
+ await click('[data-library="tab"][data-id="results"]');await visible("#attempt-picker");
  const rows=frozen.result.rows.map(r=>({key:r.key,earned:r.earned??0,feedback:"Test feedback",model:"Test model"}));
  await page.locator("#import-feedback").setInputFiles({name:"feedback.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({schema:"folio-feedback-v1",attemptId:frozen.id,rows,strengths:[],weaknesses:[],priorities:[],worked:""}))});
  await page.waitForFunction(()=>document.querySelector(".review")?.textContent.includes("Test feedback"));
  const after=JSON.parse(await download('[data-library="export-attempt"]'));assert.deepEqual(after.answers,frozen.answers);
+ assert.equal(await page.evaluate(()=>courseProgress().rows.get("lesson-0").status),"full");
+ await click('[data-library="tab"][data-id="roadmap"]');await visible('[data-assessment-status="lesson-0"]');
+ assert.equal(await page.locator('[data-assessment-status="lesson-0"]').innerText(),"Fully marked");
+ await click('[data-library="tab"][data-id="results"]');await visible("#attempt-picker");
  const txt=await download('[data-library="export-marking-text"]');assert.ok(txt.includes(original));
  });
  await step("Retake and preserve previous submission",async()=>{

@@ -455,17 +455,17 @@ async function createPlan(sample) {
 function renderRoadmap() {
   const plan=state.plan;
   if(!plan)return renderMaterials();
-  const done=[...submittedKeys()].filter(k=>k.startsWith("lesson-")).length, count=plan.lessons.length;
+  const progress=courseProgress();
   let chapter="";
   const rows=plan.lessons.map((l,i)=>{
     const heading=l.chapter && l.chapter!==chapter ? '<h3 class="chapter-title">'+esc(l.chapter)+'</h3>' : "";
     chapter=l.chapter;
-    return heading+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+' · '+sourceText(l.refs)+'</p></div><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(submittedKeys().has("lesson-"+i)?"Review":"Study")+'</button></div>';
+    return heading+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+' · '+sourceText(l.refs)+'</p><p data-assessment-status="lesson-'+i+'">'+esc(progressLabels[progress.rows.get("lesson-"+i).status])+'</p></div><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(progress.rows.get("lesson-"+i).submitted?"Review":"Study")+'</button></div>';
   }).join("");
-  const mocks=(plan.mocks||[{title:"Final mock examination"}]).map((m,i)=>'<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+esc(m.title)+'</b><p>'+(m.questions?total(m)+" marks":"Full course scope")+'</p></div>'+localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>').join("");
+  const mocks=(plan.mocks||[{title:"Final mock examination"}]).map((m,i)=>'<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+esc(m.title)+'</b><p>'+(m.questions?total(m)+" marks":"Full course scope")+'</p><p data-assessment-status="'+(i?"mock-"+i:"mock")+'">'+esc(progressLabels[progress.rows.get(i?"mock-"+i:"mock").status])+'</p></div>'+localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>').join("");
   const sources = plan.sources || state.files.map(f=>[f.name,f.role]);
   const sourcePanel = sources.length ? panel("Study sources",'<div class="prose">'+table([["Document","Purpose"],...sources])+'</div>') : "";
-  return hero("Study roadmap",plan.subject,plan.format)+panel("Module completion",'<div class="tally">'+done+' / '+count+' lessons completed</div><div class="progress"><span style="width:'+100*done/count+'%"></span></div>'+rows+mocks)+sourcePanel;
+  return hero("Study roadmap",plan.subject,plan.format)+panel("Lesson assessment progress",progressSummary(progress.lessons,"Lesson")+rows)+panel("Mock exam progress",progressSummary(progress.mocks,"Mock exam")+mocks)+sourcePanel;
 }
 async function contextFor(index=state.current) {
   const extracts=relevantExtracts(index);
@@ -713,7 +713,8 @@ function renderTest() {
 }
 
 function selectedResult() {
-  return state.results[state.last] || resultList().at(-1);
+  const entries=currentResultEntries();
+  return entries.find(([key])=>key===state.last)?.[1] || entries.at(-1)?.[1];
 }
 
 function nextPreview(result) {
@@ -732,24 +733,25 @@ function renderResults() {
   if (!r) return renderRoadmap();
   const test = state.tests[r.k],
     items = leaves(test),
-    all = resultList(),
-    sum = all.reduce((n, x) => n + x.earned, 0),
-    possible = all.reduce((n, x) => n + x.max, 0);
-  const history = Object.entries(state.results).map(([k, z]) => '<option value="' + esc(k) + '" ' + (k === r.k ?
-    "selected" : "") + '>' + esc(state.tests[k].title) + ' · ' + z.earned + '/' + z.max + '</option>').join("");
-  const rows = r.rows.map((row, i) => '<tr><td>' + esc(items[i].label) + '</td><td>' + row.earned + ' / ' + items[i]
+    all=currentResultEntries(),
+    [sum,possible,allocated]=cumulativeReviewed(),
+    reviewed=reviewedMarks(r,test),
+    progress=courseProgress();
+  const history = all.map(([k,z])=>'<option value="'+esc(k)+'" '+(k===r.k?"selected":"")+'>'+
+    esc(state.tests[k].title)+' · '+z.earned+'/'+reviewedMarks(z,state.tests[k])+' reviewed</option>').join("");
+  const rows = r.rows.map((row, i) => '<tr><td>' + esc(items[i].label) + '</td><td>' + (row.earned??"Pending") + ' / ' + items[i]
     .marks + '</td><td>' + esc(row.feedback) + '</td></tr>').join("");
   const detail = r.rows.map((row, i) => '<details><summary>Question ' + esc(items[i].label) + ' · ' + esc(items[i]
       .prompt) + '</summary><p class="feedback"><b>Your answer</b>\n' + esc([r.answers[items[i].key] ??
       "[Unanswered]"
     ].flat().join(" | ") || "[Unanswered]") + '</p><p class="feedback"><b>Model answer</b>\n' + esc(row.model) +
     '</p></details>').join("");
-  const next = r.k === "mock" ? action("toroad", "View roadmap") : action("continue", "Continue to " + (Number(r.k
+  const next = r.k.startsWith("mock") ? action("toroad", "View roadmap") : action("continue", "Continue to " + (Number(r.k
     .split("-")[1]) + 1 === state.plan.lessons.length ? "mock exam" : "next lesson"), "primary", "arrow");
   return hero("Exam feedback", "Your results", test.title) + combo(panel("",
-      '<div class="row"><div><span class="tiny">Assessment score</span><div class="score">' + r.earned + ' / ' + r
-      .max + '</div></div><span class="marks">' + Math.round(r.earned / r.max * 100) +
-      '%</span></div><div class="progress"><span style="width:' + r.earned / r.max * 100 +
+      '<div class="row"><div><span class="tiny">Reviewed marks</span><div class="score">'+r.earned+' / '+reviewed+
+      '</div></div><span class="marks">'+(reviewed?Math.round(r.earned/reviewed*100)+'%'+(reviewed<r.max?' provisional':''):'Awaiting marking')+
+      '</span></div><p class="caption">'+reviewed+' of '+r.max+' marks reviewed.</p><div class="progress"><span style="width:'+(reviewed?r.earned/reviewed*100:0)+
       '%"></span></div><label for="history" class="formlabel">Assessment history</label><select id="history" class="sel">' +
       history + '</select>') + panel("Marking breakdown",
       '<div class="scrollbox"><table class="feedbacktable"><thead><tr><th>Question</th><th>Marks</th><th>Feedback</th></tr></thead><tbody>' +
@@ -757,8 +759,9 @@ function renderResults() {
       simpleList(r.priorities) + (r.worked ? '<p class="feedback">' + esc(r.worked) + '</p>' : "")) +
     (state.nextFailure ? '<div class="error">Your score is saved. ' + esc(state.nextFailure) + '</div>' : "") +
     nextPreview(r) + panel("", "<div class='actions'>" + next + "</div>"), panel("Cumulative score",
-      '<div class="tally">' + Math.round(sum / possible * 100) + '% </div><p class="caption">' + sum + ' of ' +
-      possible + ' marks across ' + all.length + ' assessment' + (all.length === 1 ? "" : "s") + '.</p>',
+      '<div class="tally">'+(possible?Math.round(sum/possible*100)+'%'+(possible<allocated?' provisional':''):'Awaiting marking')+
+      '</div><p class="caption">'+sum+' / '+possible+' marked points; '+possible+' of '+allocated+' possible marks reviewed across '+all.length+' assessments.</p>'+
+      progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"),
       "simple-side") + panel("Strengths", simpleList(r.strengths), "simple-side") + panel("To revisit",
       simpleList(r.weaknesses), "simple-side"));
 }
