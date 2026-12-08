@@ -1391,3 +1391,66 @@ test("simultaneous notices and errors do not hide one another or replace an exis
  run("retry=()=>42;appendProblem('first failure');appendProblem('second failure');appendProblem('first failure')");
  assert.equal(run("problem"),"first failure\nsecond failure");assert.equal(run("retry()"),42);
 });
+
+// PR 48: optimistic workspace and catalog conflict protection.
+test("workspace conflicts preserve the newer record and detached unsaved metadata across rooms",()=>{
+ const records=new Map(),storage={getItem:k=>records.get(k)??null,setItem:(k,v)=>records.set(k,v)};
+ const left=load({localStorage:storage,navigator:{onLine:true}}),right=load({localStorage:storage,navigator:{onLine:true}});
+ for(const run of [left,right])run("catalogChecked=true;sessionKey='room';observedWorkspaceBytes.set(sessionKey,null)");
+ left("state.notes='first tab';save()");
+ const committed=records.get("room");
+ right("state.notes='  second tab';save()");
+ assert.equal(records.get("room"),committed);
+ assert.equal(right("failedWorkspaceWrites.get('room').notes"),"  second tab");
+ assert.equal(right("workspaceWriteConflicts.has('room')"),true);
+ right("sessionKey='other';state=fresh();observedWorkspaceBytes.set(sessionKey,null);save()");
+ assert.equal(right("savedStatus().ok"),false);
+ right("sessionKey='room';state={...fresh(),...structuredClone(failedWorkspaceWrites.get('room'))};save()");
+ assert.equal(records.get("room"),committed);
+ assert.equal(right("failedWorkspaceWrites.get('room').notes"),"  second tab");
+});
+test("a matching durable workspace can recover without discarding any other failed scope",()=>{
+ const records=new Map(),storage={getItem:k=>records.get(k)??null,setItem:(k,v)=>records.set(k,v)};
+ const run=load({localStorage:storage,navigator:{onLine:true}},true);
+ run("catalogChecked=true;sessionKey='A';observedWorkspaceBytes.set('A',null);state.notes='mine'");
+ records.set("A",JSON.stringify({notes:"another tab"}));
+ run("save();failedWorkspaceWrites.set('B',{notes:'other failure'});failedDraftWrites.set('B/draft/t/q','  exact code')");
+ const exported=JSON.parse(run("workspaceWriteBackup()"));
+ assert.equal(exported.workspaces.A.notes,"mine");
+ assert.equal(exported.workspaces.B.notes,"other failure");
+ assert.equal(exported.unsavedAnswers["B/draft/t/q"],"  exact code");
+ records.delete("A");run("save()");
+ assert.equal(run("workspaceWriteConflicts.has('A')"),false);
+ assert.equal(JSON.parse(records.get("A")).notes,"mine");
+ assert.equal(run("savedStatus().ok"),false);
+});
+test("catalog conflict refuses stale replacement, exports candidate and only recovers validated newer bytes",()=>{
+ const {run,records,writes}=catalogHarness();
+ assert.equal(run("restoreCatalog()"),true);
+ const newer=JSON.stringify({files:[],folders:[{id:"first",name:"First tab"}],packs:[],unknown:"preserve"});
+ records.set("folio.library.v2",newer);
+ run("catalog.folders.push({id:'second',name:'Second tab'})");
+ assert.throws(()=>run("catalogSave()"),/Library changed/);
+ assert.equal(records.get("folio.library.v2"),newer);
+ assert.equal(JSON.parse(run("catalogWriteConflict.candidate")).folders[0].name,"Second tab");
+ assert.throws(()=>run("catalogSave()"),/Library changed/);
+ records.set("folio.library.v2","broken");
+ assert.throws(()=>run("recoverCatalogConflict()"));
+ assert.notEqual(run("catalogWriteConflict"),null);
+ records.delete("folio.library.v2");
+ assert.throws(()=>run("recoverCatalogConflict()"),/missing/);
+ records.set("folio.library.v2",newer);
+ assert.equal(run("recoverCatalogConflict()"),true);
+ assert.equal(run("catalogWriteConflict"),null);
+ assert.equal(run("catalog.unknown"),"preserve");
+ run("catalog.folders.push({id:'second',name:'Second tab'});catalogSave()");
+ assert.equal(JSON.parse(records.get("folio.library.v2")).folders.length,2);
+ assert.equal(writes.length,2);
+});
+test("a catalog created by another tab during migration is not replaced by an empty library",()=>{
+ let reads=0,writes=0;const newer=JSON.stringify({files:[],folders:[{id:"first",name:"First tab"}],packs:[]});
+ const run=load({localStorage:{getItem(k){if(k!=="folio.library.v2")return null;return ++reads===1?null:newer;},setItem(){writes++;}}},true);
+ assert.equal(run("restoreCatalog()"),true);
+ assert.equal(run("catalog.folders[0].id"),"first");
+ assert.equal(writes,0);
+});

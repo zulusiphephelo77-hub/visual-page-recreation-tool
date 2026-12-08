@@ -65,9 +65,52 @@ function validateCatalogRecord(record) {
   }
   return record;
 }
+let observedCatalogBytes;
 function catalogSave() {
   if (catalogRestoreError) throw Error("Library restoration is required before saving.");
-  localStorage.setItem(catalogKey, JSON.stringify(catalog));
+  if (catalogWriteConflict) throw Error("Library changed in another tab. Back up the conflicting change and reload the saved library before retrying.");
+  const next=JSON.stringify(catalog);
+  if (observedCatalogBytes!==undefined) {
+    const current=localStorage.getItem(catalogKey);
+    if (current!==observedCatalogBytes && current!==next) {
+      catalogWriteConflict={candidate:next,original:current};
+      updateSaved();
+      throw Error("Library changed in another tab. The newer catalog is protected; back up your change and reload the saved library.");
+    }
+  }
+  localStorage.setItem(catalogKey,next);
+  if (observedCatalogBytes!==undefined) observedCatalogBytes=next;
+}
+function recoverCatalogConflict() {
+  if (!catalogWriteConflict) return false;
+  const raw=localStorage.getItem(catalogKey);
+  if (raw===null) throw Error("The saved library is missing. Keep your backup and do not clear browser data.");
+  const candidate=validateCatalogRecord(JSON.parse(raw));
+  // Publish only after a successful read; never write a replacement here.
+  catalog=candidate;
+  observedCatalogBytes=raw;
+  catalogWriteConflict=null;
+  problem="";
+  retry=null;
+  return true;
+}
+function workspaceWriteBackup() {
+  return JSON.stringify({
+    workspaces:Object.fromEntries(failedWorkspaceWrites),
+    unsavedAnswers:Object.fromEntries(failedDraftWrites)
+  },null,2);
+}
+function writeRecoveryPanel() {
+  const actions=[];
+  if (failedWorkspaceWrites.size) {
+    actions.push('<p>Workspace changes are not saved. Download unsaved workspace metadata and failed answer writes before leaving Folio. If another tab changed the record, retry will not overwrite it; review your backup before reopening the saved workspace.</p>'+
+      localButton("export-unsaved-workspaces","Download unsaved workspace data")+
+      (failedWorkspaceWrites.has(sessionKey)?localButton("retry-workspace-write","Retry workspace save"):""));
+  }
+  if (catalogWriteConflict) actions.push('<p>The library changed in another tab. Your conflicting catalog metadata is available to download. Reload the newer catalog, then reapply your change or select the original file again.</p>'+
+    localButton("export-catalog-conflict","Download conflicting catalog")+
+    localButton("recover-catalog-conflict","Reload saved library","primary"));
+  return actions.length?panel("Unsaved changes",'<div role="alert">'+actions.join("")+'</div>'):"";
 }
 
 function localButton(id, label, cls = "alt", extra = "", symbol = "") {
@@ -142,9 +185,22 @@ function restoreCatalog() {
     // Existing catalogs keep their original folders and namespace IDs.
     if (currentRaw===null) {
       // Publish only after the complete catalog has been committed.
-      localStorage.setItem(catalogKey,JSON.stringify(candidate));
+      const next=JSON.stringify(candidate);
+      const latest=localStorage.getItem(catalogKey);
+      if (latest!==null) {
+        // Another tab created the catalog while migration was reading legacy data.
+        // Accept the existing valid catalog rather than replacing it.
+        catalog=validateCatalogRecord(JSON.parse(latest));
+        observedCatalogBytes=latest;
+      } else {
+        localStorage.setItem(catalogKey,next);
+        catalog=candidate;
+        observedCatalogBytes=next;
+      }
+    } else {
+      catalog=candidate;
+      observedCatalogBytes=currentRaw;
     }
-    catalog=candidate;
     catalogRestoreError=null;
     catalogChecked=true;
     storageOK=true;
@@ -270,6 +326,7 @@ function syncLocation(options={}) {
           if (raw===null && original)
             throw Error("The original workspace record is no longer readable.");
           if (raw!==null) state={...state,...validateWorkspaceRecord(JSON.parse(raw))};
+          observedWorkspaceBytes.set(nextKey,raw);
         }
       } catch (e) {
         workspaceRestoreError={key:nextKey,raw:raw ?? original?.raw ?? null,message:errorText(e)};
@@ -800,7 +857,7 @@ function render() {
   else if (tab === "mock-exams") body = renderMockExams();
   else if (tab === "revision") body = renderRevision();
   else body = renderOverview();
-  $("#main").innerHTML = (room ? roomNavigation() : "") + status + body;
+  $("#main").innerHTML = (room ? roomNavigation() : "") + status + writeRecoveryPanel() + body;
   if (busy) $("#main").querySelectorAll("button,input,select,textarea").forEach(el => el.disabled = true);
   updateProgress();
   updateSim();
@@ -841,6 +898,22 @@ async function libraryAction(el) {
   if (packLoad && !pack && packLoad.workspace===state && packLoad.scope===sessionKey &&
       !["home","retry-pack"].includes(a)) return;
   switch (a) {
+    case "export-unsaved-workspaces":
+      download("Folio-unsaved-workspaces.json",workspaceWriteBackup(),"application/json");
+      break;
+    case "retry-workspace-write":
+      if (failedWorkspaceWrites.has(sessionKey)) {save();render();}
+      break;
+    case "export-catalog-conflict":
+      if (catalogWriteConflict)
+        download("Folio-conflicting-catalog.json",catalogWriteConflict.candidate,"application/json");
+      break;
+    case "recover-catalog-conflict":
+      if (catalogWriteConflict && confirm("Reload the newer saved catalog? Download the conflicting catalog first if you need it. You may need to reapply the change or select the original file again.")) {
+        recoverCatalogConflict();
+        syncLocation();
+      }
+      break;
     case "retry-pack":
       if (packLoad?.error!==null && packLoad?.workspace===state && room?.kind==="pack") {
         packLoad=null;
@@ -1054,10 +1127,13 @@ document.addEventListener("change", e => {
   if (el.dataset.memo) {
     const f = catalog.files.find(x => x.id === el.dataset.memo);
     if (f) {
+      const hadMemo=Object.hasOwn(f,"memoFor"),prior=f.memoFor;
       f.memoFor = el.value;
       try {
         catalogSave();
       } catch (err) {
+        if (hadMemo) f.memoFor=prior;
+        else delete f.memoFor;
         report(err);
       }
     }
