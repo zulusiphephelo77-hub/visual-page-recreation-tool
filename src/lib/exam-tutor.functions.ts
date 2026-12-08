@@ -119,7 +119,8 @@ function gatewayCooldown() {
   const seconds=Math.max(1,Math.ceil((gatewayBlock.until-Date.now())/1000));
   return {ok:false as const,code:gatewayBlock.code,error:gatewayProbe
     ?"The tutor service is checking recovery. Retry shortly; offline study is still available."
-    :"The tutor service is temporarily paused after a gateway failure. Retry in "+seconds+" seconds; offline study is still available."};
+    :"The tutor service is temporarily paused after a gateway failure. Retry in "+seconds+" seconds; offline study is still available.",
+    ...(gatewayBlock.until>Date.now()?{gatewayCooldown:gatewayBlock}:{})};
 }
 function recordGatewayBlock(status:number) {
   if (status!==402 && status!==429) return;
@@ -170,7 +171,8 @@ export const tutorRequest = createServerFn({ method: "POST" })
         recordGatewayBlock(response.status);
         const messages: Record<number,string> = { 401:"The project's Lovable AI credential was rejected.", 403:"Lovable AI access is disabled for this project.", 402:"This project's Lovable AI credit is exhausted.", 429:"The AI gateway is busy. Wait a moment and retry." };
         const codes:Record<number,string>={401:"AI_CREDENTIAL_REJECTED",403:"AI_UNAUTHORISED",402:"AI_CREDITS_EXHAUSTED",429:"AI_RATE_LIMIT"};
-        return {ok:false,code:codes[response.status]||"AI_SERVICE_UNAVAILABLE",error:messages[response.status]||"The tutor service could not complete this request. Please retry."};
+        return {ok:false,code:codes[response.status]||"AI_SERVICE_UNAVAILABLE",error:messages[response.status]||"The tutor service could not complete this request. Please retry.",
+          ...((response.status===402 || response.status===429) && gatewayBlock?{gatewayCooldown:gatewayBlock}:{})};
       }
       try {
         const result=await response.json();

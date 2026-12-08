@@ -62,8 +62,8 @@ describe("shared project gateway cooldown",()=>{
   const call=(userId:string,task="chat",context="{}")=>handler()({data:{task,context},context:{userId}});
   try{
    gateway.mockResolvedValueOnce({ok:false,status:402});
-   expect(await call("allowed-user")).toMatchObject({ok:false,code:"AI_CREDITS_EXHAUSTED"});
-   expect(await call("second-user")).toMatchObject({ok:false,code:"AI_CREDITS_EXHAUSTED",error:expect.stringContaining("300 seconds")});
+   expect(await call("allowed-user")).toMatchObject({ok:false,code:"AI_CREDITS_EXHAUSTED",gatewayCooldown:{code:"AI_CREDITS_EXHAUSTED",until:start+300000}});
+   expect(await call("second-user")).toMatchObject({ok:false,code:"AI_CREDITS_EXHAUSTED",error:expect.stringContaining("300 seconds"),gatewayCooldown:{code:"AI_CREDITS_EXHAUSTED",until:start+300000}});
    expect(await call("outsider")).toMatchObject({ok:false,code:"AI_UNAUTHORISED"});
    expect(await call("second-user","mark")).toMatchObject({ok:false,code:"AI_REQUEST_INVALID"});
    expect(gateway).toHaveBeenCalledTimes(1);

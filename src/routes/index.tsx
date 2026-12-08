@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import type { tutorRequest } from "@/lib/exam-tutor.functions";
+import { createFolioGatewayCooldown } from "@/lib/folio-gateway-cooldown";
 
 declare global {
   interface Window {
@@ -26,19 +27,27 @@ export function TutorWorkspace() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     let active=true;
+    const cooldown=createFolioGatewayCooldown();
     const bridge=async (...args:Parameters<typeof tutorRequest>)=>{
       if(!active)throw Error("This study workspace is no longer active.");
+      const blocked=cooldown.blocked();
+      if(blocked)return blocked;
       // Local study does not need the server RPC module.
       const {tutorRequest:request}=await import("@/lib/exam-tutor.functions");
       if(!active)throw Error("This study workspace is no longer active.");
+      // Another tab may have opened a cooldown during deferred import.
+      const newlyBlocked=cooldown.blocked();
+      if(newlyBlocked)return newlyBlocked;
       const result=await request(...args);
       if(!active)throw Error("This study workspace is no longer active.");
+      cooldown.observe(result);
       return result;
     };
     window.requestFolioTutor=bridge;
     setReady(true);
     return ()=>{
       active=false;
+      cooldown.dispose();
       if(window.requestFolioTutor===bridge)delete window.requestFolioTutor;
     };
   }, []);
