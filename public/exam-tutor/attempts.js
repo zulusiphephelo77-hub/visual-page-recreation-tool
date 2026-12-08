@@ -142,7 +142,8 @@ function hydrateDrafts({preserveHistory=false}={}) {
       attemptRows=mergeAttemptHistory(attemptRows,items);
       reconcilePending(state,attemptRows);
       refreshLatestMarkedResults(state,attemptRows);
-      if (tab === "results") render();
+      if (tab === "results" || (!busy && (["overview","roadmap","mock-exams"].includes(tab) ||
+          (tab==="teach" && state.view==="roadmap")))) render();
       return true;
     }
     return false;
@@ -225,8 +226,69 @@ function validateValues(t, input) {
   return out;
 }
 
+// Reviewed allocation is the score denominator. Legacy summaries without
+// markedMax derive coverage only from their saved awarded rows.
+function reviewedMarks(result,test) {
+  if (!result || !Number.isFinite(result.max) || result.max<=0) return 0;
+  if (Number.isFinite(result.markedMax)) return Math.max(0,Math.min(result.max,result.markedMax));
+  if (!test || !Array.isArray(result.rows)) return 0;
+  return leaves(test).reduce((n,p)=>n+(Number.isFinite(result.rows.find(r=>r.key===p.key)?.earned)?p.marks:0),0);
+}
+const progressLabels={notStarted:"Not started",ready:"Ready to start",draft:"Draft in progress",
+  pending:"Awaiting marking",partial:"Partially marked",full:"Fully marked"};
+function courseAssessmentKeys(workspace) {
+  if (!workspace.plan) return {lessons:[],mocks:[]};
+  return {lessons:(workspace.plan.lessons||[]).map((_,i)=>"lesson-"+i),
+    mocks:(workspace.plan.mocks||[{}]).map((_,i)=>i?"mock-"+i:"mock")};
+}
+function currentHistory() {
+  return historyOwner?.workspace===state && historyOwner.scope===sessionKey ? attemptRows : [];
+}
+function courseProgress(workspace=state,history=currentHistory()) {
+  const keys=courseAssessmentKeys(workspace),latest=new Map();
+  const allowed=new Set([...keys.lessons,...keys.mocks]);
+  for (const a of history) {
+    if (!allowed.has(a.k) || !belongsToCurrentAssessment(workspace,a)) continue;
+    const prior=latest.get(a.k);
+    if (!prior || compareAttemptOrder(a,prior)>0) latest.set(a.k,a);
+  }
+  const rows=new Map();
+  for (const k of allowed) {
+    const test=workspace.tests[k],attempt=latest.get(k),cached=test?workspace.results[k]:null;
+    const grade=cached && (!attempt || cached.time>attempt.time)?cached:attempt?.result;
+    const submitted=Boolean(attempt || cached || (test && ((workspace.submitted||[]).includes(k) ||
+      pendingFor(workspace,k,test.id))));
+    const reviewed=reviewedMarks(grade,test);
+    const answers=test?workspace.answers[test.id]:null;
+    const hasDraft=answers && Object.values(answers).some(v=>Array.isArray(v)?v.length>0:typeof v==="string" && v.trim().length>0);
+    const status=submitted?(grade && reviewed>0?(reviewed===grade.max?"full":"partial"):"pending"):
+      hasDraft?"draft":test||workspace.lessons[k]?"ready":"notStarted";
+    rows.set(k,{key:k,status,submitted,reviewed});
+  }
+  const summarize=group=>{
+    const counts={total:group.length,submitted:0,full:0,partial:0,pending:0,draft:0,ready:0,notStarted:0};
+    for (const k of group) {const r=rows.get(k);counts[r.status]++;if(r.submitted)counts.submitted++;}
+    return counts;
+  };
+  return {rows,lessons:summarize(keys.lessons),mocks:summarize(keys.mocks)};
+}
 function submittedKeys() {
-  return new Set([...Object.keys(state.results), ...(state.submitted || [])]);
+  return new Set([...courseProgress().rows.values()].filter(r=>r.submitted).map(r=>r.key));
+}
+function progressSummary(counts,label) {
+  const percent=counts.total?100*counts.submitted/counts.total:0;
+  return '<div class="tally">'+counts.submitted+' / '+counts.total+' '+esc(label)+' assessments submitted</div>'+
+    '<div class="progress" role="progressbar" aria-label="'+esc(label)+' submission progress" aria-valuemin="0" aria-valuemax="'+Math.max(1,counts.total)+'" aria-valuenow="'+counts.submitted+'"><span style="width:'+percent+'%"></span></div>'+
+    '<p class="caption">'+counts.full+' fully marked · '+counts.partial+' partially marked · '+counts.pending+' awaiting marking</p>'+
+    '<p class="caption">'+counts.draft+' drafts in progress · '+counts.ready+' ready to start · '+counts.notStarted+' not started</p>';
+}
+function currentResultEntries() {
+  const keys=courseAssessmentKeys(state);
+  return [...keys.lessons,...keys.mocks].filter(k=>state.tests[k] && state.results[k])
+    .map(k=>[k,state.results[k]]);
+}
+function cumulativeReviewed() {
+  return currentResultEntries().reduce((n,[k,r])=>[n[0]+(r.earned??0),n[1]+reviewedMarks(r,state.tests[k]),n[2]+r.max],[0,0,0]);
 }
 
 function assessmentTools() {
@@ -479,13 +541,13 @@ function historyView() {
     '<label class="formlabel" for="attempt-picker">Submission history</label><select class="sel" id="attempt-picker">' +
     attemptRows.map(x => '<option value="' + esc(x.id) + '" ' + (x.id === a.id ? "selected" : "") + '>' + esc(x.test
       .title + " · " + new Date(x.time).toLocaleString()) + '</option>').join("") + '</select>';
-  const sum = resultList().reduce((n, x) => [n[0] + x.earned, n[1] + (x.markedMax ?? x.max), n[2]+x.max], [0, 0, 0]);
+  const sum = cumulativeReviewed();
+  const reviewed=reviewedMarks(r,a.test),progress=courseProgress();
   const weak = r ? p.filter((q,i)=>r.rows[i]?.earned!==null && r.rows[i]?.earned<q.marks) : [];
   const revision = weak.length ? panel("Targeted revision", "<p>Revisit these parts before retaking; you may continue to the next lesson.</p>"+simpleList(weak.map(q=>q.label+". "+q.prompt))) : "";
-  const score = r ? (r.markedMax === r.max ? '<div class="score">' + r.earned + ' / ' + r.max + ' · ' + Math.round(r
-        .earned / r.max * 100) + '%</div>' : r.markedMax ? '<h3>' + r.earned + ' / ' + r.markedMax +
-      ' marked points · ' + (r.max - r.markedMax) + ' marks await review</h3>' :
-      '<h3>Submitted for external marking · ' + r.max + ' marks await review</h3>') :
+  const score = r ? (reviewed>0 && reviewed===r.max ? '<div class="score">'+r.earned+' / '+r.max+' · '+Math.round(r.earned/r.max*100)+'%</div>' :
+    reviewed>0 ? '<h3>'+r.earned+' / '+reviewed+' marked points · '+Math.round(r.earned/reviewed*100)+'% provisional · '+(r.max-reviewed)+' marks await review</h3>' :
+    '<h3>Submitted for external marking · '+r.max+' marks await review</h3>') :
     '<h3>Submission saved · marking pending</h3>';
   const details = p.map((q, i) => {
     const row = r?.rows[i];
@@ -504,6 +566,7 @@ function historyView() {
     (current && a.k.startsWith("lesson-") && state.lessons["lesson-" + (Number(a.k.slice(7)) + 1)] ? nextPreview(r || {
       k: a.k
     }) : "") + panel("Question by question", '<div class="review">' + details + '</div>') +
+    panel("Current course progress",progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"))+
     revision + (r ? panel("Revision feedback", '<h3>Strengths</h3>' + simpleList(r.strengths) + '<h3>To revisit</h3>' +
       simpleList(r.weaknesses) + '<h3>Revision priorities</h3>' + simpleList(r.priorities) + '<p>' + esc(r
       .worked) + '</p>') : "") +
