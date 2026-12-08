@@ -4,6 +4,25 @@ const questionTypes = [...choiceTypes, "definition", "short", "theory", "calcula
 let attemptRows = [],
   openAttempt = null,
   savingAttempt = false;
+// Page-owned immutable candidates whose durable insert has not been verified.
+// Keyed by workspace, assessment position and complete assessment identity.
+const failedSubmissionWrites=new Map();
+const submissionWriteKey=(scope,k,testId)=>JSON.stringify([scope,k,testId]);
+function currentFailedSubmission() {
+  const t=currentTest();
+  return t && sessionKey
+    ?failedSubmissionWrites.get(submissionWriteKey(sessionKey,activeKey(),t.id)):undefined;
+}
+function discardFailedSubmission(id) {
+  if (busy || savingAttempt) return false;
+  const entry=[...failedSubmissionWrites].find(([,snapshot])=>snapshot.id===id);
+  if (!entry) return false;
+  failedSubmissionWrites.delete(entry[0]);
+  // An existing generic retry may still close over the discarded candidate.
+  retry=null;
+  updateSaved();
+  return true;
+}
 
 // Track unresolved persistence failures by the existing, fully scoped storage key.
 // Failed writes retain the exact value in memory until that key is saved again.
@@ -670,8 +689,15 @@ async function submit() {
   const t=currentTest();
   if (!t) return;
   const scope=sessionKey, workspace=state, k=activeKey();
-  // Capture once, before any storage or marking await. Retry owns this ID.
-  const snapshot={schema:"folio-attempt-v1",id:"attempt/"+scope+"/"+uid(),k,time:Date.now(),scope,test:unsignedTest(t),answers:freezeAnswers(t)};
+  // Reuse a failed insert even after returning to the room. Never substitute
+  // edited draft answers or silently replace a different assessment version.
+  const writeKey=submissionWriteKey(scope,k,t.id);
+  const retained=failedSubmissionWrites.get(writeKey);
+  const snapshot=retained || {schema:"folio-attempt-v1",id:"attempt/"+scope+"/"+uid(),k,time:Date.now(),scope,test:unsignedTest(t),answers:freezeAnswers(t)};
+  if (retained && JSON.stringify(retained.test)!==JSON.stringify(unsignedTest(t))) {
+    report(Error("The assessment version differs from your unsaved frozen submission. Download it before explicitly discarding it or reopening the original assessment."));
+    return;
+  }
   let saved=null;
   savingAttempt=true;
   syncUnloadGuard();
@@ -693,9 +719,21 @@ async function submit() {
         }
         if (previous) {
           validateRecoveredAttempt(previous,pending,scope);
+          const candidate=failedSubmissionWrites.get(writeKey);
+          if (candidate && (previous.id!==candidate.id ||
+              JSON.stringify(previous)!==JSON.stringify(candidate)))
+            throw Error("A different submission is already pending. Your unsaved frozen submission is protected; download it and resolve the pending submission before retrying.");
           saved=previous;
         } else {
+          // Retain before the first write await, including uncertain commit
+          // acknowledgements. Do not clear until the exact insert is verified.
+          failedSubmissionWrites.set(writeKey,snapshot);
+          updateSaved();
           saved=await persistFrozenAttempt(snapshot);
+        }
+        if (failedSubmissionWrites.get(writeKey)?.id===saved.id) {
+          failedSubmissionWrites.delete(writeKey);
+          updateSaved();
         }
         // Storage may complete after the original visit has been replaced.
         if (sessionKey!==scope || state!==workspace || state.tests[k]?.id!==t.id)
@@ -712,7 +750,7 @@ async function submit() {
     });
   } finally {
     savingAttempt=false;
-    syncUnloadGuard();
+    updateSaved();
   }
 }
 

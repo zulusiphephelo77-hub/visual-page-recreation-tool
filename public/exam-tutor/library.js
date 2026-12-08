@@ -97,7 +97,8 @@ function recoverCatalogConflict() {
 function workspaceWriteBackup() {
   return JSON.stringify({
     workspaces:Object.fromEntries(failedWorkspaceWrites),
-    unsavedAnswers:Object.fromEntries(failedDraftWrites)
+    unsavedAnswers:Object.fromEntries(failedDraftWrites),
+    unsavedSubmissions:[...failedSubmissionWrites.values()]
   },null,2);
 }
 function writeRecoveryPanel() {
@@ -109,6 +110,12 @@ function writeRecoveryPanel() {
       (workspaceWriteConflicts.has(sessionKey)?localButton("reload-workspace-conflict","Reload saved workspace"):"")+
       (state.view==="test" && ["assessment","assessments","teach"].includes(tab) && conflictingDraftParts(currentTest()).length
         ?localButton("reload-draft-conflict","Reload conflicting saved answers"):""));
+  }
+  if (failedSubmissionWrites.size) {
+    actions.push('<p>A frozen submission has not been verified as saved. Your original submitted answers are retained in this tab. Download them before leaving; retry uses the original submission ID, not your edited draft.</p>'+
+      localButton("export-unsaved-submissions","Download unsaved submissions")+
+      (state.view==="test" && currentFailedSubmission()?localButton("retry-frozen-submission","Retry frozen submission","primary"):"")+
+      [...failedSubmissionWrites.values()].map(snapshot=>'<p>'+esc(snapshot.test.title)+' · '+esc(snapshot.scope)+' '+localButton("discard-frozen-submission","Discard unsaved copy","alt",'data-id="'+esc(snapshot.id)+'"')+'</p>').join(""));
   }
   if (catalogWriteConflict) actions.push('<p>The library changed in another tab. Download your conflicting catalog metadata before closing or refreshing Folio. Reload the newer catalog, then reapply your change or select the original file again.</p>'+
     localButton("export-catalog-conflict","Download conflicting catalog")+
@@ -932,6 +939,17 @@ async function libraryAction(el) {
   switch (a) {
     case "export-unsaved-workspaces":
       download("Folio-unsaved-workspaces.json",workspaceWriteBackup(),"application/json");
+      break;
+    case "export-unsaved-submissions":
+      if (failedSubmissionWrites.size) download("Folio-unsaved-submissions.json",JSON.stringify([...failedSubmissionWrites.values()],null,2),"application/json");
+      break;
+    case "retry-frozen-submission":
+      if (state.view==="test" && currentFailedSubmission()) await submit();
+      break;
+    case "discard-frozen-submission":
+      if (!savingAttempt && [...failedSubmissionWrites.values()].some(snapshot=>snapshot.id===id) &&
+          confirm("Discard only this tab's unsaved frozen submission copy? Download it first. Any already committed submission and your current draft will not be deleted.") &&
+          discardFailedSubmission(id)) render();
       break;
     case "retry-workspace-write":
       if (failedWorkspaceWrites.has(sessionKey)) {save();render();}

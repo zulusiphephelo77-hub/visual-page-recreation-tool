@@ -152,8 +152,30 @@ try{
  });
  await step("Frozen submission and partial grade are shared between tabs",async()=>{
   await a.locator('input[type=radio][data-key="choice"]').first().check();
+  // Fail one native insert call before commit. The UI must expose the exact
+  // frozen candidate and keep it across a new submit click.
+  await a.evaluate(()=>{
+    const original=Materials.add;
+    Materials.add=async function(record){
+      if(record.id.startsWith("attempt/")){
+        Materials.add=original;
+        throw Error("Injected submission insert failure");
+      }
+      return original.call(this,record);
+    };
+  });
   await click(a,'[data-action="submit"]');
+  await visible(a,'[data-library="export-unsaved-submissions"]');
+  await idle(a);
+  assert.equal(await exitBlocked(a),true);
+  const unsaved=await download(a,'[data-library="export-unsaved-submissions"]');
+  assert.equal(unsaved.length,1);
+  assert.equal(unsaved[0].answers.code,firstAnswer);
+  await a.locator('textarea[data-key]').first().fill("Edited after failed submission");
+  await click(a,'[data-library="retry-frozen-submission"]');
   await visible(a,"#attempt-picker");await idle(a);
+  assert.equal(await a.evaluate(()=>failedSubmissionWrites.size),0);
+  assert.equal(await a.evaluate(()=>chosenAttempt().id),unsaved[0].id);
   attempt=await download(a,'[data-library="export-attempt"]');
   assert.equal(attempt.answers.code,firstAnswer);
   assert.equal(attempt.result.rows.find(r=>r.key==="code").earned,null);
