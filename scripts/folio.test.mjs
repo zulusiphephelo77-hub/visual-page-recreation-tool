@@ -1975,3 +1975,54 @@ test("initial marking retains local marks without persisting raw bridge diagnost
  assert.match(run("writes[0].insights.priorities[0]"),/connection was interrupted/);
  assert.doesNotMatch(run("JSON.stringify(writes[0])"),/PRIVATE/);
 });
+
+ // PR 66: pack import recovery survives a replaced visit.
+test("pack import pauses after a committed blob and retries its original identity",async()=>{
+ const {run,records,events}=packImportHarness();
+ run("var originalAdd=Materials.add;Materials.add=async record=>{await originalAdd(record);location.hash='#elsewhere'}");
+ await run("importPack(item.file)");
+ const id=run("pendingPackImport.id");
+ assert.equal(run("pendingPackImport.stored"),true);
+ assert.equal(run("catalog.packs.length"),1);
+ assert.equal(run("hasUncommittedLearnerWork()"),true);
+ assert.equal(records.has("pack/"+id),true);
+ assert.equal(run("retry"),null);
+ run("Materials.add=originalAdd;state=fresh();sessionKey='other';catalog=structuredClone(catalog)");
+ await run("resumePackImport()");
+ assert.equal(run("pendingPackImport"),null);
+ assert.equal(run("catalog.packs[1].id"),id);
+ assert.equal(events.filter(e=>e[0]==="add").length,1);
+ assert.equal(new URLSearchParams(run("location.hash")).get("id"),id);
+ assert.equal(run("hasUncommittedLearnerWork()"),false);
+});
+test("pack retry refuses mismatching stored content after catalog reload",async()=>{
+ const {run,records,events}=packImportHarness();
+ run("var originalAdd=Materials.add;Materials.add=async record=>{await originalAdd(record);location.hash='#elsewhere'}");
+ await run("importPack(item.file)");
+ const key="pack/"+run("pendingPackImport.id");
+ const changed={id:key,pack:{...exampleImportedPack(),subject:"Different content"}};
+ records.set(key,changed);
+ run("Materials.add=originalAdd;catalog=structuredClone(catalog)");
+ await run("resumePackImport()");
+ assert.match(run("problem"),/could not be verified/);
+ assert.equal(run("catalog.packs.length"),1);
+ assert.equal(records.get(key),changed);
+ assert.equal(events.filter(e=>e[0]==="remove").length,0);
+ assert.equal(run("discardPackImport()"),true);
+ assert.equal(records.get(key),changed);
+ assert.equal(run("pendingPackImport"),null);
+});
+test("pack file read navigation pauses before insert and prevents replacing the retained file",async()=>{
+ const {run,records,events}=packImportHarness();
+ run("item.file.text=async()=>{location.hash='#elsewhere';return raw}");
+ await run("importPack(item.file)");
+ const id=run("pendingPackImport.id");
+ assert.equal(records.size,1);
+ assert.equal(events.length,0);
+ assert.equal(run("pendingPackImport.stored"),false);
+ await run("importPack({text:async()=>raw})");
+ assert.equal(run("pendingPackImport.id"),id);
+ assert.equal(run("discardPackImport()"),true);
+ assert.equal(run("hasUncommittedLearnerWork()"),false);
+ assert.equal(records.size,1);
+});

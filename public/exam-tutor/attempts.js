@@ -1084,6 +1084,7 @@ function schemaPack(x) {
   return x;
 }
 async function registerPackImport(item,owner) {
+  item.check?.();
   requireUploadCatalog(owner,"");
   const {id}=item;
   if (owner.packs.some(p=>p.id===id) || owner.folders.some(f=>f.id===id))
@@ -1092,12 +1093,24 @@ async function registerPackImport(item,owner) {
     item.pack=schemaPack(JSON.parse(await item.file.text()));
     item.meta={id,name:item.pack.subject};
   }
+  item.check?.();
   requireUploadCatalog(owner,"");
   const key="pack/"+id;
+  if (item.stored && item.storedOwner!==owner) {
+    const record=await Materials.get(key);
+    item.check?.();
+    requireUploadCatalog(owner,"");
+    if (record?.id!==key || JSON.stringify(record.pack)!==JSON.stringify(item.pack))
+      throw Error("The stored study pack could not be verified. Download the original file before discarding this import.");
+    item.storedOwner=owner;
+  }
   if (!item.stored) {
     await Materials.add({id:key,pack:item.pack});
     item.stored=true;
+    item.storedOwner=owner;
   }
+  // A route change after commit pauses registration, not the durable blob.
+  item.check?.();
   try {
     requireUploadCatalog(owner,"");
     if (owner.packs.some(p=>p.id===id) || owner.folders.some(f=>f.id===id))
@@ -1123,18 +1136,44 @@ async function registerPackImport(item,owner) {
     throw Error("Could not register the study pack. Retry this import. "+errorText(error));
   }
 }
+async function resumePackImport(item=pendingPackImport) {
+  if (busy || !item || pendingPackImport!==item || catalogRestoreError ||
+      workspaceRecoveryActive() || catalogWriteConflict) return;
+  const owner=catalog,workspace=state,scope=sessionKey,originHash=location.hash;
+  const owns=()=>pendingPackImport===item && catalog===owner && state===workspace &&
+    sessionKey===scope && location.hash===originHash && !catalogRestoreError && !workspaceRecoveryActive();
+  const check=()=>{
+    if (!owns()) throw Error("Study pack import paused. Retry from Unsaved changes.");
+    requireUploadCatalog(owner,"");
+  };
+  return run("Importing your study pack…",async()=>{
+    check();
+    item.check=check;
+    try {await registerPackImport(item,owner);}
+    finally {delete item.check;}
+    const open=owns();
+    pendingPackImport=null;
+    if (open) location.hash=new URLSearchParams({kind:"pack",id:item.id,tab:"teach"}).toString();
+    toast("Study pack imported.");
+  },{operationGuard:owns}).finally(()=>updateSaved());
+}
 async function importPack(file) {
   if (!file || busy || catalogRestoreError || workspaceRecoveryActive()) return;
-  const owner=catalog, originHash=location.hash;
-  const item={id:uid(),file,pack:null,meta:null,stored:false};
-  return run("Importing your study pack…",async()=>{
-    await registerPackImport(item,owner);
-    // navigate() is intentionally locked during run(). Publish the route
-    // only after successful registration and respect browser navigation.
-    if (location.hash===originHash)
-      location.hash=new URLSearchParams({kind:"pack",id:item.id,tab:"teach"}).toString();
-    toast("Study pack imported.");
-  });
+  if (pendingPackImport) {
+    toast("Finish or discard the unfinished study pack import before choosing another file.");
+    return;
+  }
+  pendingPackImport={id:uid(),file,pack:null,meta:null,stored:false};
+  updateSaved();
+  return resumePackImport();
+}
+function discardPackImport() {
+  if (busy || !pendingPackImport) return false;
+  // Forget only this page's candidate; never delete a durable pack here.
+  pendingPackImport=null;
+  retry=null;
+  updateSaved();
+  return true;
 }
 
 function visualSection(s) {

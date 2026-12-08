@@ -115,7 +115,7 @@ function save() {
   updateSaved();
 }
 // Page-owned upload batch survives visit replacement, never browser exit.
-let pendingUpload=null;
+let pendingUpload=null,pendingPackImport=null;
 function savedStatus() {
   if (workspaceRecoveryActive() || catalogRestoreError!==null)
     return {text:"Restore failed · original protected",ok:false};
@@ -125,6 +125,8 @@ function savedStatus() {
     return {text:"Submission save unverified · back up submission",ok:false};
   if (pendingUpload?.queue.length)
     return {text:"Documents not fully saved · recover uploads",ok:false};
+  if (pendingPackImport)
+    return {text:"Study pack not fully saved · recover import",ok:false};
   if (!storageOK || failedWorkspaceWrites.size || hasDraftFailures())
     return {text:"Save failed · back up answers",ok:false};
   if (historyOwner?.workspace===state && historyOwner.scope===sessionKey && historyStatus==="failed")
@@ -138,7 +140,7 @@ function savedStatus() {
 let unloadGuardAttached=false;
 function hasUncommittedLearnerWork() {
   return Boolean(failedWorkspaceWrites.size || failedDraftWrites.size ||
-    catalogWriteConflict || savingAttempt || failedSubmissionWrites.size || pendingUpload?.queue.length);
+    catalogWriteConflict || savingAttempt || failedSubmissionWrites.size || pendingUpload?.queue.length || pendingPackImport);
 }
 function protectUnsavedExit(event) {
   // Recheck at dispatch in case the state was resolved since registration.
