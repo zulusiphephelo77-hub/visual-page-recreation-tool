@@ -890,3 +890,96 @@ test("bridge propagates classified service failures without inventing an answer"
  run("window.parent.requestFolioTutor=async()=>{throw Error('network')}");
  await assert.rejects(run("ask('chat',{})"),e=>e.code==="AI_BRIDGE_FAILED");
 });
+
+function draftRestoreHarness(){
+ const records=new Map(),writes=[],blocked=new Set();
+ const run=load({localStorage:{
+   getItem:k=>records.get(k)??null,
+   setItem(k,v){if(blocked.has(k))throw Error("Quota exceeded");records.set(k,v);writes.push(k);}
+ },confirm:()=>true,location:{hash:"#original"},document:{addEventListener(){},querySelector(){return null;}}});
+ run(`sessionKey='room';state=fresh();state.plan={lessons:[{}]};state.view='test';
+ var t={id:'t',title:'Test',questions:[
+   {id:'a',type:'programming',prompt:'Code',marks:3},
+   {id:'b',type:'single',prompt:'Pick',marks:2,options:['A','B','C','D'],correct:'A'},
+   {id:'c',type:'multi',prompt:'Pick two',marks:2,options:['A','B','C','D'],correct:['A','C']}
+ ]};state.tests['lesson-0']=t;
+ state.answers.t={a:'  original code\\n',b:'B',c:['D','A']};
+ var backup=draftFile(t);backup.answers={a:'  restored code\\n',b:'',c:[]};
+ var notices=[];render=()=>{};toast=x=>notices.push(x);save=()=>{};`);
+ return {run,records,writes,blocked};
+}
+test("strict backup validation rejects missing, extra, null and malformed answers before writes",async()=>{
+ const {run,writes}=draftRestoreHarness();
+ const original=run("JSON.stringify(state.answers.t)");
+ for(const expr of ["delete backup.answers.a","backup.answers.a=null","backup.answers.extra='unrecognised'","backup.answers.c=['A','A']","backup.answers.b='Invalid'"]){
+  run("var bad=structuredClone(backup);"+expr.replaceAll("backup.","bad."));
+  await assert.rejects(run("restoreDraftBackup({text:async()=>JSON.stringify(bad)})"),/missing or unknown|Invalid/);
+  assert.equal(run("JSON.stringify(state.answers.t)"),original);
+  assert.equal(writes.length,0);
+ }
+});
+test("valid backups round-trip exact strings, empty answers and selection order",async()=>{
+ const {run,records,writes}=draftRestoreHarness();
+ run("backup.answers.c=['C','A']");
+ await run("restoreDraftBackup({text:async()=>JSON.stringify(backup)})");
+ assert.equal(run("JSON.stringify(draftFile(t))"),run("JSON.stringify(backup)"));
+ assert.equal(writes.length,3);
+ assert.equal(records.get(run("draftPrefix(t)+'a'")),JSON.stringify("  restored code\n"));
+ assert.equal(run("notices[0]"),"Answers restored.");
+});
+test("wrong scope, version or cancelled restore changes no learner data",async()=>{
+ const {run,writes}=draftRestoreHarness();
+ const original=run("JSON.stringify(state.answers.t)");
+ for(const expr of ["bad.scope='other'","bad.assessment.id='other'","bad.assessment.questions[0].prompt='Changed'","bad.schema='wrong'"]){
+  run("var bad=structuredClone(backup);"+expr);
+  await assert.rejects(run("restoreDraftBackup({text:async()=>JSON.stringify(bad)})"),/different assessment/);
+ }
+ run("confirm=()=>false");
+ assert.equal(await run("restoreDraftBackup({text:async()=>JSON.stringify(backup)})"),false);
+ assert.equal(run("JSON.stringify(state.answers.t)"),original);
+ assert.equal(writes.length,0);
+});
+test("stale restore after workspace switch or newer restore cannot apply",async()=>{
+ const {run,writes}=draftRestoreHarness();
+ run("var release;var pending=restoreDraftBackup({text:()=>new Promise(r=>release=r)});var old=state;state=fresh();state.plan=old.plan;state.tests=old.tests;state.view='test';release(JSON.stringify(backup))");
+ assert.equal(await run("pending"),false);
+ assert.equal(writes.length,0);
+ run("state=old;var staleRelease;var stale=restoreDraftBackup({text:()=>new Promise(r=>staleRelease=r)})");
+ await run("restoreDraftBackup({text:async()=>JSON.stringify(backup)})");
+ run("staleRelease(JSON.stringify(backup))");
+ assert.equal(await run("stale"),false);
+ assert.equal(writes.length,3);
+});
+test("edits during backup reading are not overwritten",async()=>{
+ const {run,writes}=draftRestoreHarness();
+ run("var release;var pending=restoreDraftBackup({text:()=>new Promise(r=>release=r)});state.answers.t.a='new edit';release(JSON.stringify(backup))");
+ await assert.rejects(run("pending"),/draft changed/);
+ assert.equal(run("state.answers.t.a"),"new edit");
+ assert.equal(writes.length,0);
+});
+test("partial restore write failure retains all exact restored answers in memory",async()=>{
+ const {run,records,blocked}=draftRestoreHarness();
+ const key=run("draftPrefix(t)+'a'");
+ blocked.add(key);
+ await run("restoreDraftBackup({text:async()=>JSON.stringify(backup)})");
+ assert.equal(run("JSON.stringify(state.answers.t)"),run("JSON.stringify(backup.answers)"));
+ assert.equal(run("hasDraftFailures()"),true);
+ assert.match(run("notices[0]"),/in memory/);
+ run("state.answers={};restoreDraft(t)");
+ assert.equal(run("state.answers.t.a"),"  restored code\n");
+ blocked.delete(key);
+ assert.equal(run("persistDraftValue(draftPrefix(t)+'a',state.answers.t.a)"),true);
+ assert.equal(run("hasDraftFailures()"),false);
+ assert.equal(records.get(key),JSON.stringify("  restored code\n"));
+});
+test("invalid stored answer types do not replace an existing in-memory answer",()=>{
+ const {run,records}=draftRestoreHarness();
+ records.set(run("draftPrefix(t)+'a'"),"null");
+ records.set(run("draftPrefix(t)+'b'"),JSON.stringify("Invalid"));
+ records.set(run("draftPrefix(t)+'c'"),JSON.stringify(["A","A"]));
+ const original=run("JSON.stringify(state.answers.t)");
+ run("restoreDraft(t)");
+ assert.equal(run("JSON.stringify(state.answers.t)"),original);
+ assert.equal(run("failedDraftReads.size"),3);
+ assert.equal(run("hasDraftFailures()"),true);
+});
