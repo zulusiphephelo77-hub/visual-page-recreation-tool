@@ -118,7 +118,10 @@ function writeRecoveryPanel() {
   if (failedSubmissionWrites.size) {
     actions.push('<p>A frozen submission has not been verified as saved. Your original submitted answers are retained in this tab. Download them before leaving; retry uses the original submission ID, not your edited draft.</p>'+
       localButton("export-unsaved-submissions","Download unsaved submissions")+
-      (!readOnly && state.view==="test" && currentFailedSubmission()?localButton("retry-frozen-submission","Retry frozen submission","primary"):"")+
+      (!readOnly && state.view==="test" && currentFailedSubmission()?
+        (submissionHistoryConflicts.has(currentFailedSubmission())
+          ?localButton("review-conflicting-submission","Review saved submission","primary")
+          :localButton("retry-frozen-submission","Retry frozen submission","primary")):"")+
       [...failedSubmissionWrites.values()].map(snapshot=>'<p>'+esc(snapshot.test.title)+' · '+esc(snapshot.scope)+' '+(readOnly?"":localButton("discard-frozen-submission","Discard unsaved copy","alt",'data-id="'+esc(snapshot.id)+'"'))+'</p>').join(""));
   }
   if (pendingUpload?.queue.length) {
@@ -1187,8 +1190,12 @@ async function libraryAction(el) {
     case "discard-uploads":
       if (pendingUpload && confirm("Discard only the unfinished upload queue? Download or retain the original files first. Completed documents and any stored but unregistered data will not be deleted.") && discardUploads()) render();
       break;
+    case "review-conflicting-submission":
+      if (state.view==="test") await reviewConflictingSubmission();
+      break;
     case "retry-frozen-submission":
-      if (state.view==="test" && currentFailedSubmission()) await submit();
+      if (state.view==="test" && currentFailedSubmission() &&
+          !submissionHistoryConflicts.has(currentFailedSubmission())) await submit();
       break;
     case "discard-frozen-submission":
       if (!savingAttempt && [...failedSubmissionWrites.values()].some(snapshot=>snapshot.id===id) &&

@@ -12,6 +12,7 @@ const failedSubmissionWrites=new Map();
 const preflightSubmissionCandidates=new WeakSet();
 // Preserve the history baseline of an attempted insert across retries.
 const submissionInsertBaselines=new WeakMap();
+const submissionHistoryConflicts=new WeakSet();
 const submissionWriteKey=(scope,k,testId)=>JSON.stringify([scope,k,testId]);
 function currentFailedSubmission() {
   const t=currentTest();
@@ -443,7 +444,9 @@ async function restoreSubmissionBackup(file) {
       return false;
     }
     if (!confirm("Restore this frozen submission for the current assessment? Only this assessment's backup entry will be staged. Your draft and saved submissions will not change. Select Retry frozen submission to save it.")) return false;
-    failedSubmissionWrites.set(key,candidate);
+    // Restoring the identical file must not erase a live candidate's
+    // insertion baseline or conflict state.
+    failedSubmissionWrites.set(key,original||candidate);
     retry=null;
     render();
     updateSaved();
@@ -848,8 +851,10 @@ async function submit() {
           const candidate=failedSubmissionWrites.get(writeKey);
           if (candidate && (previous.id!==candidate.id ||
               JSON.stringify(previous)!==JSON.stringify(candidate))) {
-            if (!preflightSubmissionCandidates.has(candidate))
+            if (!preflightSubmissionCandidates.has(candidate)) {
+              submissionHistoryConflicts.add(candidate);
               throw Error("A different submission is already pending. Your unsaved frozen submission is protected; download it and resolve the pending submission before retrying.");
+            }
             // Resume the authoritative earlier attempt as before. Do not
             // discard the uninserted candidate or substitute its answers.
             toast("An earlier submission was recovered. Your unsaved frozen answers remain available to download or retry after marking.");
@@ -865,8 +870,10 @@ async function submit() {
           try {
             saved=await persistFrozenAttempt(snapshot,submissionInsertBaselines.get(snapshot));
           } catch(error) {
-            if (error.code==="SUBMISSION_HISTORY_CONFLICT" && state===workspace && sessionKey===scope)
-              historyLoad=null;
+            if (error.code==="SUBMISSION_HISTORY_CONFLICT") {
+              submissionHistoryConflicts.add(snapshot);
+              if (state===workspace && sessionKey===scope) historyLoad=null;
+            }
             throw error;
           }
         }
@@ -893,6 +900,27 @@ async function submit() {
     savingAttempt=false;
     updateSaved();
   }
+}
+
+async function reviewConflictingSubmission() {
+  const candidate=currentFailedSubmission(),workspace=state,scope=sessionKey;
+  if (busy || savingAttempt || !candidate || !submissionHistoryConflicts.has(candidate) ||
+      catalogRestoreError || workspaceRecoveryActive()) return false;
+  const presentation=gradingPresentationOwner();
+  const owns=()=>presentation() && currentFailedSubmission()===candidate;
+  return run("Recovering saved submission history…",async()=>{
+    if (!owns()) return;
+    const recovered=await hydrateDrafts({preserveHistory:true});
+    if (!owns()) return;
+    if (!recovered) throw Error("Saved submission history could not be recovered. Your frozen answers are still protected.");
+    const latest=currentHistory().filter(a=>a.k===candidate.k && a.test.id===candidate.test.id)
+      .sort((a,b)=>compareAttemptOrder(b,a))[0];
+    if (!latest) throw Error("No matching saved submission is available. Download your frozen answers before resolving the conflict.");
+    state.selectedAttempt=latest.id;
+    state.last=latest.k;
+    change("results");
+    toast("Saved submission opened for review. Your unsaved frozen answers remain available to download.");
+  },{operationGuard:owns});
 }
 
 function historyView() {

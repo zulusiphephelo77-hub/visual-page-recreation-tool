@@ -2220,3 +2220,38 @@ test("stale submit retains its frozen candidate and never advances the insertion
  assert.equal(writes.length,0);
  assert.equal(records.size,1);
 });
+
+ // PR 72: review does not silently rebase a conflicted frozen candidate.
+test("conflicting submission review loads saved history without inserting or marking",async()=>{
+ const records=new Map(),writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>[...records.keys()],get:async id=>records.get(id),
+   add:async(snapshot,guard)=>{
+     records.set("attempt/room/winner",{...structuredClone(snapshot),id:"attempt/room/winner",answers:{q:"other tab"}});
+     guard(records.get("attempt/room/winner"),"attempt/room/winner");
+     writes.push(snapshot);
+   }});
+ run("change=view=>{state.view=view};toast=()=>{};state.view='test'");
+ await run("submit()");
+ const candidate=run("currentFailedSubmission()");
+ assert.equal(run("submissionHistoryConflicts.has(currentFailedSubmission())"),true);
+ await run("reviewConflictingSubmission()");
+ assert.equal(run("state.view"),"results");
+ assert.equal(run("state.selectedAttempt"),"attempt/room/winner");
+ assert.equal(run("currentFailedSubmission()"),candidate);
+ assert.equal(run("currentFailedSubmission().answers.q"),"  original code\n");
+ assert.equal(run("graded.length"),0);
+ assert.equal(writes.length,0);
+ assert.equal(records.size,1);
+});
+test("reimporting identical frozen backup preserves live conflict baseline and identity",async()=>{
+ const run=recoveryHarness({get:async()=>null});
+ run(`var confirm=()=>true;toast=()=>{};state.view='test';
+ var candidate={schema:'folio-attempt-v1',id:'attempt/room/original',scope:'room',k:'lesson-0',time:1,test:unsignedTest(currentTest()),answers:{q:'exact'}};
+ failedSubmissionWrites.set(submissionWriteKey('room','lesson-0','t'),candidate);
+ submissionInsertBaselines.set(candidate,['attempt/room/prior']);
+ submissionHistoryConflicts.add(candidate);`);
+ assert.equal(await run("restoreSubmissionBackup({text:async()=>JSON.stringify([candidate])})"),true);
+ assert.equal(run("currentFailedSubmission()===candidate"),true);
+ assert.equal(run("submissionHistoryConflicts.has(currentFailedSubmission())"),true);
+ assert.equal(run("submissionInsertBaselines.get(currentFailedSubmission())[0]"),"attempt/room/prior");
+});
