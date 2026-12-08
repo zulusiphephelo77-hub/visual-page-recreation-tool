@@ -652,7 +652,22 @@ function validateMarkInsights(raw) {
     invalidTutorResponse("marking insights");
   return {strengths:raw.strengths,weaknesses:raw.weaknesses,priorities:raw.priorities,worked:raw.worked};
 }
+// Grade storage belongs to the immutable attempt; presenting it belongs to
+// the original route and selection. These are separate authorities.
+function gradingRouteOwner() {
+  const workspace=state,scope=sessionKey,course=state.plan;
+  const hash=typeof location==="undefined"?null:location.hash;
+  return ()=>state===workspace && sessionKey===scope && state.plan===course &&
+    (typeof location==="undefined" || location.hash===hash);
+}
+function gradingPresentationOwner() {
+  const route=gradingRouteOwner(),view=state.view,current=state.current,
+    mockIndex=state.mockIndex,selected=state.selectedAttempt;
+  return ()=>route() && state.view===view && state.current===current &&
+    state.mockIndex===mockIndex && state.selectedAttempt===selected;
+}
 async function gradeAttempt(a) {
+  const presentation=gradingPresentationOwner();
   const workspace=state,scope=sessionKey,course=state.plan,t=state.tests[a.k];
   const requireOwner=()=>{
     if(state!==workspace || sessionKey!==scope || state.plan!==course || workspace.tests[a.k]!==t)
@@ -667,7 +682,7 @@ async function gradeAttempt(a) {
   const prior=stored ? validateRecoveredGrade(stored,a) : a.result;
   requireOwner();
   if(prior && prior.markedMax===prior.max)
-    return finishGrade(a,prior.rows,{strengths:prior.strengths||[],weaknesses:prior.weaknesses||[],priorities:prior.priorities||[],worked:prior.worked||""},prior);
+    return finishGrade(a,prior.rows,{strengths:prior.strengths||[],weaknesses:prior.weaknesses||[],priorities:prior.priorities||[],worked:prior.worked||""},prior,presentation);
   const index=a.k.startsWith("lesson-")?Number(a.k.slice(7)):course.lessons.length;
   // All current formats share deterministic scoring; existing awarded rows
   // remain immutable on retry. Only unresolved written rows go to AI.
@@ -701,7 +716,7 @@ async function gradeAttempt(a) {
     }
   }
   requireOwner();
-  return finishGrade(a,rows,insights,prior);
+  return finishGrade(a,rows,insights,prior,presentation);
 }
 function guardGradeWrite(a,expected,record) {
   const current=validateRecoveredGrade(record,a);
@@ -711,7 +726,7 @@ function guardGradeWrite(a,expected,record) {
     throw error;
   }
 }
-async function finishGrade(a, rows, insights, expected=a.result) {
+async function finishGrade(a, rows, insights, expected=a.result, presentation=gradingPresentationOwner()) {
   const scope=sessionKey, workspace=state;
   const ps = leaves(a.test),
     markedMax = rows.reduce((n, r, i) => n + (r.earned === null ? 0 : ps[i].marks), 0);
@@ -735,8 +750,11 @@ async function finishGrade(a, rows, insights, expected=a.result) {
   attemptRows=mergeAttemptHistory([a,...attemptRows.filter(x=>x.id!==a.id)],[]);
   const current=belongsToCurrentAssessment(state,a);
   if (current) refreshLatestMarkedResults(state,attemptRows);
-  if (current) state.last=a.k;
-  state.selectedAttempt = a.id;
+  const showResult=presentation();
+  if (showResult) {
+    if (current) state.last=a.k;
+    state.selectedAttempt = a.id;
+  }
   if (pendingFor(state,a.k,a.test.id)===a.id) setPending(state,a.test.id,null);
   if (state.pending?.id === a.id) state.pending = null;
   save();
@@ -744,6 +762,11 @@ async function finishGrade(a, rows, insights, expected=a.result) {
       result.max ? " · written feedback pending" : "") +
     "\n" + rows.map((r, i) => ps[i].label + ". " + (r.earned ?? "Pending") + " / " + ps[i].marks + " · " + r
       .feedback).join("\n"), "feedback/" + a.id);
+  if (!showResult) {
+    // Keep the committed grade in history, without changing the learner's
+    // destination or starting a new background AI request.
+    return;
+  }
   change("results");
   if (current && a.k.startsWith("lesson-") && state.plan && !state.plan.offline && !state.plan.sample) {
     const index = Number(a.k.slice(7)) + 1;
@@ -757,7 +780,7 @@ async function submit() {
   if (savingAttempt || busy) return;
   const t=currentTest();
   if (!t) return;
-  const scope=sessionKey, workspace=state, k=activeKey();
+  const scope=sessionKey, workspace=state, k=activeKey(), route=gradingRouteOwner();
   // Reuse a failed insert even after returning to the room. Never substitute
   // edited draft answers or silently replace a different assessment version.
   const writeKey=submissionWriteKey(scope,k,t.id);
@@ -827,13 +850,15 @@ async function submit() {
         attemptRows=mergeAttemptHistory([saved,...attemptRows.filter(x=>x.id!==saved.id)],[]);
         setPending(state,t.id,saved.id);
         if(state.pending?.k===k) state.pending=null;
-        state.selectedAttempt=saved.id;
+        if (route()) state.selectedAttempt=saved.id;
         state.submitted=[...new Set([...(state.submitted||[]),saved.k])];
         save();
         message("You",makeBackup(saved.test,saved.answers),saved.id);
       }
-      await gradeAttempt(saved);
-    });
+      // A completed insert is recoverable from history. Do not start
+      // inference when the learner has already requested another route.
+      if (route()) await gradeAttempt(saved);
+    },{operationGuard:route});
   } finally {
     savingAttempt=false;
     updateSaved();
@@ -923,7 +948,8 @@ async function assessmentAction(a, el) {
   if (a === "retry-mark") {
     const saved = chosenAttempt();
     if (!saved || !belongsToCurrentAssessment(state,saved)) throw Error("Select a current saved submission to retry.");
-    await run("Marking the frozen answers…", () => gradeAttempt(saved));
+    const presentation=gradingPresentationOwner();
+    await run("Marking the frozen answers…", () => gradeAttempt(saved),{operationGuard:presentation});
   }
   if (a === "retake") {
     const at = chosenAttempt();
@@ -978,10 +1004,10 @@ document.addEventListener("change", async e => {
       await restoreSubmissionBackup(file);
     }
     if (el.id === "import-feedback" && el.files.length) {
-      const scope=sessionKey, workspace=state, a=chosenAttempt();
+      const scope=sessionKey, workspace=state, a=chosenAttempt(),presentation=gradingPresentationOwner();
       if (busy || !a || a.scope!==scope) throw Error("Select a saved submission before importing feedback.");
       const b=JSON.parse(await el.files[0].text());
-      if (sessionKey!==scope || state!==workspace || chosenAttempt()!==a) return;
+      if (!presentation() || chosenAttempt()!==a) return;
       if (busy) throw Error("Another operation is running. Retry feedback import.");
       if (b?.schema !== "folio-feedback-v1" || a.id !== b.attemptId) throw Error(
         "Feedback must match this submission ID.");
@@ -995,7 +1021,7 @@ document.addEventListener("change", async e => {
         weaknesses: list(b.weaknesses),
         priorities: list(b.priorities),
         worked: typeof b.worked === "string" ? b.worked : ""
-      });
+      },a.result,presentation);
     }
   } catch (e) {
     report(e);

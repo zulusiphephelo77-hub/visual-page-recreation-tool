@@ -1894,3 +1894,57 @@ test("pending snapshot read rejection retains the preflight candidate without in
  assert.equal(run("currentFailedSubmission().answers.q"),"  original code\n");
  assert.equal(run("hasUncommittedLearnerWork()"),true);
 });
+
+ // PR 63: immutable grade publication is independent of presentation ownership.
+function gradingNavigationHarness(materials){
+ const run=load({Materials:materials,location:{hash:"#assessment"},localStorage:{getItem(){return null;},setItem(){}}});
+ run(`sessionKey='room';state=fresh();state.plan={id:'course',offline:true,lessons:[{},{}]};
+ state.view='test';state.current=0;state.selectedAttempt='other';
+ var t={id:'t',title:'Test',questions:[{id:'q',type:'programming',prompt:'Code',marks:2}]};
+ state.tests['lesson-0']=t;
+ var attempt={id:'attempt/room/one',scope:'room',k:'lesson-0',time:1,test:unsignedTest(t),answers:{q:'exact'}};
+ var insights={strengths:[],weaknesses:[],priorities:[],worked:''};
+ var rows=[{key:'q',earned:2,feedback:'Marked',model:'Code'}];
+ var changes=[],prefetch=0;change=v=>changes.push(v);save=()=>{};message=()=>{};render=()=>{};
+ ensureLesson=async()=>{prefetch++};`);
+ return run;
+}
+test("grade commit after route change preserves history without redirect or prefetch",async()=>{
+ let release;const writes=[];
+ const run=gradingNavigationHarness({put:async record=>{writes.push(record);await new Promise(resolve=>{release=resolve;});}});
+ run("state.plan.offline=false;var pendingGrade=finishGrade(attempt,rows,insights)");
+ run("location.hash='#library'");
+ release();await run("pendingGrade");
+ assert.equal(writes[0].id,"grade/attempt/room/one");
+ assert.equal(run("attemptRows[0].result.earned"),2);
+ assert.equal(run("state.results['lesson-0'].earned"),2);
+ assert.equal(run("state.selectedAttempt"),"other");
+ assert.equal(run("changes.length"),0);
+ assert.equal(run("prefetch"),0);
+ assert.equal(run("location.hash"),"#library");
+});
+test("late grade cannot replace a different selected attempt in the same route",async()=>{
+ let release;
+ const run=gradingNavigationHarness({put:async()=>new Promise(resolve=>{release=resolve;})});
+ const pending=run("finishGrade(attempt,rows,insights)");
+ run("state.selectedAttempt='new selection'");
+ release();await pending;
+ assert.equal(run("state.selectedAttempt"),"new selection");
+ assert.equal(run("attemptRows[0].result.earned"),2);
+ assert.equal(run("changes.length"),0);
+});
+test("submission saved during route navigation stays pending without starting marking",async()=>{
+ let release;const records=[];
+ const run=recoveryHarness({attemptKeys:async()=>[],get:async()=>null,add:async record=>{records.push(record);await new Promise(resolve=>{release=resolve;});}});
+ run("var location={hash:'#assessment'}");
+ const pending=run("submit()");
+ for(let i=0;i<20&&!release;i++)await Promise.resolve();
+ assert.equal(typeof release,"function");
+ run("location.hash='#library'");
+ release();await pending;
+ assert.equal(records.length,1);
+ assert.equal(run("pendingFor(state,'lesson-0','t')"),records[0].id);
+ assert.equal(run("graded.length"),0);
+ assert.equal(run("failedSubmissionWrites.size"),0);
+ assert.equal(run("location.hash"),"#library");
+});
