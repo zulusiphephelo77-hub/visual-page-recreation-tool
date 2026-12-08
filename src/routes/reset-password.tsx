@@ -1,11 +1,12 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { KeyRound, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
+import { subscribeFolioAuth } from "@/lib/folio-auth-lifecycle";
 
 export const Route = createFileRoute("/reset-password")({
   head: () => ({
@@ -21,24 +22,47 @@ export const Route = createFileRoute("/reset-password")({
   component: ResetPasswordPage,
 });
 
-function ResetPasswordPage() {
+export function ResetPasswordPage() {
   const navigate = useNavigate();
   const [ready, setReady] = useState(false);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // The recovery link carries type=recovery in the URL hash; Supabase turns that
-  // into a recovery session for us.
-  useEffect(() => {
-    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "PASSWORD_RECOVERY" || session) setReady(true);
+  const [status,setStatus]=useState("Checking your account session…");
+  const owner=useRef({active:false,userId:null as string|null,generation:0,submitting:false});
+
+  useEffect(()=>{
+    const current=owner.current;
+    current.active=true;
+    const dispose=subscribeFolioAuth((event,session)=>{
+      const id=event==="SIGNED_OUT"?null:session?.user?.id||null;
+      if(id!==current.userId){
+        current.generation++;
+        current.userId=id;
+        setPassword("");
+        setConfirm("");
+      }
+      setReady(Boolean(id));
+      setStatus(id?"":"Open the reset link from your email to continue. If the link expired, request a new one from the sign-in page.");
+    },()=>{
+      setReady(false);
+      setStatus("Account recovery is unavailable. You can still use the study workspace.");
     });
-    return () => sub.subscription.unsubscribe();
-  }, []);
+    return ()=>{
+      current.active=false;
+      current.generation++;
+      current.userId=null;
+      dispose();
+    };
+  },[]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    const current=owner.current;
+    if(!current.active || !current.userId || current.submitting || !ready)return;
+    const generation=current.generation,userId=current.userId;
+    const owns=()=>current.active && current.generation===generation && current.userId===userId;
     if (password.length < 6) {
       toast.error("Use at least 6 characters");
       return;
@@ -47,18 +71,33 @@ function ResetPasswordPage() {
       toast.error("The two passwords do not match");
       return;
     }
+    current.submitting=true;
     setBusy(true);
     try {
-      // Recovery sessions are exempt from the current-password requirement.
+      const {data,error:sessionError}=await supabase.auth.getSession();
+      if(!owns())return;
+      if(sessionError || data.session?.user.id!==userId){
+        current.generation++;
+        current.userId=null;
+        setReady(false);
+        setPassword("");
+        setConfirm("");
+        setStatus("Your account session expired. Request a new reset link or sign in again.");
+        return;
+      }
       const { error } = await supabase.auth.updateUser({ password });
+      if(!owns())return;
       if (error) {
         toast.error(error.message);
         return;
       }
       toast.success("Your password has been updated");
       await navigate({ to: "/", replace: true });
+    } catch {
+      if(owns())toast.error("Password update unavailable. Please retry or request a new reset link.");
     } finally {
-      setBusy(false);
+      current.submitting=false;
+      if(current.active)setBusy(false);
     }
   }
 
@@ -72,10 +111,7 @@ function ResetPasswordPage() {
           </div>
 
           {!ready ? (
-            <p className="mt-4 text-sm text-muted-foreground">
-              Open the reset link from your email to continue. If the link expired, request a new
-              one from the sign-in page.
-            </p>
+            <p role="status" className="mt-4 text-sm text-muted-foreground">{status}</p>
           ) : (
             <form onSubmit={submit} className="mt-6 space-y-4">
               <div className="space-y-2">
@@ -104,6 +140,10 @@ function ResetPasswordPage() {
               </Button>
             </form>
           )}
+          <div className="mt-4 flex flex-wrap gap-4 text-sm">
+            <Link to="/auth" className="text-primary underline">Return to sign in</Link>
+            <Link to="/" className="text-primary underline">Continue studying</Link>
+          </div>
         </div>
       </div>
     </div>
