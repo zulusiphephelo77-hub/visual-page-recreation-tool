@@ -10,6 +10,8 @@ const failedSubmissionWrites=new Map();
 // A preflight candidate has never attempted an insert. It cannot displace
 // an earlier pending submission discovered during history recovery.
 const preflightSubmissionCandidates=new WeakSet();
+// Preserve the history baseline of an attempted insert across retries.
+const submissionInsertBaselines=new WeakMap();
 const submissionWriteKey=(scope,k,testId)=>JSON.stringify([scope,k,testId]);
 function currentFailedSubmission() {
   const t=currentTest();
@@ -204,8 +206,28 @@ function validateRecoveredGrade(record,a) {
   if(r.worked!==undefined&&typeof r.worked!=="string")invalid();
   return {...r,markedMax:marked,strengths:r.strengths||[],weaknesses:r.weaknesses||[],priorities:r.priorities||[],worked:r.worked||""};
 }
-async function persistFrozenAttempt(snapshot) {
-  try{await Materials.add(snapshot);return snapshot;}
+function submissionHistoryGuard(snapshot,expectedIds) {
+  const remaining=new Set(expectedIds);
+  const conflict=()=>{
+    const error=Error("Submission history changed in another tab. Your frozen answers are protected. Download them, discard the unsaved copy if appropriate, and reopen the assessment before starting an explicit retake.");
+    error.code="SUBMISSION_HISTORY_CONFLICT";
+    throw error;
+  };
+  return (record,key)=>{
+    if (key===null) {
+      if (remaining.size) conflict();
+      return;
+    }
+    const a=validateRecoveredAttempt(record,key,snapshot.scope);
+    if (a.test.id===snapshot.test.id && !remaining.delete(a.id)) conflict();
+  };
+}
+async function persistFrozenAttempt(snapshot,expectedIds) {
+  try{
+    const guard=expectedIds===undefined?undefined:submissionHistoryGuard(snapshot,expectedIds);
+    await Materials.add(snapshot,guard);
+    return snapshot;
+  }
   catch(error){
     // An acknowledgement can fail after commit. Reuse only identical content.
     const existing=await Materials.get(snapshot.id);
@@ -838,7 +860,15 @@ async function submit() {
           preflightSubmissionCandidates.delete(snapshot);
           failedSubmissionWrites.set(writeKey,snapshot);
           updateSaved();
-          saved=await persistFrozenAttempt(snapshot);
+          if (!submissionInsertBaselines.has(snapshot))
+            submissionInsertBaselines.set(snapshot,attemptRows.filter(a=>a.test.id===t.id).map(a=>a.id));
+          try {
+            saved=await persistFrozenAttempt(snapshot,submissionInsertBaselines.get(snapshot));
+          } catch(error) {
+            if (error.code==="SUBMISSION_HISTORY_CONFLICT" && state===workspace && sessionKey===scope)
+              historyLoad=null;
+            throw error;
+          }
         }
         if (failedSubmissionWrites.get(writeKey)?.id===saved.id) {
           failedSubmissionWrites.delete(writeKey);

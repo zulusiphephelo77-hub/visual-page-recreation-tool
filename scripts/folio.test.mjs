@@ -2185,3 +2185,38 @@ test("all pending recovery exports bypass restore gates without mutating records
  assert.notEqual(run("pendingPackImport"),null);
  assert.equal(writes.length,0);
 });
+
+ // PR 71: history comparison is scoped to one assessment, not its position.
+test("submission history guard rejects unseen or missing same-version attempts",()=>{
+ const run=recoveryHarness({});
+ run(`var baselineAttempt={id:'attempt/room/old',scope:'room',time:1,k:'lesson-0',test:unsignedTest(currentTest()),answers:{q:'old'}};
+ var nextAttempt={...baselineAttempt,id:'attempt/room/new',time:2,answers:{q:'new'}};
+ var otherAttempt={...baselineAttempt,id:'attempt/room/other',test:{...baselineAttempt.test,id:'other'}};
+ var guard=submissionHistoryGuard(nextAttempt,[baselineAttempt.id]);`);
+ run("guard(otherAttempt,otherAttempt.id);guard(baselineAttempt,baselineAttempt.id);guard(null,null)");
+ assert.throws(()=>run("submissionHistoryGuard(nextAttempt,[])(baselineAttempt,baselineAttempt.id)"),e=>e.code==="SUBMISSION_HISTORY_CONFLICT");
+ assert.throws(()=>run("submissionHistoryGuard(nextAttempt,[baselineAttempt.id])(null,null)"),e=>e.code==="SUBMISSION_HISTORY_CONFLICT");
+});
+test("stale submit retains its frozen candidate and never advances the insertion baseline on retry",async()=>{
+ const records=new Map(),writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>[...records.keys()],get:async id=>records.get(id),
+   add:async (snapshot,guard)=>{
+     if(!records.size)records.set("attempt/room/concurrent",{...structuredClone(snapshot),id:"attempt/room/concurrent",answers:{q:"other tab"}});
+     for(const [key,record] of records)guard(record,key);
+     guard(null,null);
+     writes.push(snapshot);records.set(snapshot.id,snapshot);
+   }});
+ await run("submit()");
+ assert.match(run("problem"),/Submission history changed/);
+ const candidate=run("currentFailedSubmission()");
+ assert.equal(candidate.answers.q,"  original code\n");
+ assert.equal(records.size,1);
+ assert.equal(run("graded.length"),0);
+ assert.equal(run("historyLoad"),null);
+ run("state.answers.t.q='edited after conflict'");
+ await run("retry()");
+ assert.equal(run("currentFailedSubmission().id"),candidate.id);
+ assert.equal(run("currentFailedSubmission().answers.q"),"  original code\n");
+ assert.equal(writes.length,0);
+ assert.equal(records.size,1);
+});
