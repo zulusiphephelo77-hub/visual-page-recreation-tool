@@ -1,4 +1,8 @@
 # Roadmap
-## Active — Folio
-- [ ] Complete the first unmet phase of the uploaded instructions: one subject folder per existing course, folder management, and the complete subject workspace navigation while preserving existing study data.
-- [ ] Verify folder creation, rename, uploads, navigation, and existing SDS600 answers in the browser.
+## Complete — Folio
+- [x] Phase 1: one subject folder per existing course, subject management, full workspace navigation, and preservation of existing study data.
+- [x] Verify creation, stable rename, material uploads, all nine tabs, SDS600 content, saved answers, and mobile fit.
+
+## Active — Folio Phase 2
+- [ ] Complete document-processing states, editable document roles, memorandum links, and source-aware knowledge retrieval without inventing unreadable content.
+- [ ] Verify upload, extraction, classification, source references, and teaching with materials from two subjects.

@@ -1,0 +1,74 @@
+{
+  "results": [
+    {
+      "name": "Open self-contained HTML file with network disabled",
+      "status": "passed"
+    },
+    {
+      "name": "Open all fourteen lessons and assessments",
+      "status": "passed"
+    },
+    {
+      "name": "Open both 100-mark mock examinations",
+      "status": "passed"
+    },
+    {
+      "name": "Independent answers, refresh and room switching",
+      "status": "passed"
+    },
+    {
+      "name": "Download backup, restore exact content, clipboard fallback",
+      "status": "passed"
+    },
+    {
+      "name": "Partial submission, frozen export and external feedback",
+      "status": "passed"
+    },
+    {
+      "name": "Retake and preserve previous submission",
+      "status": "passed"
+    },
+    {
+      "name": "Academic theme at desktop and mobile widths",
+      "status": "passed"
+    },
+    {
+      "name": "One SDS600 folder, mandatory MCQs and local marks",
+      "status": "passed"
+    },
+    {
+      "name": "Create, rename, upload to, and reopen an independent subject folder",
+      "status": "passed"
+    },
+    {
+      "name": "Corrupt workspace remains protected across reload, retry and navigation",
+      "status": "passed"
+    },
+    {
+      "name": "Corrupt built-in pack is not automatically overwritten",
+      "status": "passed"
+    },
+    {
+      "name": "Corrupt library catalog is preserved, exported and recovered without resetting subjects",
+      "status": "passed"
+    },
+    {
+      "name": "Failed lesson preparation retains the selection and retries safely",
+      "status": "passed"
+    },
+    {
+      "name": "Document catalog write failure rolls back and retries the same upload",
+      "status": "passed"
+    },
+    {
+      "name": "Study pack catalog failure, retry, load recovery and assessment reload",
+      "status": "passed"
+    },
+    {
+      "name": "No network requests or uncaught errors",
+      "status": "passed"
+    }
+  ],
+  "errors": [],
+  "requests": []
+}

@@ -2243,9 +2243,13 @@ const Materials = (() => {
       req.onupgradeneeded = () => req.result.createObjectStore("sources", {
         keyPath: "id"
       });
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const database=req.result;
+        database.onversionchange=()=>{database.close();dbPromise=undefined;};
+        resolve(database);
+      };
       req.onerror = () => reject(new Error("Your browser could not open study storage."));
-    });
+    }).catch(error=>{dbPromise=undefined;throw error;});
     return dbPromise;
   }
   async function storage(mode, run) {
@@ -2512,17 +2516,45 @@ const fresh = () => ({
   tests: {},
   answers: {},
   results: {},
+  pendingByTest: {},
+  retakeFromByTest: {},
   chats: [],
   last: null
 });
 let state = fresh(),
   storageOK = true;
+// Only the active failed restoration owns this write guard.
+let workspaceRestoreError = null;
+let catalogRestoreError = null;
+const workspaceRecoveryActive = () => workspaceRestoreError !== null &&
+  workspaceRestoreError.key === sessionKey;
+
+function validateWorkspaceRecord(record) {
+  const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  const invalid = () => { throw Error("The saved workspace has an invalid structure."); };
+  if (!isRecord(record)) invalid();
+  // Old workspace versions may omit fields. Reject incompatible shapes,
+  // but keep unknown fields and existing IDs intact.
+  for (const key of ["lessons","tests","answers","results","pendingByTest","retakeFromByTest"])
+    if (Object.hasOwn(record,key) && !isRecord(record[key])) invalid();
+  for (const key of ["files","chats"])
+    if (Object.hasOwn(record,key) && !Array.isArray(record[key])) invalid();
+  if (Object.hasOwn(record,"current") && (!Number.isSafeInteger(record.current) || record.current<0)) invalid();
+  if (record.plan != null && (!isRecord(record.plan) || !Array.isArray(record.plan.lessons))) invalid();
+  if (record.tests && Object.values(record.tests).some(t=>!isRecord(t) || typeof t.id!=="string" || !Array.isArray(t.questions))) invalid();
+  return record;
+}
 let busy = "",
   problem = "",
   retry = null,
   toastTimer;
 
 function save() {
+  if (catalogRestoreError || workspaceRecoveryActive()) {
+    storageOK=false;
+    updateSaved();
+    return;
+  }
   try {
     if (sessionKey) localStorage.setItem(sessionKey, JSON.stringify({...state, answers: undefined, files: undefined}));
     storageOK = true;
@@ -2535,8 +2567,9 @@ function save() {
 function updateSaved() {
   const node = $("#saved");
   if (node) {
-    const ok=storageOK && !hasDraftFailures();
-    node.textContent = ok ? (navigator.onLine ? "Saved on this device" : "Offline · saved on this device") : "Save failed · back up answers";
+    const recovery=workspaceRecoveryActive() || catalogRestoreError!==null;
+    const ok=!recovery && storageOK && !hasDraftFailures();
+    node.textContent = recovery ? "Restore failed · original protected" : ok ? (navigator.onLine ? "Saved on this device" : "Offline · saved on this device") : "Save failed · back up answers";
     node.parentElement.classList.toggle("warn", !ok);
   }
 }
@@ -2592,21 +2625,42 @@ function change(view) {
 function errorText(err) {
   return err instanceof Error ? err.message : String(err);
 }
-async function run(label, fn) {
+async function run(label, fn, {selectionGuard=null}={}) {
   if (busy) return;
+  const owner=state, scope=sessionKey;
+  const hash=typeof location==="undefined" ? null : location.hash;
+  const stillOwned=()=>state===owner && sessionKey===scope;
+  let failed=false;
   busy = label;
   problem = "";
   retry = null;
-  render();
   try {
+    render();
     await fn();
   } catch (e) {
-    problem = errorText(e);
-    retry = () => run(label, fn);
+    failed=true;
+    if (stillOwned()) {
+      problem = errorText(e);
+      const retryAction=()=>{
+        if (retry!==retryAction || !stillOwned()) return;
+        if (selectionGuard && !selectionGuard()) {
+          retry=null;
+          problem="The original lesson or assessment is no longer active.";
+          render();
+          return;
+        }
+        return run(label,fn,{selectionGuard});
+      };
+      retry=retryAction;
+    }
   } finally {
     busy = "";
-    save();
-    syncLocation();
+    if (stillOwned()) save();
+    // Failed selection must not trigger same-route view normalisation.
+    // A hash change during the operation still needs to be processed.
+    if (failed && selectionGuard && stillOwned() &&
+        (typeof location==="undefined" || location.hash===hash)) render();
+    else syncLocation();
   }
 }
 
@@ -2739,10 +2793,12 @@ function assessment(test) {
 }
 
 function submission(test) {
+  const pending=test.id!=="setup" && pendingFor(state,activeKey(),test.id);
   return panel("",
     '<div class="submitbox"><h2 class="smalltitle">Your practice submission</h2><div class="actions">' + action(
-      "backup", "Backup Answers", "alt", "copy") + action("submit", "Submit Answers for Marking", "primary",
+      "backup", "Backup Answers", "alt", "copy") + action("submit", pending ? "Retry saved submission" : "Submit Answers for Marking", "primary",
       "send") + '</div><p>' + (test.id === "setup" ? "Complete both questions to start your course." :
+      pending ? "A saved submission awaits marking. Retrying uses its original answers, not your current draft. Open Results and choose Retake assessment to start a new attempt." :
       "Partial submissions are accepted. Your answers stay on this device.") + '</p></div>');
 }
 
@@ -2830,6 +2886,12 @@ async function installPlan(plan, source) {
   state.lessons = {};
   state.tests = {};
   state.results = {};
+  state.submitted = [];
+  state.pending = null;
+  state.pendingByTest = {};
+  state.retakeFromByTest = {};
+  state.selectedAttempt = null;
+  state.mockIndex = 0;
   state.last = null;
   // Keep all original answers in the transcript. New tests use course-specific identities.
   message("Tutor", "Your " + plan.subject + " roadmap has " + plan.lessons.length + " lessons.");
@@ -2868,17 +2930,17 @@ async function createPlan(sample) {
 function renderRoadmap() {
   const plan=state.plan;
   if(!plan)return renderMaterials();
-  const done=[...submittedKeys()].filter(k=>k.startsWith("lesson-")).length, count=plan.lessons.length;
+  const progress=courseProgress();
   let chapter="";
   const rows=plan.lessons.map((l,i)=>{
     const heading=l.chapter && l.chapter!==chapter ? '<h3 class="chapter-title">'+esc(l.chapter)+'</h3>' : "";
     chapter=l.chapter;
-    return heading+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+' · '+sourceText(l.refs)+'</p></div><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(submittedKeys().has("lesson-"+i)?"Review":"Study")+'</button></div>';
+    return heading+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+' · '+sourceText(l.refs)+'</p><p data-assessment-status="lesson-'+i+'">'+esc(progressLabels[progress.rows.get("lesson-"+i).status])+'</p></div><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(progress.rows.get("lesson-"+i).submitted?"Review":"Study")+'</button></div>';
   }).join("");
-  const mocks=(plan.mocks||[{title:"Final mock examination"}]).map((m,i)=>'<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+esc(m.title)+'</b><p>'+(m.questions?total(m)+" marks":"Full course scope")+'</p></div>'+localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>').join("");
+  const mocks=(plan.mocks||[{title:"Final mock examination"}]).map((m,i)=>'<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+esc(m.title)+'</b><p>'+(m.questions?total(m)+" marks":"Full course scope")+'</p><p data-assessment-status="'+(i?"mock-"+i:"mock")+'">'+esc(progressLabels[progress.rows.get(i?"mock-"+i:"mock").status])+'</p></div>'+localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>').join("");
   const sources = plan.sources || state.files.map(f=>[f.name,f.role]);
   const sourcePanel = sources.length ? panel("Study sources",'<div class="prose">'+table([["Document","Purpose"],...sources])+'</div>') : "";
-  return hero("Study roadmap",plan.subject,plan.format)+panel("Module completion",'<div class="tally">'+done+' / '+count+' lessons completed</div><div class="progress"><span style="width:'+100*done/count+'%"></span></div>'+rows+mocks)+sourcePanel;
+  return hero("Study roadmap",plan.subject,plan.format)+panel("Lesson assessment progress",progressSummary(progress.lessons,"Lesson")+rows)+panel("Mock exam progress",progressSummary(progress.mocks,"Mock exam")+mocks)+sourcePanel;
 }
 async function contextFor(index=state.current) {
   const extracts=relevantExtracts(index);
@@ -2948,50 +3010,115 @@ function normalizeTest(raw, id, title) {
     questions
   };
 }
-const lessonsInFlight=new Map();
-async function ensureLesson(i) {
-  const k="lesson-"+i, scope=sessionKey, course=state.plan, info=course.lessons[i];
-  if(state.lessons[k])return;
-  const request=scope+"/"+course.id+"/"+k;
-  if(lessonsInFlight.has(request))return lessonsInFlight.get(request);
-  const work=(async()=>{
-    const payload=(course.offline||course.sample)?info:await ask("lesson",{...await contextFor(i),lesson:info});
-    if(!Array.isArray(payload.sections)||!payload.sections.length||payload.sections.some(s=>typeof s?.title!=="string"||typeof s.text!=="string"))
-      throw Error("The teaching material was incomplete. Retry this lesson.");
-    if(sessionKey===scope && state.plan===course){state.lessons[k]={...info,sections:payload.sections};save();}
-  })();
-  lessonsInFlight.set(request,work);
-  try{await work;}finally{lessonsInFlight.delete(request);}
+// Preparation requests are owned by an exact workspace visit and course object.
+function studyRequest(index,mockIndex=state.mockIndex||0) {
+  const workspace=state, scope=sessionKey, course=state.plan;
+  if (!course || !Number.isInteger(index) || index<0 || index>course.lessons.length)
+    throw Error("Choose a valid lesson or mock examination.");
+  const mock=index===course.lessons.length;
+  if (mock && (!Number.isInteger(mockIndex) || mockIndex<0 ||
+      mockIndex>=(course.mocks||[Sample.mock]).length)) throw Error("Choose a valid mock examination.");
+  const k=mock ? (mockIndex ? "mock-"+mockIndex : "mock") : "lesson-"+index;
+  return {workspace,scope,course,index,mockIndex,mock,k};
 }
-async function ensureTest() {
-  const k = activeKey();
-  if (state.tests[k]) return;
-  const mock = k.startsWith("mock"),
-    info = state.plan.lessons[state.current];
-  const local = state.plan.offline || state.plan.sample;
-  const raw = local ? (mock ? (state.plan.mocks||[Sample.mock])[state.mockIndex||0] : info) :
-    await ask(mock ? "mock" : "test", {...await contextFor(), lesson: mock ? "Full course" : state.lessons[k]});
-  const title=mock ? (raw.title||"Final mock examination") : "Lesson "+(state.current+1)+" · "+info.title;
-  state.tests[k]=local ? {id:state.plan.id+"/"+k,subject:state.plan.subject,title,questions:structuredClone(raw.questions)} :
-    normalizeTest(raw,state.plan.id+"/"+k,title);
-  save();
+function ownsStudyRequest(r) {
+  return state===r.workspace && sessionKey===r.scope && state.plan===r.course;
+}
+function requireStudyOwner(r) {
+  if (!ownsStudyRequest(r)) throw Error("The original course is no longer active.");
+}
+function selectionGuardFor(r) {
+  const current=state.current, mockIndex=state.mockIndex, view=state.view;
+  const hash=typeof location==="undefined" ? null : location.hash;
+  return ()=>ownsStudyRequest(r) && state.current===current &&
+    state.mockIndex===mockIndex && state.view===view &&
+    (typeof location==="undefined" || location.hash===hash);
+}
+function requireSelection(guard) {
+  if (!guard()) throw Error("The original lesson or assessment request was superseded.");
+}
+function commitStudySelection(r) {
+  state.current=r.index;
+  if (r.mock) state.mockIndex=r.mockIndex;
+}
+const studyLoads=new WeakMap();
+function scopedStudyLoad(r,key,work) {
+  let bucket=studyLoads.get(r.workspace);
+  if (!bucket || bucket.course!==r.course || bucket.scope!==r.scope) {
+    bucket={course:r.course,scope:r.scope,requests:new Map()};
+    studyLoads.set(r.workspace,bucket);
+  }
+  if (bucket.requests.has(key)) return bucket.requests.get(key);
+  const pending=Promise.resolve().then(work).finally(()=>bucket.requests.delete(key));
+  bucket.requests.set(key,pending);
+  return pending;
+}
+async function ensureLesson(i,request=studyRequest(i)) {
+  const r=request;
+  requireStudyOwner(r);
+  if (r.mock || i!==r.index) throw Error("Choose a valid lesson.");
+  const k=r.k, info=r.course.lessons[i];
+  if (r.workspace.lessons[k]) return;
+  return scopedStudyLoad(r,"lesson/"+k,async()=>{
+    requireStudyOwner(r);
+    if (r.workspace.lessons[k]) return;
+    let payload=info;
+    if (!r.course.offline && !r.course.sample) {
+      const context=await contextFor(i);
+      requireStudyOwner(r);
+      payload=await ask("lesson",{...context,lesson:info});
+    }
+    requireStudyOwner(r);
+    if (!Array.isArray(payload?.sections)||!payload.sections.length||payload.sections.some(s=>typeof s?.title!=="string"||typeof s.text!=="string"))
+      throw Error("The teaching material was incomplete. Retry this lesson.");
+    if (!r.workspace.lessons[k]) {
+      r.workspace.lessons[k]={...info,sections:payload.sections};
+      save();
+    }
+  });
+}
+async function ensureTest(r=studyRequest(state.current)) {
+  requireStudyOwner(r);
+  if (r.workspace.tests[r.k]) return;
+  return scopedStudyLoad(r,"test/"+r.k,async()=>{
+    requireStudyOwner(r);
+    if (r.workspace.tests[r.k]) return;
+    const {course,k,mock,index,mockIndex}=r, info=course.lessons[index];
+    const local=course.offline||course.sample;
+    let raw;
+    if (local) raw=mock ? (course.mocks||[Sample.mock])[mockIndex] : info;
+    else {
+      const context=await contextFor(index);
+      requireStudyOwner(r);
+      raw=await ask(mock?"mock":"test",{...context,lesson:mock?"Full course":r.workspace.lessons[k]});
+    }
+    requireStudyOwner(r);
+    if (!raw || !Array.isArray(raw.questions) || !raw.questions.length)
+      throw Error("The tutor returned an empty assessment. Retry generation.");
+    const title=mock?(raw.title||"Final mock examination"):"Lesson "+(index+1)+" · "+info.title;
+    const test=local?{id:course.id+"/"+k,subject:course.subject,title,questions:structuredClone(raw.questions)}:
+      normalizeTest(raw,course.id+"/"+k,title);
+    if (!r.workspace.tests[k]) {r.workspace.tests[k]=test;save();}
+  });
 }
 
 function openLesson(i) {
-  if (!Number.isInteger(i) || i < 0 || i > state.plan.lessons.length) return;
-  state.current = i;
-  if (i === state.plan.lessons.length) {
-    if (state.results.mock) {
-      state.last = "mock";
-      change("results");
-    } else return run("Preparing the mock exam…", async () => {
-      await ensureTest();
-      change("test");
-    });
-  } else return run("Preparing your lesson…", async () => {
-    await ensureLesson(i);
+  if (busy || !state.plan || !Number.isInteger(i) || i<0 || i>state.plan.lessons.length) return;
+  const request=studyRequest(i), guard=selectionGuardFor(request);
+  if (request.mock && state.results[request.k]) {
+    commitStudySelection(request);
+    state.last=request.k;
+    change("results");
+    return;
+  }
+  if (request.mock) return startAssessment(i,request.mockIndex);
+  return run("Preparing your lesson…",async()=>{
+    requireSelection(guard);
+    await ensureLesson(i,request);
+    requireSelection(guard);
+    commitStudySelection(request);
     change("lesson");
-  });
+  },{selectionGuard:guard});
 }
 
 function table(rows) {
@@ -3061,7 +3188,8 @@ function renderTest() {
 }
 
 function selectedResult() {
-  return state.results[state.last] || resultList().at(-1);
+  const entries=currentResultEntries();
+  return entries.find(([key])=>key===state.last)?.[1] || entries.at(-1)?.[1];
 }
 
 function nextPreview(result) {
@@ -3080,24 +3208,25 @@ function renderResults() {
   if (!r) return renderRoadmap();
   const test = state.tests[r.k],
     items = leaves(test),
-    all = resultList(),
-    sum = all.reduce((n, x) => n + x.earned, 0),
-    possible = all.reduce((n, x) => n + x.max, 0);
-  const history = Object.entries(state.results).map(([k, z]) => '<option value="' + esc(k) + '" ' + (k === r.k ?
-    "selected" : "") + '>' + esc(state.tests[k].title) + ' · ' + z.earned + '/' + z.max + '</option>').join("");
-  const rows = r.rows.map((row, i) => '<tr><td>' + esc(items[i].label) + '</td><td>' + row.earned + ' / ' + items[i]
+    all=currentResultEntries(),
+    [sum,possible,allocated]=cumulativeReviewed(),
+    reviewed=reviewedMarks(r,test),
+    progress=courseProgress();
+  const history = all.map(([k,z])=>'<option value="'+esc(k)+'" '+(k===r.k?"selected":"")+'>'+
+    esc(state.tests[k].title)+' · '+z.earned+'/'+reviewedMarks(z,state.tests[k])+' reviewed</option>').join("");
+  const rows = r.rows.map((row, i) => '<tr><td>' + esc(items[i].label) + '</td><td>' + (row.earned??"Pending") + ' / ' + items[i]
     .marks + '</td><td>' + esc(row.feedback) + '</td></tr>').join("");
   const detail = r.rows.map((row, i) => '<details><summary>Question ' + esc(items[i].label) + ' · ' + esc(items[i]
       .prompt) + '</summary><p class="feedback"><b>Your answer</b>\n' + esc([r.answers[items[i].key] ??
       "[Unanswered]"
     ].flat().join(" | ") || "[Unanswered]") + '</p><p class="feedback"><b>Model answer</b>\n' + esc(row.model) +
     '</p></details>').join("");
-  const next = r.k === "mock" ? action("toroad", "View roadmap") : action("continue", "Continue to " + (Number(r.k
+  const next = r.k.startsWith("mock") ? action("toroad", "View roadmap") : action("continue", "Continue to " + (Number(r.k
     .split("-")[1]) + 1 === state.plan.lessons.length ? "mock exam" : "next lesson"), "primary", "arrow");
   return hero("Exam feedback", "Your results", test.title) + combo(panel("",
-      '<div class="row"><div><span class="tiny">Assessment score</span><div class="score">' + r.earned + ' / ' + r
-      .max + '</div></div><span class="marks">' + Math.round(r.earned / r.max * 100) +
-      '%</span></div><div class="progress"><span style="width:' + r.earned / r.max * 100 +
+      '<div class="row"><div><span class="tiny">Reviewed marks</span><div class="score">'+r.earned+' / '+reviewed+
+      '</div></div><span class="marks">'+(reviewed?Math.round(r.earned/reviewed*100)+'%'+(reviewed<r.max?' provisional':''):'Awaiting marking')+
+      '</span></div><p class="caption">'+reviewed+' of '+r.max+' marks reviewed.</p><div class="progress"><span style="width:'+(reviewed?r.earned/reviewed*100:0)+
       '%"></span></div><label for="history" class="formlabel">Assessment history</label><select id="history" class="sel">' +
       history + '</select>') + panel("Marking breakdown",
       '<div class="scrollbox"><table class="feedbacktable"><thead><tr><th>Question</th><th>Marks</th><th>Feedback</th></tr></thead><tbody>' +
@@ -3105,8 +3234,9 @@ function renderResults() {
       simpleList(r.priorities) + (r.worked ? '<p class="feedback">' + esc(r.worked) + '</p>' : "")) +
     (state.nextFailure ? '<div class="error">Your score is saved. ' + esc(state.nextFailure) + '</div>' : "") +
     nextPreview(r) + panel("", "<div class='actions'>" + next + "</div>"), panel("Cumulative score",
-      '<div class="tally">' + Math.round(sum / possible * 100) + '% </div><p class="caption">' + sum + ' of ' +
-      possible + ' marks across ' + all.length + ' assessment' + (all.length === 1 ? "" : "s") + '.</p>',
+      '<div class="tally">'+(possible?Math.round(sum/possible*100)+'%'+(possible<allocated?' provisional':''):'Awaiting marking')+
+      '</div><p class="caption">'+sum+' / '+possible+' marked points; '+possible+' of '+allocated+' possible marks reviewed across '+all.length+' assessments.</p>'+
+      progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"),
       "simple-side") + panel("Strengths", simpleList(r.strengths), "simple-side") + panel("To revisit",
       simpleList(r.weaknesses), "simple-side"));
 }
@@ -3132,6 +3262,7 @@ let readerIndex = 0,
   readToken = 0,
   pack = null,
   signature = "";
+let packLoad=null;
 const freshCatalog = () => ({
   files: [],
   folders: [],
@@ -3163,7 +3294,23 @@ const scopeTitle = () => {
 const visibleFiles = () => room?.kind === "doc" ? catalog.files.filter(f => f.id === room.id) :
   workspaceFolderId() ? catalog.files.filter(f => f.folder === workspaceFolderId()) : [];
 
+function validateCatalogRecord(record) {
+  const validObject=value=>value!==null && typeof value==="object" && !Array.isArray(value);
+  const invalid=()=>{throw Error("The saved library catalog has an invalid structure.");};
+  if (!validObject(record)) invalid();
+  for (const key of ["files","folders","packs"]) {
+    if (!Array.isArray(record[key])) invalid();
+    const ids=new Set();
+    for (const item of record[key]) {
+      if (!validObject(item) || typeof item.id!=="string" || !item.id ||
+          ids.has(item.id) || (key==="packs" ? typeof (item.name||item.subject)!=="string" : typeof item.name!=="string")) invalid();
+      ids.add(item.id);
+    }
+  }
+  return record;
+}
 function catalogSave() {
+  if (catalogRestoreError) throw Error("Library restoration is required before saving.");
   localStorage.setItem(catalogKey, JSON.stringify(catalog));
 }
 
@@ -3178,13 +3325,13 @@ function folderOptions(chosen, lead = "Keep separate") {
     '" ' + (f.id === chosen ? "selected" : "") + '>' + esc(f.name || packSubject(f)) + '</option>').join("");
 }
 
-function migrateLibrary() {
-  const current = localStorage.getItem(catalogKey);
-  if (current) return JSON.parse(current);
+function migrateLibrary(read=key=>localStorage.getItem(key)) {
+  const current = read(catalogKey);
+  if (current!==null) return validateCatalogRecord(JSON.parse(current));
   const lib = freshCatalog(),
-    raw = localStorage.getItem("folio.exam-workspace.v1");
-  if (raw) {
-    const old = JSON.parse(raw);
+    raw = read("folio.exam-workspace.v1");
+  if (raw!==null) {
+    const old = validateWorkspaceRecord(JSON.parse(raw));
     if (old.plan || old.files?.length || old.chats?.length || Object.keys(old.answers || {}).length) {
       const id = "imported-workspace";
       lib.folders.push({
@@ -3198,8 +3345,9 @@ function migrateLibrary() {
       }));
       for (const t of Object.values(old.tests || {})) {
         const prefix = "folio.room.folder." + id + "/draft/" + encodeURIComponent(t.id) + "/";
-        for (const [k, v] of Object.entries(old.answers?.[t.id] || {})) localStorage.setItem(prefix + k, JSON
-          .stringify(v));
+        // A previous interrupted migration may already have newer drafts.
+        for (const [k,v] of Object.entries(old.answers?.[t.id] || {}))
+          if (localStorage.getItem(prefix+k)===null) localStorage.setItem(prefix+k,JSON.stringify(v));
       }
       const copy = JSON.stringify({
         ...old,
@@ -3208,28 +3356,53 @@ function migrateLibrary() {
         view: ["check", "materials"].includes(old.view) ? "materials" : old.view
       });
       const dest = "folio.room.folder." + id;
-      localStorage.setItem(dest, copy);
-      if (localStorage.getItem(dest) !== copy) throw Error(
-        "Your previous workspace could not be copied. The original is still available.");
+      const existing=localStorage.getItem(dest);
+      if (existing===null) {
+        localStorage.setItem(dest,copy);
+        if (localStorage.getItem(dest)!==copy) throw Error("Your previous workspace could not be copied. The original is still available.");
+      } else validateWorkspaceRecord(JSON.parse(existing));
       lib.legacy = true;
     }
   }
-  localStorage.setItem(catalogKey, JSON.stringify(lib));
-  return lib;
+  return validateCatalogRecord(lib);
+}
+
+function restoreCatalog() {
+  const previous=catalogRestoreError;
+  let sourceKey=previous?.key||catalogKey, raw=previous?.raw??null;
+  let currentRaw=null;
+  const read=key=>{
+    const value=localStorage.getItem(key);
+    if (value===null && previous?.key===key && previous.raw!==null)
+      throw Error("The original library record is no longer readable.");
+    if (key===catalogKey) currentRaw=value;
+    sourceKey=key;
+    raw=value;
+    return value;
+  };
+  try {
+    const candidate=migrateLibrary(read);
+    const added=!candidate.folders.some(f=>f.id===sdsFolderId);
+    if (added) candidate.folders.push({id:sdsFolderId,name:"SDS600 · Statistics for Data Science"});
+    if (currentRaw===null || added) {
+      // Publish only after the complete catalog has been committed.
+      localStorage.setItem(catalogKey,JSON.stringify(candidate));
+    }
+    catalog=candidate;
+    catalogRestoreError=null;
+    storageOK=true;
+    problem="";
+    retry=null;
+    return true;
+  } catch (e) {
+    catalogRestoreError={key:sourceKey,raw,message:errorText(e)};
+    storageOK=false;
+    return false;
+  }
 }
 
 function startLibrary() {
-  try {
-    catalog = migrateLibrary();
-    if (!catalog.folders.some(f => f.id === sdsFolderId)) {
-      catalog.folders.push({id:sdsFolderId,name:"SDS600 · Statistics for Data Science"});
-      catalogSave();
-    }
-  } catch (e) {
-    catalog = freshCatalog();
-    storageOK = false;
-    problem = errorText(e);
-  }
+  restoreCatalog();
   window.addEventListener("hashchange", syncLocation);
   window.addEventListener("online", updateSaved);
   window.addEventListener("offline", updateSaved);
@@ -3247,8 +3420,9 @@ function navigate(kind, id = "", next = "chat") {
   else location.hash = hash;
 }
 
-function syncLocation() {
+function syncLocation(options={}) {
   if (busy) return;
+  if (catalogRestoreError) {render();return;}
   const p = new URLSearchParams(location.hash.slice(1)),
     kind = p.get("kind"),
     id = p.get("id");
@@ -3267,23 +3441,33 @@ function syncLocation() {
     name: "Linear regression"
   } : null);
   const nextKey = selection ? "folio.room." + kind + "." + id : "";
-  const changed = nextKey !== sessionKey;
+  const recovering=options.retryRestore===true && workspaceRecoveryActive() && nextKey===sessionKey;
+  const changed = nextKey !== sessionKey || recovering;
   if (changed) {
     readToken++;
     clearPreview();
     pack = null;
+    packLoad = null;
     readerIndex = 0;
     if (sessionKey) save();
+    const original=recovering ? workspaceRestoreError : null;
     sessionKey = nextKey;
+    workspaceRestoreError = null;
+    problem = "";
+    retry = null;
     state = fresh();
-    state.view = "materials";
-    state.ready = true;
     if (nextKey) {
+      let raw=null;
       try {
-        const raw = localStorage.getItem(nextKey);
-        if (raw) Object.assign(state, JSON.parse(raw));
+        raw=localStorage.getItem(nextKey);
+        if (raw===null && original)
+          throw Error("The original workspace record is no longer readable.");
+        if (raw!==null) state={...state,...validateWorkspaceRecord(JSON.parse(raw))};
+        if (recovering) storageOK=true;
       } catch (e) {
-        problem = "Could not restore this study session. " + errorText(e);
+        workspaceRestoreError={key:nextKey,raw:raw ?? original?.raw ?? null,message:errorText(e)};
+        storageOK=false;
+        problem="Could not restore this study session.";
       }
     }
     if (state.view === "check") state.view = "materials";
@@ -3305,23 +3489,14 @@ function syncLocation() {
   const requestedTab = p.get("tab");
   tab = ["overview", "chat", "documents", "roadmap", "teach", "assessment", "assessments", "results",
     "mock-exams", "revision"].includes(requestedTab) ? requestedTab : "overview";
-  if (changed) {
-    problem = "";
-    retry = null;
+  if (workspaceRecoveryActive()) {
+    render();
+    return;
   }
   if (room?.kind === "pack" && !pack) {
     if (state.plan?.offline) pack = state.plan;
     else {
-      render();
-      const k = sessionKey;
-      Materials.get("pack/" + id).then(record => {
-        if (k === sessionKey) {
-          pack = record?.pack;
-          if (!pack) throw Error("The imported study pack could not be found.");
-          initPack();
-          render();
-        }
-      }).catch(report);
+      loadImportedPack(id);
       return;
     }
   }
@@ -3339,8 +3514,40 @@ function syncLocation() {
     loadReader(selected);
 }
 
+// A read belongs to one exact workspace visit. Repeated hash updates
+// cannot create duplicate reads or publish another visit's result/error.
+function loadImportedPack(id) {
+  if (packLoad?.workspace===state && packLoad.scope===sessionKey && packLoad.id===id) {
+    render();
+    return packLoad.promise;
+  }
+  const request={workspace:state,scope:sessionKey,id,error:null,promise:null};
+  packLoad=request;
+  const owns=()=>packLoad===request && state===request.workspace &&
+    sessionKey===request.scope && room?.kind==="pack" && room.id===id &&
+    !catalogRestoreError && !workspaceRecoveryActive();
+  request.promise=Promise.resolve().then(()=>Materials.get("pack/"+id)).then(record=>{
+    if (!owns()) return false;
+    if (!record?.pack || record.id!=="pack/"+id) throw Error("The imported study pack could not be found.");
+    const validated=schemaPack(record.pack);
+    pack=validated;
+    initPack();
+    hydrateDrafts();
+    packLoad=null;
+    syncLocation();
+    return true;
+  }).catch(error=>{
+    if (owns()) {
+      request.error=errorText(error);
+      render();
+    }
+    return false;
+  });
+  render();
+  return request.promise;
+}
 function initPack() {
-  if (!pack || state.plan) return;
+  if (workspaceRecoveryActive() || !pack || state.plan) return;
   state.plan = {
     ...pack,
     id: "pack-" + room.id,
@@ -3403,44 +3610,75 @@ function hintsFor(file) {
   if (/notes/.test(n)) return roles[6];
   return roles[0];
 }
-async function addFiles(files, folder) {
-  const queue = Array.from(files);
-  if (!queue.length) return;
-  return run("Saving your documents…", async () => {
-    while (queue.length) {
-      const f = queue[0],
-        ext = "." + f.name.split(".").at(-1).toLowerCase();
-      if (!accepts.split(",").includes(ext)) throw Error("Unsupported file: " + f.name +
-        ". Choose a PDF, modern Office file, text, code or image.");
-      const id = uid(),
-        meta = {
-          id,
-          name: f.name,
-          role: hintsFor(f.name),
-          folder,
-          created: Date.now(),
-          size: f.size
-        };
-      let units = [];
-      if (![".pdf", ".jpg", ".jpeg", ".gif", ".webp", ".png", ".bmp"].includes(ext)) units = await Materials
-        .read(f, ask, progress);
-      await Materials.put({
-        id,
-        blob: f,
-        units
-      });
-      catalog.files.push(meta);
-      try {
-        catalogSave();
-      } catch (e) {
-        catalog.files.pop();
-        throw e;
-      }
-      queue.shift();
-      progress("Saving documents · " + queue.length + " remaining");
+// One queued file owns one new ID for the lifetime of its retryable operation.
+function uploadQueue(files,folder) {
+  return Array.from(files,file=>({
+    file,
+    meta:{id:uid(),name:file.name,role:hintsFor(file.name),folder,created:Date.now(),size:file.size},
+    units:null,
+    stored:false
+  }));
+}
+function requireUploadCatalog(owner,folder) {
+  if (catalogRestoreError || catalog!==owner) throw Error("The original library is no longer active.");
+  if (folder && !owner.folders.some(f=>f.id===folder) && !owner.packs.some(p=>p.id===folder))
+    throw Error("The destination subject is no longer available.");
+}
+async function registerUpload(item,owner) {
+  const {file,meta}=item, id=meta.id;
+  requireUploadCatalog(owner,meta.folder);
+  // Never treat a pre-existing ID as a document owned by this upload.
+  if (owner.files.some(f=>f.id===id)) throw Error("Document ID already exists. Choose the file again.");
+  const ext="."+file.name.split(".").at(-1).toLowerCase();
+  if (!accepts.split(",").includes(ext)) throw Error("Unsupported file: "+file.name+
+    ". Choose a PDF, modern Office file, text, code or image.");
+  if (item.units===null) {
+    item.units=[".pdf",".jpg",".jpeg",".gif",".webp",".png",".bmp"].includes(ext)
+      ? [] : await Materials.read(file,ask,progress);
+  }
+  requireUploadCatalog(owner,meta.folder);
+  if (!item.stored) {
+    // add, not put: an unexpected collision must not overwrite an existing source.
+    await Materials.add({id,blob:file,units:item.units});
+    item.stored=true;
+  }
+  try {
+    requireUploadCatalog(owner,meta.folder);
+    if (owner.files.some(f=>f.id===id)) throw Error("Document ID already exists.");
+    owner.files.push(meta);
+    try {catalogSave();}
+    catch(error) {
+      const index=owner.files.indexOf(meta);
+      if(index!==-1) owner.files.splice(index,1);
+      throw error;
     }
-    listing = "documents";
-    filterFolder = folder;
+  } catch(error) {
+    // Only remove our own newly inserted, unregistered record. If cleanup
+    // fails, keep the ID and stored flag so a retry registers that same blob.
+    if (catalog===owner && !catalogRestoreError && !owner.files.some(f=>f.id===id)) {
+      try {
+        await Materials.remove(id);
+        item.stored=false;
+      } catch(cleanupError) {
+        throw Error("Could not register "+file.name+"; rollback also failed. Retry to register the same stored document. "+
+          errorText(error)+" ("+errorText(cleanupError)+")");
+      }
+    }
+    throw Error("Could not register "+file.name+". Retry this upload. "+errorText(error));
+  }
+}
+async function addFiles(files, folder) {
+  if (busy || catalogRestoreError || workspaceRecoveryActive()) return;
+  const queue=uploadQueue(files,folder), owner=catalog;
+  if (!queue.length) return;
+  return run("Saving your documents…",async()=>{
+    while (queue.length) {
+      await registerUpload(queue[0],owner);
+      queue.shift();
+      progress("Saving documents · "+queue.length+" remaining");
+    }
+    listing="documents";
+    filterFolder=folder;
     toast("Documents added.");
   });
 }
@@ -3546,10 +3784,9 @@ function roomNavigation() {
 
 function renderOverview() {
   const files = visibleFiles();
-  const lessons = state.plan?.lessons?.length || 0;
-  const attempts = resultList().length;
-  const summary = '<div class="tally">' + files.length + '<small> documents</small></div><div class="tally">' +
-    lessons + '<small> lessons</small></div><div class="tally">' + attempts + '<small> marked results</small></div>';
+  const progress=courseProgress();
+  const summary='<div class="tally">'+files.length+'<small> documents</small></div>'+
+    (state.plan?progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"):"");
   const next = state.plan ? localButton("tab", "Continue studying", "primary", 'data-id="teach"', "arrow") :
     localButton("tab", "Build a study roadmap", "primary", 'data-id="roadmap"', "map");
   return '<div class="library-page"><div class="library-intro"><p class="section-label">Subject workspace</p><h2>' +
@@ -3579,10 +3816,12 @@ function renderMockExams() {
   if (!mocks.length) return hero("Mock Exams", "No mock exams yet") + panel("Course materials",
     '<p>Generate a course plan from this subject’s documents to see its mock examinations here.</p>' +
     localButton("tab", "Open roadmap", "primary", 'data-id="roadmap"', "map"));
+  const progress=courseProgress();
   return hero("Mock Exams", state.plan.subject || scopeTitle(), "Choose a saved mock examination.") +
-    panel("Available exams", mocks.map((mock, index) => '<div class="road"><span class="number">' +
+    panel("Available exams", progressSummary(progress.mocks,"Mock exam")+mocks.map((mock, index) => '<div class="road"><span class="number">' +
       icon("list") + '</span><div><b>' + esc(mock.title || ("Mock exam " + (index + 1))) + '</b><p>' +
-      (mock.questions ? total(mock) + " marks" : "Full course scope") + '</p></div>' +
+      (mock.questions ? total(mock) + " marks" : "Full course scope") + '</p><p data-assessment-status="'+(index?"mock-"+index:"mock")+'">'+
+      esc(progressLabels[progress.rows.get(index?"mock-"+index:"mock").status])+'</p></div>' +
       localButton("mock-paper", "Open exam", "alt", 'data-index="' + index + '"') + '</div>').join(""));
 }
 
@@ -3679,6 +3918,47 @@ async function sendChat() {
 }
 
 function render() {
+  if (catalogRestoreError) {
+    const error=catalogRestoreError;
+    const drawer=$("#drawer");
+    if (drawer?.open) drawer.close();
+    document.body.dataset.surface="catalog-recovery";
+    $("#main").innerHTML=hero("Library recovery","My Learning Library",
+      "Your saved library could not be restored. Folio will not replace it with an empty library.")+
+      panel("Your original record is protected",
+        '<p role="alert">'+esc(error.message)+'</p><p>Retry restoration, or download the original record before seeking help. Do not clear browser data. Your separately stored documents, drafts and submissions have not been deleted.</p>'+
+        '<div class="actions">'+localButton("retry-catalog","Retry library restoration","primary")+
+        (error.raw!==null?localButton("export-unreadable-catalog","Download original record"):"")+'</div>');
+    updateSaved();
+    return;
+  }
+  if (workspaceRecoveryActive()) {
+    const error=workspaceRestoreError;
+    const drawer=$("#drawer");
+    if (drawer?.open) drawer.close();
+    document.body.dataset.surface="workspace-recovery";
+    $("#main").innerHTML=hero("Workspace recovery",scopeTitle(),
+      "This saved workspace could not be restored. Folio has stopped writing to its original record.")+
+      panel("Your original record is protected",
+        '<p role="alert">'+esc(error.message)+'</p><p>Retry restoration, or download the original record before seeking help. Your separately stored answers and submissions have not been deleted. Do not clear browser data.</p>'+
+        '<div class="actions">'+localButton("retry-restore","Retry restoration","primary")+
+        (error.raw!==null?localButton("export-unreadable-workspace","Download original record"):"")+
+        localButton("home","Return to library")+'</div>');
+    updateSaved();
+    return;
+  }
+  if (packLoad && !pack && packLoad.workspace===state && packLoad.scope===sessionKey) {
+    const failed=packLoad.error!==null;
+    document.body.dataset.surface=failed?"pack-recovery":"pack-loading";
+    $("#main").innerHTML=hero("Study pack",scopeTitle(),
+      failed?"The study pack could not be loaded. Your saved records have not been deleted.":"Loading your saved study pack…")+
+      panel(failed?"Recover study pack":"Preparing your course",
+        (failed?'<p role="alert">'+esc(packLoad.error)+'</p>':'<p role="status">Reading course content from this device.</p>')+
+        '<div class="actions">'+(failed?localButton("retry-pack","Retry loading","primary"):"")+
+        localButton("home","Return to library")+'</div>');
+    updateSaved();
+    return;
+  }
   const status = (busy ? '<div class="busy" id="activity" role="status">' + esc(busy) + '</div>' : "") + (problem ?
     '<div class="error" role="alert">' + esc(problem) + (retry ?
       ' <button data-action="retry"><u>Retry</u></button>' : "") + '</div>' : "");
@@ -3716,7 +3996,31 @@ async function libraryAction(el) {
   const a = el.dataset.library,
     id = el.dataset.id;
   if (busy) return;
+  if (catalogRestoreError) {
+    if (a==="retry-catalog") {
+      restoreCatalog();
+      syncLocation();
+    } else if (a==="export-unreadable-catalog" && catalogRestoreError.raw!==null)
+      download("Folio-original-library.txt",catalogRestoreError.raw);
+    return;
+  }
+  if (workspaceRecoveryActive() && !["home","retry-restore","export-unreadable-workspace"].includes(a)) return;
+  if (packLoad && !pack && packLoad.workspace===state && packLoad.scope===sessionKey &&
+      !["home","retry-pack"].includes(a)) return;
   switch (a) {
+    case "retry-pack":
+      if (packLoad?.error!==null && packLoad?.workspace===state && room?.kind==="pack") {
+        packLoad=null;
+        loadImportedPack(room.id);
+      }
+      break;
+    case "retry-restore":
+      if (workspaceRecoveryActive()) syncLocation({retryRestore:true});
+      break;
+    case "export-unreadable-workspace":
+      if (workspaceRecoveryActive() && workspaceRestoreError.raw!==null)
+        download("Folio-original-workspace.txt",workspaceRestoreError.raw);
+      break;
     case "home":
       navigate("library");
       break;
@@ -5552,36 +5856,117 @@ function putAnswer(el) {
   updateProgress();
 }
 
-function hydrateDrafts() {
-  openAttempt = null;
-  attemptRows = [];
-  for (const t of Object.values(state.tests)) restoreDraft(t);
-  const scope = sessionKey;
-  if (!scope) return;
-  Materials.attemptKeys(scope).then(async keys => {
+// Each visit owns its async history reads, even when returning to the same room.
+let hydrationGeneration = 0;
+// Submission order never depends on when marking or feedback arrives.
+function compareAttemptOrder(a,b) {
+  return a.time-b.time || (a.id===b.id ? 0 : a.id>b.id ? 1 : -1);
+}
+function mergeAttemptHistory(existing, loaded) {
+  const merged=new Map(loaded.map(a=>[a.id,a]));
+  for(const a of existing) {
+    const stored=merged.get(a.id);
+    merged.set(a.id,a.result || !stored?.result ? a : {...a,result:stored.result});
+  }
+  return [...merged.values()].sort((a,b)=>compareAttemptOrder(b,a));
+}
+function belongsToCurrentAssessment(workspace, a) {
+  return workspace.tests[a.k]?.id === a.test.id;
+}
+// The persisted grade attached to the latest marked snapshot is authoritative.
+// Keep a newer cached summary if its snapshot is not yet in the loaded history;
+// equal timestamps are resolved by immutable ID, not cached arrival order.
+function refreshLatestMarkedResults(workspace,history) {
+  const latest=new Map();
+  for (const a of history) {
+    if (!a.result || !belongsToCurrentAssessment(workspace,a)) continue;
+    const previous=latest.get(a.k);
+    if (!previous || compareAttemptOrder(a,previous)>0) latest.set(a.k,a);
+  }
+  for (const [k,a] of latest) {
+    const cached=workspace.results[k];
+    if (!cached || cached.time<=a.time)
+      workspace.results[k]=a.result.time===a.time ? a.result : {...a.result,time:a.time};
+  }
+}
+// Persist only the lookup and explicit retake decision; frozen attempts
+// and grades remain the source of truth in IndexedDB.
+let historyLoad=null, historyOwner=null;
+function pendingFor(workspace,k,testId) {
+  if(Object.hasOwn(workspace.pendingByTest||{},testId)) return workspace.pendingByTest[testId];
+  return workspace.pending?.k===k ? workspace.pending.id : null;
+}
+function setPending(workspace,testId,id) {
+  workspace.pendingByTest={...workspace.pendingByTest,[testId]:id};
+}
+function reconcilePending(workspace,history) {
+  const latest=new Map();
+  for(const a of history) {
+    if(!belongsToCurrentAssessment(workspace,a)) continue;
+    const previous=latest.get(a.test.id);
+    if(!previous || compareAttemptOrder(a,previous)>0) latest.set(a.test.id,a);
+  }
+  for(const a of latest.values()) {
+    setPending(workspace,a.test.id,!a.result && workspace.retakeFromByTest?.[a.test.id]!==a.id ? a.id : null);
+  }
+  workspace.pending=null;
+}
+function startRetake(workspace,attempt,history) {
+  const latest=history.find(a=>a.test.id===attempt.test.id);
+  workspace.retakeFromByTest={...workspace.retakeFromByTest,[attempt.test.id]:latest?.id||attempt.id};
+  setPending(workspace,attempt.test.id,null);
+  if(workspace.pending?.k===attempt.k) workspace.pending=null;
+}
+function preserveMarkedRows(previous, rows) {
+  const prior=new Map((previous?.rows||[]).filter(r=>r.earned!==null && Number.isFinite(r.earned)).map(r=>[r.key,r]));
+  return rows.map(r=>prior.get(r.key)||r);
+}
+function hydrateDrafts({preserveHistory=false}={}) {
+  const generation=++hydrationGeneration;
+  const scope=sessionKey, workspace=state;
+  const sameVisit=historyOwner?.scope===scope && historyOwner?.workspace===workspace;
+  if (!preserveHistory || !sameVisit) {
+    openAttempt=null;
+    attemptRows=[];
+  }
+  // A recovery retry must not restore older storage values over an edited draft.
+  if (!preserveHistory) for (const t of Object.values(state.tests)) restoreDraft(t);
+  historyOwner={scope,workspace};
+  if (!scope) {historyLoad=null;return Promise.resolve(false);}
+  historyLoad=(async()=>Materials.attemptKeys(scope))().then(async keys => {
     const list = await Promise.all(keys.map(k => Materials.get(k)));
-    const items = await Promise.all(list.filter(Boolean).map(async a => ({
+    if (list.some((a,i)=>!a || a.id!==keys[i])) throw Error("A saved submission could not be recovered.");
+    const items = await Promise.all(list.map(async a => ({
       ...a,
       result: (await Materials.get("grade/" + a.id))?.result
     })));
-    if (scope === sessionKey) {
-      attemptRows = items.sort((a, b) => b.time - a.time);
-      for (const a of items) {
-        if (state.tests[a.k]?.id !== a.test.id) continue;
-        if (!a.result && (!state.pending || state.pending.id === a.id)) state.pending = {
-          k: a.k,
-          id: a.id
-        };
-        if (a.result && (!state.results[a.k] || state.results[a.k].time < a.time)) state.results[a.k] = {
-          ...a.result,
-          time: a.time
-        };
-      }
-      if (tab === "results") render();
+    if (scope===sessionKey && workspace===state && generation===hydrationGeneration) {
+      attemptRows=mergeAttemptHistory(attemptRows,items);
+      reconcilePending(state,attemptRows);
+      refreshLatestMarkedResults(state,attemptRows);
+      if (tab === "results" || (!busy && (["overview","roadmap","mock-exams"].includes(tab) ||
+          (tab==="teach" && state.view==="roadmap")))) render();
+      return true;
     }
+    return false;
   }).catch(e => {
-    if (scope === sessionKey) report(e);
+    if (scope===sessionKey && workspace===state && generation===hydrationGeneration) {
+      historyLoad=null;
+      report(e);
+    }
+    return false;
   });
+  return historyLoad;
+}
+
+async function requireRecoveredHistory(scope,workspace) {
+  if (!scope || sessionKey!==scope || state!==workspace)
+    throw Error("The original study workspace is no longer active.");
+  const load=historyOwner?.scope===scope && historyOwner?.workspace===workspace && historyLoad
+    ? historyLoad : hydrateDrafts({preserveHistory:true});
+  const recovered=await load;
+  if (!recovered || historyLoad!==load || sessionKey!==scope || state!==workspace)
+    throw Error("Previous submissions could not be recovered. Your draft is unchanged. Back up your answers or retry before submitting.");
 }
 
 function restoreDraft(t) {
@@ -5643,8 +6028,69 @@ function validateValues(t, input) {
   return out;
 }
 
+// Reviewed allocation is the score denominator. Legacy summaries without
+// markedMax derive coverage only from their saved awarded rows.
+function reviewedMarks(result,test) {
+  if (!result || !Number.isFinite(result.max) || result.max<=0) return 0;
+  if (Number.isFinite(result.markedMax)) return Math.max(0,Math.min(result.max,result.markedMax));
+  if (!test || !Array.isArray(result.rows)) return 0;
+  return leaves(test).reduce((n,p)=>n+(Number.isFinite(result.rows.find(r=>r.key===p.key)?.earned)?p.marks:0),0);
+}
+const progressLabels={notStarted:"Not started",ready:"Ready to start",draft:"Draft in progress",
+  pending:"Awaiting marking",partial:"Partially marked",full:"Fully marked"};
+function courseAssessmentKeys(workspace) {
+  if (!workspace.plan) return {lessons:[],mocks:[]};
+  return {lessons:(workspace.plan.lessons||[]).map((_,i)=>"lesson-"+i),
+    mocks:(workspace.plan.mocks||[{}]).map((_,i)=>i?"mock-"+i:"mock")};
+}
+function currentHistory() {
+  return historyOwner?.workspace===state && historyOwner.scope===sessionKey ? attemptRows : [];
+}
+function courseProgress(workspace=state,history=currentHistory()) {
+  const keys=courseAssessmentKeys(workspace),latest=new Map();
+  const allowed=new Set([...keys.lessons,...keys.mocks]);
+  for (const a of history) {
+    if (!allowed.has(a.k) || !belongsToCurrentAssessment(workspace,a)) continue;
+    const prior=latest.get(a.k);
+    if (!prior || compareAttemptOrder(a,prior)>0) latest.set(a.k,a);
+  }
+  const rows=new Map();
+  for (const k of allowed) {
+    const test=workspace.tests[k],attempt=latest.get(k),cached=test?workspace.results[k]:null;
+    const grade=cached && (!attempt || cached.time>attempt.time)?cached:attempt?.result;
+    const submitted=Boolean(attempt || cached || (test && ((workspace.submitted||[]).includes(k) ||
+      pendingFor(workspace,k,test.id))));
+    const reviewed=reviewedMarks(grade,test);
+    const answers=test?workspace.answers[test.id]:null;
+    const hasDraft=answers && Object.values(answers).some(v=>Array.isArray(v)?v.length>0:typeof v==="string" && v.trim().length>0);
+    const status=submitted?(grade && reviewed>0?(reviewed===grade.max?"full":"partial"):"pending"):
+      hasDraft?"draft":test||workspace.lessons[k]?"ready":"notStarted";
+    rows.set(k,{key:k,status,submitted,reviewed});
+  }
+  const summarize=group=>{
+    const counts={total:group.length,submitted:0,full:0,partial:0,pending:0,draft:0,ready:0,notStarted:0};
+    for (const k of group) {const r=rows.get(k);counts[r.status]++;if(r.submitted)counts.submitted++;}
+    return counts;
+  };
+  return {rows,lessons:summarize(keys.lessons),mocks:summarize(keys.mocks)};
+}
 function submittedKeys() {
-  return new Set([...Object.keys(state.results), ...(state.submitted || [])]);
+  return new Set([...courseProgress().rows.values()].filter(r=>r.submitted).map(r=>r.key));
+}
+function progressSummary(counts,label) {
+  const percent=counts.total?100*counts.submitted/counts.total:0;
+  return '<div class="tally">'+counts.submitted+' / '+counts.total+' '+esc(label)+' assessments submitted</div>'+
+    '<div class="progress" role="progressbar" aria-label="'+esc(label)+' submission progress" aria-valuemin="0" aria-valuemax="'+Math.max(1,counts.total)+'" aria-valuenow="'+counts.submitted+'"><span style="width:'+percent+'%"></span></div>'+
+    '<p class="caption">'+counts.full+' fully marked · '+counts.partial+' partially marked · '+counts.pending+' awaiting marking</p>'+
+    '<p class="caption">'+counts.draft+' drafts in progress · '+counts.ready+' ready to start · '+counts.notStarted+' not started</p>';
+}
+function currentResultEntries() {
+  const keys=courseAssessmentKeys(state);
+  return [...keys.lessons,...keys.mocks].filter(k=>state.tests[k] && state.results[k])
+    .map(k=>[k,state.results[k]]);
+}
+function cumulativeReviewed() {
+  return currentResultEntries().reduce((n,[k,r])=>[n[0]+(r.earned??0),n[1]+reviewedMarks(r,state.tests[k]),n[2]+r.max],[0,0,0]);
 }
 
 function assessmentTools() {
@@ -5673,17 +6119,22 @@ function showTab(t) {
   }).toString();
   history.replaceState(null, "", "#" + hash);
 }
-async function startAssessment() {
-  if (!state.plan) return;
-  const k = activeKey();
-  message("You", "Start Lesson Assessment · " + (state.plan.lessons[state.current]?.title || "Mock exam"),
-    "start/" + state.plan.id + "/" + k);
-  await run("Opening the assessment…", async () => {
-    if (state.current < state.plan.lessons.length && !state.lessons[k]) await ensureLesson(state.current);
-    await ensureTest();
-    restoreDraft(state.tests[k]);
+async function startAssessment(index=state.current,mockIndex=state.mockIndex||0) {
+  if (busy || !state.plan) return;
+  const request=studyRequest(index,mockIndex), guard=selectionGuardFor(request);
+  const {course,k}=request;
+  await run("Opening the assessment…",async()=>{
+    requireSelection(guard);
+    if (!request.mock && !request.workspace.lessons[k]) await ensureLesson(index,request);
+    requireSelection(guard);
+    await ensureTest(request);
+    requireSelection(guard);
+    restoreDraft(request.workspace.tests[k]);
+    commitStudySelection(request);
+    message("You","Start Lesson Assessment · "+(course.lessons[index]?.title||"Mock exam"),
+      "start/"+course.id+"/"+k);
     change("test");
-  });
+  },{selectionGuard:guard});
 }
 
 function bundledMemo(t,k) {
@@ -5717,10 +6168,38 @@ function offlineScore(t, a) {
     return r;
   });
 }
+// The frozen submission intentionally excludes answer keys. Recompute only
+// against an exactly matching current assessment. An archive has no reliable
+// per-row objective provenance, so conservatively retain its awarded marks.
+function protectedFeedbackMarks(workspace,attempt) {
+  const test=workspace.tests[attempt.k];
+  if (test?.id===attempt.test.id) {
+    if (JSON.stringify(unsignedTest(test))!==JSON.stringify(attempt.test))
+      throw Error("The assessment content no longer matches this frozen submission.");
+    const local=markSample(test,attempt.answers);
+    return new Map(leaves(test).filter(p=>p.correct!==undefined)
+      .map(p=>[p.key,local.find(r=>r.key===p.key).earned]));
+  }
+  return new Map((attempt.result?.rows||[])
+    .filter(r=>Number.isFinite(r.earned)).map(r=>[r.key,r.earned]));
+}
+function verifyObjectiveFeedback(workspace,attempt,rows) {
+  const locked=protectedFeedbackMarks(workspace,attempt);
+  for (const p of leaves(attempt.test)) {
+    if (locked.has(p.key) && rows.find(r=>r.key===p.key)?.earned!==locked.get(p.key))
+      throw Error("Imported feedback conflicts with a protected mark for question "+p.label+
+        ". Keep its score at "+locked.get(p.key)+" / "+p.marks+" and retry. No feedback was applied.");
+  }
+}
 async function gradeAttempt(a) {
   const t = state.tests[a.k];
   if (!t || t.id !== a.test.id) throw Error(
     "The original assessment is archived. Export this saved attempt for external marking.");
+  const prior=a.result || (await Materials.get("grade/"+a.id))?.result;
+  if(prior && prior.markedMax===prior.max) {
+    return finishGrade(a,prior.rows,{strengths:prior.strengths||[],weaknesses:prior.weaknesses||[],priorities:prior.priorities||[],worked:prior.worked||""});
+  }
+  const index=a.k.startsWith("lesson-") ? Number(a.k.slice(7)) : state.plan.lessons.length;
   let rows, insights;
   if (state.plan.offline || state.plan.sample || t.training) {
     rows = offlineScore(t, a);
@@ -5735,7 +6214,7 @@ async function gradeAttempt(a) {
     };
   } else {
     const res = await ask("mark", {
-      ...await contextFor(),
+      ...await contextFor(index),
       questions: leaves(a.test),
       answers: a.answers,
       lesson: state.lessons[a.k],
@@ -5749,21 +6228,25 @@ async function gradeAttempt(a) {
       worked: typeof res.worked === "string" ? res.worked : ""
     };
   }
+  rows=preserveMarkedRows(prior,rows);
   // Generated training choices are scored locally, even if the marking service fails.
   // If practical work exists, use authorised AI when available; otherwise keep it pending.
   if (t.training && !state.plan.offline && !state.plan.sample && rows.some(r=>r.earned===null)) {
     try {
-      const res=await ask("mark",{...await contextFor(),questions:leaves(a.test),answers:a.answers,lesson:state.lessons[a.k]});
+      const res=await ask("mark",{...await contextFor(index),questions:leaves(a.test),answers:a.answers,lesson:state.lessons[a.k]});
       const evaluated=gradeRows(a.test,a.answers,res.rows);
       rows=rows.map((r,i)=>r.earned===null?evaluated[i]:r);
       insights={strengths:list(res.strengths),weaknesses:list(res.weaknesses),priorities:list(res.priorities),worked:typeof res.worked==="string"?res.worked:""};
-    } catch {
-      // Local scores and exact submitted answers remain usable without a gateway.
+    } catch (error) {
+      // Initial marking still publishes local scores. Explicit partial retry
+      // must report a failure rather than silently claim new feedback.
+      if(prior) throw error;
     }
   }
   return finishGrade(a, rows, insights);
 }
 async function finishGrade(a, rows, insights) {
+  const scope=sessionKey, workspace=state;
   const ps = leaves(a.test),
     markedMax = rows.reduce((n, r, i) => n + (r.earned === null ? 0 : ps[i].marks), 0);
   const result = {
@@ -5781,9 +6264,14 @@ async function finishGrade(a, rows, insights) {
     result
   });
   a.result = result;
-  if (!state.results[a.k] || state.results[a.k].time <= a.time) state.results[a.k] = result;
-  state.last = a.k;
+  // Persist the grade regardless of navigation; only update its owning visit.
+  if (sessionKey!==scope || state!==workspace || a.scope!==scope) return;
+  attemptRows=mergeAttemptHistory([a,...attemptRows.filter(x=>x.id!==a.id)],[]);
+  const current=belongsToCurrentAssessment(state,a);
+  if (current) refreshLatestMarkedResults(state,attemptRows);
+  if (current) state.last=a.k;
   state.selectedAttempt = a.id;
+  if (pendingFor(state,a.k,a.test.id)===a.id) setPending(state,a.test.id,null);
   if (state.pending?.id === a.id) state.pending = null;
   save();
   message("Tutor", a.test.title + " · " + result.earned + " / " + markedMax + " marked points" + (markedMax <
@@ -5791,7 +6279,7 @@ async function finishGrade(a, rows, insights) {
     "\n" + rows.map((r, i) => ps[i].label + ". " + (r.earned ?? "Pending") + " / " + ps[i].marks + " · " + r
       .feedback).join("\n"), "feedback/" + a.id);
   change("results");
-  if (a.k.startsWith("lesson-") && !state.plan.offline && !state.plan.sample) {
+  if (current && a.k.startsWith("lesson-") && state.plan && !state.plan.offline && !state.plan.sample) {
     const index = Number(a.k.slice(7)) + 1;
     if (index < state.plan.lessons.length) ensureLesson(index).then(() => {
       if (tab === "results" && state.results[a.k] === result) render();
@@ -5801,47 +6289,46 @@ async function finishGrade(a, rows, insights) {
 }
 async function submit() {
   if (savingAttempt || busy) return;
-  savingAttempt = true;
+  const t=currentTest();
+  if (!t) return;
+  const scope=sessionKey, workspace=state, k=activeKey();
+  // Capture once, before any storage or marking await. Retry owns this ID.
+  const snapshot={schema:"folio-attempt-v1",id:"attempt/"+scope+"/"+uid(),k,time:Date.now(),scope,test:unsignedTest(t),answers:freezeAnswers(t)};
+  let saved=null;
+  savingAttempt=true;
   try {
-    const t = currentTest();
-    if (!t) return;
-    if (state.pending && state.pending.k === activeKey()) {
-      const previous = await Materials.get(state.pending.id);
-      if (previous) {
-        await run("Retrying the saved submission…", () => gradeAttempt(previous).then(() => {
-          const row = attemptRows.find(x => x.id === previous.id);
-          if (row) row.result = previous.result;
-        }));
-        return;
+    await run("Saving and marking your submission…", async ()=>{
+      if (sessionKey!==scope || state!==workspace || state.tests[k]?.id!==t.id)
+        throw Error("The assessment changed. Reopen the original assessment.");
+      if (!saved) {
+        // History may still be loading after a refresh; do not create a second
+        // attempt before resolving its existing pending snapshot.
+        await requireRecoveredHistory(scope,workspace);
+        if (sessionKey!==scope || state!==workspace || state.tests[k]?.id!==t.id)
+          throw Error("The original assessment is no longer active.");
+        const pending=pendingFor(workspace,k,t.id);
+        const previous=pending ? await Materials.get(pending) : null;
+        if (pending && (!previous || previous.id!==pending || previous.test?.id!==t.id || previous.scope!==scope)) {
+          historyLoad=null;
+          throw Error("The saved submission could not be verified. Your draft is unchanged. Back up your answers or retry recovery.");
+        }
+        if (previous) saved=previous;
+        else {
+          // Idempotent write of the same frozen snapshot if acknowledgement fails.
+          await Materials.put(snapshot);
+          saved=snapshot;
+        }
+        attemptRows=mergeAttemptHistory([saved,...attemptRows.filter(x=>x.id!==saved.id)],[]);
+        setPending(state,t.id,saved.id);
+        if(state.pending?.k===k) state.pending=null;
+        state.selectedAttempt=saved.id;
+        state.submitted=[...new Set([...(state.submitted||[]),saved.k])];
+        save();
+        message("You",makeBackup(saved.test,saved.answers),saved.id);
       }
-    }
-    const id = "attempt/" + sessionKey + "/" + uid(),
-      a = {
-        schema: "folio-attempt-v1",
-        id,
-        k: activeKey(),
-        time: Date.now(),
-        scope: sessionKey,
-        test: unsignedTest(t),
-        answers: freezeAnswers(t)
-      };
-    await Materials.add(a);
-    attemptRows.unshift(a);
-    state.pending = {
-      id,
-      k: a.k
-    };
-    state.selectedAttempt = id;
-    state.submitted = [...new Set([...(state.submitted || []), a.k])];
-    save();
-    message("You", makeBackup(a.test, a.answers), a.id);
-    await run("Marking the saved submission…", () => gradeAttempt(a));
-  } catch (e) {
-    report(new Error("Submission could not be saved or finished. Your draft is available for backup. " +
-      errorText(e)));
-  } finally {
-    savingAttempt = false;
-  }
+      await gradeAttempt(saved);
+    });
+  } finally { savingAttempt=false; }
 }
 
 function historyView() {
@@ -5856,13 +6343,13 @@ function historyView() {
     '<label class="formlabel" for="attempt-picker">Submission history</label><select class="sel" id="attempt-picker">' +
     attemptRows.map(x => '<option value="' + esc(x.id) + '" ' + (x.id === a.id ? "selected" : "") + '>' + esc(x.test
       .title + " · " + new Date(x.time).toLocaleString()) + '</option>').join("") + '</select>';
-  const sum = resultList().reduce((n, x) => [n[0] + x.earned, n[1] + (x.markedMax ?? x.max), n[2]+x.max], [0, 0, 0]);
+  const sum = cumulativeReviewed();
+  const reviewed=reviewedMarks(r,a.test),progress=courseProgress();
   const weak = r ? p.filter((q,i)=>r.rows[i]?.earned!==null && r.rows[i]?.earned<q.marks) : [];
   const revision = weak.length ? panel("Targeted revision", "<p>Revisit these parts before retaking; you may continue to the next lesson.</p>"+simpleList(weak.map(q=>q.label+". "+q.prompt))) : "";
-  const score = r ? (r.markedMax === r.max ? '<div class="score">' + r.earned + ' / ' + r.max + ' · ' + Math.round(r
-        .earned / r.max * 100) + '%</div>' : r.markedMax ? '<h3>' + r.earned + ' / ' + r.markedMax +
-      ' marked points · ' + (r.max - r.markedMax) + ' marks await review</h3>' :
-      '<h3>Submitted for external marking · ' + r.max + ' marks await review</h3>') :
+  const score = r ? (reviewed>0 && reviewed===r.max ? '<div class="score">'+r.earned+' / '+r.max+' · '+Math.round(r.earned/r.max*100)+'%</div>' :
+    reviewed>0 ? '<h3>'+r.earned+' / '+reviewed+' marked points · '+Math.round(r.earned/reviewed*100)+'% provisional · '+(r.max-reviewed)+' marks await review</h3>' :
+    '<h3>Submitted for external marking · '+r.max+' marks await review</h3>') :
     '<h3>Submission saved · marking pending</h3>';
   const details = p.map((q, i) => {
     const row = r?.rows[i];
@@ -5872,21 +6359,24 @@ function historyView() {
         row.feedback) + '</p><p class="feedback"><b>Model answer</b>\n' + esc(bundledMemo(a.test,q.key) || row.model || "") + '</p>' : "") +
       '</details>';
   }).join("");
-  const next = a.k.startsWith("lesson-") ? Number(a.k.slice(7)) + 1 : null;
+  const current=belongsToCurrentAssessment(state,a);
+  const canRetryPartial=current && r && r.markedMax<r.max && state.tests[a.k]?.training && !state.plan?.offline && !state.plan?.sample;
+  const next = current && a.k.startsWith("lesson-") ? Number(a.k.slice(7)) + 1 : null;
   return hero("Submission feedback", a.test.title) + panel("", score + picker +
       '<p class="caption">Cumulative marked points (latest graded submission per assessment): ' + sum[0] + ' / ' +
       sum[1] + ' marked points; '+sum[1]+' of '+sum[2]+' possible marks reviewed.</p>') +
-    (a.k.startsWith("lesson-") && state.lessons["lesson-" + (Number(a.k.slice(7)) + 1)] ? nextPreview(r || {
+    (current && a.k.startsWith("lesson-") && state.lessons["lesson-" + (Number(a.k.slice(7)) + 1)] ? nextPreview(r || {
       k: a.k
     }) : "") + panel("Question by question", '<div class="review">' + details + '</div>') +
+    panel("Current course progress",progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"))+
     revision + (r ? panel("Revision feedback", '<h3>Strengths</h3>' + simpleList(r.strengths) + '<h3>To revisit</h3>' +
       simpleList(r.weaknesses) + '<h3>Revision priorities</h3>' + simpleList(r.priorities) + '<p>' + esc(r
       .worked) + '</p>') : "") +
     panel("", '<div class="tools-row">' + localButton("export-attempt", "Export frozen submission") + localButton(
         "export-marking-text", "Export for ChatGPT") +
       '<label class="btn alt upload-label">Import feedback<input class="sr" id="import-feedback" type="file" accept=".json"></label>' +
-      (!r ? localButton("retry-mark", "Retry marking", "primary") : "") + localButton("retake",
-      "Retake assessment") + (next !== null ? localButton("next-lesson", next < state.plan.lessons.length ?
+      (!r && current ? localButton("retry-mark", "Retry marking", "primary") : canRetryPartial ? localButton("retry-mark","Retry pending marks","primary") : "") + (current ? localButton("retake",
+      "Retake assessment") : '<p class="caption">Archived assessment · export or import feedback for the original attempt.</p>') + (next !== null ? localButton("next-lesson", next < state.plan.lessons.length ?
         "Continue to next lesson" : "Open mock exams", "primary", 'data-index="' + next + '"') : "") + '</div>');
 }
 
@@ -5912,19 +6402,25 @@ async function assessmentAction(a, el) {
     "application/json");
   if (a === "export-marking-text") {
     const at = chosenAttempt();
+    const locked=protectedFeedbackMarks(state,at);
     download("folio-marking.txt", makeBackup(at.test, at.answers) +
       "\n\nReturn JSON with schema folio-feedback-v1, attemptId " + at.id +
       ", rows [{key, earned, feedback, model}], strengths, weaknesses, priorities and worked.\nKeys: " + leaves(
-        at.test).map(p => p.label + "=" + p.key).join(", "));
+        at.test).map(p => p.label + "=" + p.key).join(", ") +
+      (locked.size ? "\nKeep these protected earned scores exactly as listed: " +
+        [...locked].map(([key,earned])=>key+"="+earned).join(", ") : "") +
+      (!belongsToCurrentAssessment(state,at) ? "\nArchived assessment: original answer keys are unavailable. Previously awarded marks are protected; pending marks require external review." : ""));
   }
   if (a === "retry-mark") {
     const saved = chosenAttempt();
+    if (!saved || !belongsToCurrentAssessment(state,saved)) throw Error("Select a current saved submission to retry.");
     await run("Marking the frozen answers…", () => gradeAttempt(saved));
   }
   if (a === "retake") {
     const at = chosenAttempt();
+    if (!at || !belongsToCurrentAssessment(state,at)) throw Error("This assessment is archived. Export its original submission instead.");
     setAssessmentKey(at.k);
-    state.pending = null;
+    startRetake(state,at,attemptRows);
     change("test");
     toast("Previous attempt preserved. Edit the draft and submit a new attempt.");
   }
@@ -5934,9 +6430,7 @@ async function assessmentAction(a, el) {
     else await openLesson(i);
   }
   if (a === "mock-paper") {
-    state.current = state.plan.lessons.length;
-    state.mockIndex = Number(el.dataset.index);
-    await startAssessment();
+    await startAssessment(state.plan.lessons.length,Number(el.dataset.index));
   }
 }
 
@@ -5973,14 +6467,20 @@ document.addEventListener("change", async e => {
       toast(restoredToStorage ? "Answers restored." : "Answers restored in memory; some could not be saved. Download a backup before closing or refreshing.");
     }
     if (el.id === "import-feedback" && el.files.length) {
-      const b = JSON.parse(await el.files[0].text()),
-        a = chosenAttempt();
-      if (b.schema !== "folio-feedback-v1" || a.id !== b.attemptId) throw Error(
+      const scope=sessionKey, workspace=state, a=chosenAttempt();
+      if (busy || !a || a.scope!==scope) throw Error("Select a saved submission before importing feedback.");
+      const b=JSON.parse(await el.files[0].text());
+      if (sessionKey!==scope || state!==workspace || chosenAttempt()!==a) return;
+      if (busy) throw Error("Another operation is running. Retry feedback import.");
+      if (b?.schema !== "folio-feedback-v1" || a.id !== b.attemptId) throw Error(
         "Feedback must match this submission ID.");
       const rows = gradeRows(a.test, a.answers, b.rows);
       if (b.rows.some(raw => rows.find(r => r.key === raw.key).earned !== raw.earned)) throw Error(
         "Feedback includes a score outside the allocation.");
-      if (!confirm("Apply this feedback to the selected submission?")) return;
+      verifyObjectiveFeedback(workspace,a,rows);
+      const archived=!belongsToCurrentAssessment(workspace,a);
+      if (!confirm("Apply this feedback to the selected submission?" +
+        (archived ? " Original answer keys are unavailable; previously awarded marks stay unchanged. New marks are externally assessed." : ""))) return;
       await finishGrade(a, rows, {
         strengths: list(b.strengths),
         weaknesses: list(b.weaknesses),
@@ -6048,20 +6548,58 @@ function schemaPack(x) {
   }
   return x;
 }
+async function registerPackImport(item,owner) {
+  requireUploadCatalog(owner,"");
+  const {id}=item;
+  if (owner.packs.some(p=>p.id===id) || owner.folders.some(f=>f.id===id))
+    throw Error("Study pack ID already exists. Choose the file again.");
+  if (!item.pack) {
+    item.pack=schemaPack(JSON.parse(await item.file.text()));
+    item.meta={id,name:item.pack.subject};
+  }
+  requireUploadCatalog(owner,"");
+  const key="pack/"+id;
+  if (!item.stored) {
+    await Materials.add({id:key,pack:item.pack});
+    item.stored=true;
+  }
+  try {
+    requireUploadCatalog(owner,"");
+    if (owner.packs.some(p=>p.id===id) || owner.folders.some(f=>f.id===id))
+      throw Error("Study pack ID already exists.");
+    owner.packs.push(item.meta);
+    try {catalogSave();}
+    catch(error) {
+      const index=owner.packs.indexOf(item.meta);
+      if(index!==-1) owner.packs.splice(index,1);
+      throw error;
+    }
+  } catch(error) {
+    if (catalog===owner && !catalogRestoreError &&
+        !owner.packs.some(p=>p.id===id) && !owner.folders.some(f=>f.id===id)) {
+      try {
+        await Materials.remove(key);
+        item.stored=false;
+      } catch(cleanupError) {
+        throw Error("Could not register the study pack; rollback also failed. Retry to register the same stored pack. "+
+          errorText(error)+" ("+errorText(cleanupError)+")");
+      }
+    }
+    throw Error("Could not register the study pack. Retry this import. "+errorText(error));
+  }
+}
 async function importPack(file) {
-  if (!file) return;
-  const pack = schemaPack(JSON.parse(await file.text())),
-    id = uid();
-  await Materials.put({
-    id: "pack/" + id,
-    pack
+  if (!file || busy || catalogRestoreError || workspaceRecoveryActive()) return;
+  const owner=catalog, originHash=location.hash;
+  const item={id:uid(),file,pack:null,meta:null,stored:false};
+  return run("Importing your study pack…",async()=>{
+    await registerPackImport(item,owner);
+    // navigate() is intentionally locked during run(). Publish the route
+    // only after successful registration and respect browser navigation.
+    if (location.hash===originHash)
+      location.hash=new URLSearchParams({kind:"pack",id:item.id,tab:"teach"}).toString();
+    toast("Study pack imported.");
   });
-  catalog.packs.push({
-    id,
-    name: pack.subject
-  });
-  catalogSave();
-  navigate("pack", id, "teach");
 }
 
 function visualSection(s) {
@@ -6163,7 +6701,8 @@ function localInsights(test, rows) {
 function handleNav(v) {
   if (!canOpen(v)) return;
   if (v === "lesson") {
-    const first = state.plan.lessons.findIndex((_, i) => !state.results["lesson-" + i]);
+    const submitted=submittedKeys();
+    const first = state.plan.lessons.findIndex((_, i) => !submitted.has("lesson-" + i));
     return openLesson(first < 0 ? state.plan.lessons.length : first);
   }
   change(v);
