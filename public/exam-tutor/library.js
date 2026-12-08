@@ -1063,6 +1063,9 @@ document.addEventListener("submit", e => {
         catalogSave();
       } catch (err) {
         target.name = prior;
+        // The conflicting candidate is retained for export. Release the modal
+        // so the learner can actually use the conflict recovery controls.
+        if (catalogWriteConflict && $("#drawer")?.open) $("#drawer").close();
         report(err);
         return;
       }
@@ -1079,6 +1082,7 @@ document.addEventListener("submit", e => {
       catalogSave();
     } catch (err) {
       catalog.folders.pop();
+      if (catalogWriteConflict && $("#drawer")?.open) $("#drawer").close();
       report(err);
       return;
     }
