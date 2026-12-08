@@ -64,6 +64,8 @@ async function installMock(fixture){
 try{
  await page.goto(url);
  await visible('[data-library="newfolder"]');
+ assert.equal(await page.locator(".subject-card").count(),0);
+ assert.equal(await page.evaluate(()=>catalog.folders.length),0);
  for(const f of subjects){
   try{
    await installMock(f);
@@ -213,6 +215,8 @@ try{
   }
   await home();
  }
+ assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
+ assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);
  assert.deepEqual(errors,[]);
  console.log("PASS universal subject isolation and offline reload");

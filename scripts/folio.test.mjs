@@ -1204,3 +1204,50 @@ test("opening a completed mock reviews it while an explicit retake resumes its d
  await run("assessmentAction('mock-paper',{dataset:{index:'0'}})");
  assert.equal(run("JSON.stringify(calls)"),'["results",[1,0]]');
 });
+
+test("fresh library has no compulsory subject or statistics catalog record",()=>{
+ const {run,records,writes}=catalogHarness();
+ assert.equal(run("restoreCatalog()"),true);
+ assert.equal(run("catalog.folders.length"),0);
+ assert.equal(run("catalog.packs.length"),0);
+ assert.deepEqual(JSON.parse(records.get("folio.library.v2")).folders,[]);
+ assert.equal(writes.length,1);
+ assert.match(run("renderSubjectFolders()"),/Create your first subject folder/);
+ assert.doesNotMatch(run("renderSubjectFolders()"),/sds600/);
+ assert.match(run("renderLegacyArchive()"),/Recover a previous built-in course/);
+});
+test("legacy archive activation is explicit and preserves exact historical storage keys",()=>{
+ const key="folio.room.pack.sds600-v2",draft=key+"/draft/pack-sds600-v2%2Flesson-0/q";
+ const raw=JSON.stringify({notes:"previous workspace"}),answer=JSON.stringify("  exact answer\\n");
+ const {run,records,writes}=catalogHarness({[key]:raw,[draft]:answer});
+ assert.equal(run("restoreCatalog()"),true);
+ run("activateLegacyArchive();activateLegacyArchive()");
+ assert.equal(run("catalog.folders.length"),1);
+ assert.equal(run("catalog.folders[0].id"),"sds600-study-materials");
+ assert.equal(records.get(key),raw);
+ assert.equal(records.get(draft),answer);
+ assert.deepEqual(writes,["folio.library.v2","folio.library.v2"]);
+ assert.match(run("renderLegacyArchive()"),/sds600-study-materials/);
+ assert.doesNotMatch(run("renderSubjectFolders()"),/sds600-study-materials/);
+});
+test("archive activation failure rolls back only the proposed catalog entry",()=>{
+ let blocked=false;
+ const {run,records,writes}=catalogHarness({},k=>blocked&&k==="folio.library.v2");
+ assert.equal(run("restoreCatalog()"),true);
+ const before=records.get("folio.library.v2");
+ blocked=true;
+ assert.throws(()=>run("activateLegacyArchive()"),/Quota exceeded/);
+ assert.equal(run("catalog.folders.length"),0);
+ assert.equal(records.get("folio.library.v2"),before);
+ assert.equal(writes.length,1);
+});
+test("existing legacy folders and documents remain unchanged and imported courses are discoverable",()=>{
+ const raw=JSON.stringify({files:[{id:"d",name:"notes.txt",folder:"sds600-study-materials"}],folders:[{id:"sds600-study-materials",name:"Renamed archive"}],packs:[{id:"independent-sds",name:"SDS600 imported"}],unknown:42});
+ const {run,records,writes}=catalogHarness({"folio.library.v2":raw});
+ assert.equal(run("restoreCatalog()"),true);
+ assert.equal(records.get("folio.library.v2"),raw);
+ assert.equal(writes.length,0);
+ assert.match(run("renderLegacyArchive()"),/Renamed archive/);
+ assert.match(run("renderLegacyArchive()"),/1 documents/);
+ assert.match(run("renderSubjectFolders()"),/independent-sds/);
+});
