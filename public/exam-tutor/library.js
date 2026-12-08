@@ -196,7 +196,7 @@ let legacyLoading=null, legacyStage=0;
 function ensureLegacyArchive() {
   if (legacyReady()) return Promise.resolve();
   if (legacyLoading) return legacyLoading;
-  const names=["sds600.js","sds600-v2.js","sds600-memo.js","sds600-modes.js"];
+  const names=["sds600-v2.js","sds600-memo.js","sds600-modes.js"];
   legacyLoading=(async()=>{
     while(legacyStage<names.length) {
       const name=names[legacyStage];

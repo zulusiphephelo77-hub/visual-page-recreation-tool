@@ -6,7 +6,7 @@ let html=read("index.html");
 html=html.replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,name)=>"<style>"+read(name)+"</style>");
 html=html.replace(/<script defer src="([^"]+)"><\/script>/g,(_,name)=>"<!-- inline: "+name+" -->");
 const scripts=[...read("index.html").matchAll(/<script defer src="([^"]+)"><\/script>/g)].map(m=>m[1]);
-const legacy=["sds600.js","sds600-v2.js","sds600-memo.js","sds600-modes.js"].map(name=>'<script type="application/json" data-legacy="'+name+'">'+JSON.stringify(read(name)).replace(/</g,"\\u003c")+'</script>').join("\n");
+const legacy=["sds600-v2.js","sds600-memo.js","sds600-modes.js"].map(name=>'<script type="application/json" data-legacy="'+name+'">'+JSON.stringify(read(name)).replace(/</g,"\\u003c")+'</script>').join("\n");
 html=html.replace("</body>",legacy+'<p class="caption" style="padding:12px">Offline edition: keep this file at the same location and use Download JSON frequently. Browser storage is device/profile specific. Bundled study packs need no network; live AI and remote PDF extraction are unavailable offline.</p>'+scripts.map(name=>"<script>\n"+read(name).replace(/<\/script/gi,"<\\/script")+"\n</script>").join("\n")+"</body>");
 mkdirSync("folio-release",{recursive:true});
 writeFileSync(resolve("folio-release/Folio_SDS600_Offline.html"),html);
