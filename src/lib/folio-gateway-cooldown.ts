@@ -42,7 +42,7 @@ export function createFolioGatewayCooldown() {
   return {
     blocked(){
       if (!active || !block || block.until<=Date.now()) return null;
-      return {ok:false as const,code:block.code,error:"The tutor service is temporarily paused. Retry in "+Math.max(1,Math.ceil((block.until-Date.now())/1000))+" seconds; offline study is still available."};
+      return {ok:false as const,code:block.code,error:"The tutor service is temporarily paused. Retry in "+Math.max(1,Math.ceil((block.until-Date.now())/1000))+" seconds; offline study is still available.",gatewayCooldown:{...block}};
     },
     observe(result:unknown){
       if (!active || !result || typeof result!=="object") return;

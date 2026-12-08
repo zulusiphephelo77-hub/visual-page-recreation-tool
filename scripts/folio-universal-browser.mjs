@@ -188,7 +188,7 @@ try{
     await visible('[data-library="mock-paper"][data-index="0"]');
     assert.equal(await page.locator('[data-assessment-status="mock"]').innerText(),"Not started");
     await click('[data-library="mock-paper"][data-index="0"]');
-    await page.getByRole("alert").filter({hasText:"Injected mock generation failure"}).waitFor();
+    await page.getByRole("alert").filter({hasText:"The tutor service is unavailable. Please retry."}).waitFor();
     assert.equal(await page.evaluate(()=>state.current),0);
     assert.equal(await page.evaluate(()=>Boolean(state.tests.mock)),false);
     await click('[data-action="retry"]');
