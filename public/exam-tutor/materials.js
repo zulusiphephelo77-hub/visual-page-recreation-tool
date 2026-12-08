@@ -3,31 +3,61 @@ const Materials = (() => {
   const decode = new TextDecoder();
   const maxEntry = 32 * 1024 * 1024;
   const tags = (root, tag) => Array.from(root.getElementsByTagNameNS("*", tag));
-  let dbPromise;
-
+  let connection=null;
+  function storageError(code,message) {
+    const error=Error(message);
+    error.code=code;
+    return error;
+  }
   function db() {
-    if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open("folio-tutor-materials", 1);
-      req.onupgradeneeded = () => req.result.createObjectStore("sources", {
-        keyPath: "id"
-      });
-      req.onsuccess = () => {
+    if(connection)return connection.promise;
+    const owner={promise:null,database:null};
+    connection=owner;
+    owner.promise=new Promise((resolve,reject)=>{
+      let abandoned=false,req;
+      const fail=(code,message)=>{
+        abandoned=true;
+        if(connection===owner)connection=null;
+        reject(storageError(code,message));
+      };
+      try {req=indexedDB.open("folio-tutor-materials",1);}
+      catch {fail("IDB_OPEN_FAILED","Your browser could not open study storage. Retry the operation.");return;}
+      req.onblocked=()=>fail("IDB_BLOCKED","Study storage is blocked by another connection. Close other Folio tabs and retry.");
+      req.onupgradeneeded=()=>{
+        if(abandoned){req.transaction.abort();return;}
+        req.result.createObjectStore("sources",{keyPath:"id"});
+      };
+      req.onerror=()=>fail("IDB_OPEN_FAILED","Your browser could not open study storage. Retry the operation.");
+      req.onsuccess=()=>{
         const database=req.result;
-        database.onversionchange=()=>{database.close();dbPromise=undefined;};
+        if(abandoned||connection!==owner){database.close();return;}
+        owner.database=database;
+        const clear=()=>{if(connection===owner)connection=null;};
+        database.onversionchange=()=>{database.close();clear();};
+        database.onclose=clear;
         resolve(database);
       };
-      req.onerror = () => reject(new Error("Your browser could not open study storage."));
-    }).catch(error=>{dbPromise=undefined;throw error;});
-    return dbPromise;
+    });
+    return owner.promise;
   }
-  async function storage(mode, run) {
-    const database = await db();
-    return new Promise((resolve, reject) => {
-      const tx = database.transaction("sources", mode),
-        req = run(tx.objectStore("sources"));
-      tx.oncomplete = () => resolve(req.result);
-      tx.onerror = tx.onabort = () => reject(new Error(
-        "The study files could not be saved on this device."));
+  async function storage(mode,run) {
+    const database=await db();
+    const message=mode==="readonly"?"Study records could not be read. Retry recovery.":"The study records could not be saved on this device. Retry the operation.";
+    return new Promise((resolve,reject)=>{
+      let tx;
+      try {tx=database.transaction("sources",mode);}
+      catch {
+        if(connection?.database===database){database.close();connection=null;}
+        reject(storageError("IDB_TRANSACTION_FAILED",message));return;
+      }
+      let req;
+      tx.oncomplete=()=>resolve(req.result);
+      tx.onerror=tx.onabort=()=>reject(storageError("IDB_TRANSACTION_FAILED",message));
+      try {req=run(tx.objectStore("sources"));}
+      catch {
+        try{tx.abort();}catch{}
+        reject(storageError("IDB_TRANSACTION_FAILED",message));
+      }
     });
   }
   async function archive(file) {

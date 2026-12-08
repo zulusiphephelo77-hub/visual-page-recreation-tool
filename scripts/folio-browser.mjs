@@ -433,6 +433,29 @@ try{
   assert.deepEqual(after.result,before.result);
   assert.deepEqual(after.answers,before.answers);
  });
+ await step("Native IndexedDB abort and duplicate insert preserve committed records",async()=>{
+  const result=await page.evaluate(async()=>{
+    const id="qa/transaction/"+crypto.randomUUID();
+    const before={id,content:"original"};
+    const originalAdd=IDBObjectStore.prototype.add;
+    let rejected=false,duplicate=false;
+    try {
+      IDBObjectStore.prototype.add=function(...args){
+        const request=originalAdd.apply(this,args);
+        request.addEventListener("success",()=>this.transaction.abort(),{once:true});
+        return request;
+      };
+      try{await Materials.add(before);}catch(e){rejected=e.code==="IDB_TRANSACTION_FAILED";}
+    }finally{IDBObjectStore.prototype.add=originalAdd;}
+    const absent=(await Materials.get(id))===undefined;
+    await Materials.add(before);
+    try{await Materials.add({id,content:"changed"});}catch{duplicate=true;}
+    const preserved=(await Materials.get(id)).content==="original";
+    await Materials.remove(id);
+    return {rejected,absent,duplicate,preserved};
+  });
+  assert.deepEqual(result,{rejected:true,absent:true,duplicate:true,preserved:true});
+ });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 } catch(e){await page.screenshot({path:resolve(report,"failure.png"),fullPage:true}).catch(()=>{});throw e;}
 finally{await writeFile(resolve(report,"results.json"),JSON.stringify({results,errors,requests},null,2));await browser.close();}
