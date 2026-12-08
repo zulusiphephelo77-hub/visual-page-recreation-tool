@@ -2145,7 +2145,7 @@ test("recovery panel exposes only backup actions when catalog, workspace or pack
  catalogWriteConflict={candidate:'{}'};
  var modes=[
    ()=>{catalogRestoreError={raw:'broken'};},
-   ()=>{catalogRestoreError=null;sessionKey='room';workspaceRestoreError={scope:'room',raw:'broken'};},
+   ()=>{catalogRestoreError=null;sessionKey='room';workspaceRestoreError={key:'room',raw:'broken'};},
    ()=>{workspaceRestoreError=null;pack=null;packLoad={workspace:state,scope:sessionKey,error:'missing'};}
  ];`);
  for(let i=0;i<3;i++){
