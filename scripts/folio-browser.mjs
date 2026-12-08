@@ -56,6 +56,15 @@ try{
   startup.libraryReadyMs=libraryReadyMs;
   startup.firstRoadmapReadyMs=performance.now()-started;
  });
+ await step("Compressed archive preserves all original source bytes",async()=>{
+  for(const name of ["sds600-v2.js","sds600-memo.js","sds600-modes.js"]){
+    const original=await readFile(new URL("../public/exam-tutor/"+name,import.meta.url),"utf8");
+    const embedded=page.locator('script[data-legacy="'+name+'"]');
+    assert.equal(await embedded.getAttribute("data-encoding"),"gzip-base64");
+    const decoded=await embedded.evaluate(el=>decodeEmbeddedArchive(el));
+    assert.equal(decoded,original,"Embedded archive source changed: "+name);
+  }
+ });
  await step("Open all fourteen lessons and assessments",async()=>{
  for(let i=0;i<14;i++){
  await click('[data-action="openlesson"][data-i="'+i+'"]');await visible('[data-action="starttest"]');

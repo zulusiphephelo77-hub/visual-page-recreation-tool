@@ -1625,3 +1625,21 @@ test("navigation during frozen backup read cannot stage data or surface a stale 
  assert.equal(await pending,false);
  assert.equal(run("failedSubmissionWrites.size"),0);
 });
+
+ // PR 54: lossless offline archive encoding; old JSON payloads still decode.
+test("embedded gzip archive round trips exact Unicode, whitespace and script source",async()=>{
+ const {gzipSync}=await import("node:zlib");
+ const source="\uFEFF// Archive\nconst text = 'α <tag>  exact';\n";
+ const encoded=gzipSync(Buffer.from(source,"utf8")).toString("base64");
+ const run=load({atob,Blob,Response,DecompressionStream,TextDecoder,Uint8Array},true);
+ const embedded=(data,encoding)=>"({getAttribute:()=>"+JSON.stringify(encoding)+",textContent:"+JSON.stringify(data)+"})";
+ assert.equal(await run("decodeEmbeddedArchive("+embedded(encoded,"gzip-base64")+")"),source);
+ assert.equal(await run("decodeEmbeddedArchive("+embedded(JSON.stringify(source),null)+")"),source);
+ await assert.rejects(run("decodeEmbeddedArchive("+embedded(encoded,"unknown")+")"),/Unknown embedded archive encoding/);
+ await assert.rejects(run("decodeEmbeddedArchive("+embedded("bm90IGd6aXA=","gzip-base64")+")"));
+});
+test("unsupported offline decompression fails explicitly without executing archive source",async()=>{
+ const run=load({},true);
+ await assert.rejects(run("decodeEmbeddedArchive({getAttribute:()=> 'gzip-base64',textContent:'abc'})"),/browser cannot unpack/);
+ assert.equal(run("legacyStage"),0);
+});
