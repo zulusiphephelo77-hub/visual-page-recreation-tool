@@ -356,3 +356,49 @@ READ: a known concurrent submission conflict offered only generic retry/export/d
 ### Retake consent bound to refreshed assessment history — PR 73
 
 READ: Results retake immediately dismissed the latest cached pending attempt without checking durable history or a retained frozen candidate. Refresh history without restoring drafts under the original Results selection and assessment owner. If another same-version submission appears, select the latest saved attempt and require another explicit Retake click; do not set the retake pointer or clear pending. Block retake while an unsaved frozen candidate for that exact assessment remains unresolved. Existing atomic insertion guard remains the final authority if another tab inserts after refresh. Three additive tests cover new history and second click, frozen candidate preservation and selection changes during recovery. No new keys, schemas, dependencies or migration. Full CI required.
+
+## Drift audit — 2026-12-08 (after PR 73)
+
+Audited main: 09500b0910315a3ecf84b15b49d4dba650e6a292. READ: PR 73 head 1bb4b00b05b697e711862a966357f56b0ca29643 merged; workflow [48106691800](https://github.com/zulusiphephelo77-hub/visual-page-recreation-tool/actions/runs/48106691800) passed all release-gate steps, including 161/161 classic-script unit tests, three React/server test files, production build, standalone generator, resource budgets, file-protocol, universal and multi-tab Chromium suites, and throttled layout evidence. This is a source/evidence reconciliation, not a fresh local or deployed test run. The original inventory and dated baseline remain intact.
+
+### Original P0/P1 reconciliation
+
+| Original risk | Status | READ evidence at audited main; remaining boundary |
+| --- | --- | --- |
+| Per-key draft honesty | FIXED | attempts.js:39,295-311,461-485; app.js:119-137. Failure maps, memory-first restoration, partial restore warning and browser quota test (folio-browser.mjs:116). Memory-only candidates need backup before exit. |
+| Hydration staleness | FIXED | attempts.js:242-285; generation, workspace/scope guard and immutable-ID merge; folio.test.mjs:122,204-255,1327. |
+| Single pending slot / historical grade overwrite | FIXED for original risk | attempts.js:117-159; per-assessment pointers, stable timestamp/ID ordering, legacy reconciliation; folio.test.mjs:155-178,342-427. PRs 71–73 add atomic insertion, conflict review and retake consent. |
+| Lesson selection and operation retries | FIXED for original path | app.js:233-273,808,883-898; selection committed after successful load, scoped guards; folio.test.mjs:455-493,1818-1826. Already dispatched external calls cannot be recalled. |
+| Restoration error suppression | FIXED | library.js:222-275; explicit catalog/workspace recovery, protected original bytes; folio.test.mjs:295-340,2138-2188. |
+| Two-store upload/pack write | PARTLY FIXED | library.js:692 onward, attempts.js registerPackImport; PRs 59–70 preserve original IDs, retry, verify bytes, guarded rollback and read-only export; file-protocol and concurrent-browser recovery evidence. LocalStorage/IDB cannot share one atomic transaction; pending imports are not crash-persistent. No destructive orphan sweep. |
+| Submitted versus marked progress | FIXED | attempts.js:511 onward; six derived states and separate coverage; folio.test.mjs:719-765. |
+| Partial AI JSON validation | FIXED for structural boundary | app.js:292,389 onward; server exam-tutor.functions.ts:208 safeParse + schema projection; folio.test.mjs:789-888,1954-1971. PRs 64–65 validate and redact. Accuracy/source fidelity of real generated teaching still needs human verification. |
+
+### Audit Pack v2 closure ledger
+
+- Sections 1–3: original high-priority lifecycle fixes implemented; remaining boundaries above are explicit rather than grounds for indefinite refactoring.
+- Section 4: READ savedStatus, per-key draft maps and browser quota acceptance; warning/status coverage exists.
+- Section 5: READ materials.js:12-58 (retryable open, transaction completion), attempts.js:163-240 (validated snapshots/grades and guarded insertion), library.js:510-535 (reader token and URL cleanup). Generic storage primitives are not themselves a schema validator; callers own validation. Unit and Chromium suites passed. Cross-store atomicity and crash persistence remain architectural boundaries.
+- Section 6: READ attempts.js:379-395 and 461 onward; exact schema/scope/unsigned assessment and key validation, complete memory restoration with explicit per-key failure reporting. Feedback validates the chosen frozen attempt and protects awarded marks. Browser backup/feedback and unit regressions passed. A complete restorable backup of the entire browser library is not established by these assessment-specific exports.
+- Section 7: READ src/routes/index.tsx:25-65 (owned bridge, deferred RPC, disposal), exam-tutor.functions.ts:161 onward (allowlist); tracked .env contains only project ID, URL and publishable-key variable names, no service-role variable. Auth/host tests and build passed. No fresh real-account recovery, deployed security/header check, initial hosted transfer/LCP or authorised real gateway quality check performed.
+- Section 8: PARTLY FIXED by lazy legacy archive, compressed exact archive and universal empty library. Preserve original v1/v2 dependencies and IDs. Do not delete original content merely to meet a cleanup target; caller/dependency proof and lesson/mock/training equivalence remain required before consolidation.
+- Section 9a: READ automated empty library, subject, long text, narrow viewport, quota and simultaneous error regressions. Exact 0-of-40/all-blank matrix should be checked as a named release gate; no claim of exhaustive UI coverage.
+- Section 9b: READ folio-layout-browser.mjs:24-60 measures cache-disabled local HTTP startup and document view at 360/1280, 400 ms latency, 50,000 B/s and 4x CPU throttle. It records raw shift events and LCP, not hosted-shell CLS or lesson-specific layout. Extend to lesson and header/drawer transitions; report actual measurements.
+- Section 9c: READ universal suite covers four subjects with deterministic bridge fixtures, 5,000-character answer, mobile screenshots and subject isolation; multi-tab suite covers conflicting writes and navigation. These are automated personas, not five independent first-time people or separate judge reruns. Complete the specified acceptance matrix and independent review.
+- Section 9d: READ universal-browser.mjs:154-173 injects AI marking failure and retries before reload; multi-tab suite proves persisted partial grade and frozen submission across fresh tabs. Add named failure → reload before retry → same ID/answers/marks → retry/feedback proof to close the exact requested sequence.
+- Section 10: AGENTS.md contains the requested commit ordering, save honesty, recovery exits, explicit transition/owner tests and documentation rules. No replacement of the existing Rules list.
+- Section 11: READ branch listing returned main plus five older branches; all five are ancestors of audited main (zero ahead). Tip-file flags: docs/folio-drift-2026-12-08 — documentation only; fix/folio-independent-marking-lifecycle — app/attempts; fix/folio-lifecycle-integrity — Supabase preview auth storage; fix/folio-lifecycle-integrity-v2 — app/attempts/materials; fix/folio-only-cleanup — workflow/auth/routes and former-app cleanup. No branch deleted. The named historical failing main run is not identifiable from the supplied audit text; main push-run lookup returned no runs for the audited SHA. PR 70's known failure was a duplicate regression helper identifier, corrected in 6f68b8b; current PR 73 gate passed. This is not a claim about every historical main run.
+
+### Verified resource budget (PR 73 CI)
+
+| Measurement | Actual bytes | Budget bytes | Headroom bytes |
+| --- | ---: | ---: | ---: |
+| All hosted client JS gzip | 189238 | 210000 | 20762 |
+| All hosted client CSS gzip | 12322 | 15000 | 2678 |
+| Standalone offline HTML | 293434 | 320000 | 26566 |
+
+Total emitted client asset gzip is not initial hosted network transfer. No invented LCP value: layout artifact was produced by the passing job, not independently inspected here.
+
+### Remaining ownership and exit criteria
+
+READ: original inventory names every machine's owner or implicit representation; later additions document page-owned frozen candidates, import queues, read-only recovery, atomic insert guards, gateway cooldown and request ownership. Dedicated evidence still incomplete for physical-device/hosted connectivity transitions, decoder fidelity on representative real PDFs/Office/scans, real account/gateway lifecycle and the full persona/lesson-layout matrix. GUESSED (not reproduced): a storage crash can lose page-owned unsaved work, and multi-device concurrency is outside the local storage design. Do not claim those solved. Prioritize exact audit acceptance evidence and actual release blockers rather than unlimited hypothetical races. Suggested closure order: (1) failure-reload marking proof; (2) lesson/throttled and blank-assessment UX matrix; (3) persona runs and independent review; (4) deployed signed-out/auth/security/performance check; (5) legacy dependency decision and final release report. Any further mutation requires the existing scoped diff/test/review discipline. No new dependencies, storage keys or learner data migration.
