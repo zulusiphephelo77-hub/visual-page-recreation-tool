@@ -134,6 +134,7 @@ function updateSaved() {
     node.textContent=status.text;
     node.parentElement.classList.toggle("warn",!status.ok);
   }
+  if (typeof refreshWriteRecovery==="function") refreshWriteRecovery();
 }
 
 function toast(t) {
