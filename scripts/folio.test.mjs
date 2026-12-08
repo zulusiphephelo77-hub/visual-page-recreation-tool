@@ -1538,3 +1538,42 @@ test("beforeunload handler rechecks ownership and never writes storage or change
  assert.equal(run("event={prevented:false,preventDefault(){this.prevented=true;}};protectUnsavedExit(event);event.prevented"),false);
  assert.equal(writes,0);
 });
+
+// PR 52: failed submission insert ownership outlives a visit.
+test("returning to a room retries its retained frozen ID instead of the edited draft",async()=>{
+ let fail=true;const writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>[],get:async()=>null,add:async a=>{writes.push(structuredClone(a));if(fail)throw Error("aborted");}});
+ await run("submit()");
+ assert.equal(run("failedSubmissionWrites.size"),1);
+ assert.equal(run("hasUncommittedLearnerWork()"),true);
+ const original=JSON.parse(run("JSON.stringify(currentFailedSubmission())"));
+ assert.equal(original.answers.q,"  original code\n");
+ run("var firstVisit=state;sessionKey='other';state=fresh();retry=null");
+ assert.equal(run("hasUncommittedLearnerWork()"),true);
+ run("sessionKey='room';state=structuredClone(firstVisit);state.answers.t.q='edited after return';historyLoad=null");
+ fail=false;await run("submit()");
+ assert.equal(writes.length,2);
+ assert.deepEqual(writes[0],writes[1]);
+ assert.equal(run("graded[0].id"),original.id);
+ assert.equal(run("state.answers.t.q"),"edited after return");
+ assert.equal(run("failedSubmissionWrites.size"),0);
+ assert.equal(run("hasUncommittedLearnerWork()"),false);
+});
+test("a different pending submission cannot silently consume a retained frozen candidate",async()=>{
+ let pending=false;const writes=[];
+ const existing={id:"attempt/room/other",scope:"room",k:"lesson-0",time:1,test:{id:"t",title:"Test",questions:[{id:"q",type:"programming",prompt:"Write code",marks:2}]},answers:{q:"other"}};
+ const run=recoveryHarness({attemptKeys:async()=>pending?[existing.id]:[],get:async id=>id===existing.id?existing:null,add:async a=>{writes.push(a);throw Error("aborted");}});
+ await run("submit()");
+ const id=run("currentFailedSubmission().id");
+ pending=true;run("historyLoad=null");
+ await run("submit()");
+ assert.match(run("problem"),/different submission is already pending/);
+ assert.equal(writes.length,1);
+ assert.equal(run("currentFailedSubmission().id"),id);
+ assert.equal(run("graded.length"),0);
+ assert.equal(run("discardFailedSubmission('unknown')"),false);
+ assert.equal(run("discardFailedSubmission("+JSON.stringify(id)+")"),true);
+ assert.equal(run("failedSubmissionWrites.size"),0);
+ assert.equal(run("retry"),null);
+ assert.equal(run("state.answers.t.q"),"  original code\n");
+});
