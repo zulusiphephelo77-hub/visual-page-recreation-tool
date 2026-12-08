@@ -103,14 +103,14 @@ function workspaceWriteBackup() {
 function writeRecoveryPanel() {
   const actions=[];
   if (failedWorkspaceWrites.size || failedDraftWrites.size) {
-    actions.push('<p>Some changes are not saved. Download unsaved workspace metadata and failed answer writes before leaving Folio. A conflicting record will not be overwritten by retry.</p>'+
+    actions.push('<p>Some changes are not saved. Download unsaved workspace metadata and failed answer writes before closing or refreshing Folio. Your browser may warn you before leaving, but cannot guarantee recovery. A conflicting record will not be overwritten by retry.</p>'+
       localButton("export-unsaved-workspaces","Download unsaved workspace data")+
       (failedWorkspaceWrites.has(sessionKey)?localButton("retry-workspace-write","Retry workspace save"):"")+
       (workspaceWriteConflicts.has(sessionKey)?localButton("reload-workspace-conflict","Reload saved workspace"):"")+
       (state.view==="test" && ["assessment","assessments","teach"].includes(tab) && conflictingDraftParts(currentTest()).length
         ?localButton("reload-draft-conflict","Reload conflicting saved answers"):""));
   }
-  if (catalogWriteConflict) actions.push('<p>The library changed in another tab. Your conflicting catalog metadata is available to download. Reload the newer catalog, then reapply your change or select the original file again.</p>'+
+  if (catalogWriteConflict) actions.push('<p>The library changed in another tab. Download your conflicting catalog metadata before closing or refreshing Folio. Reload the newer catalog, then reapply your change or select the original file again.</p>'+
     localButton("export-catalog-conflict","Download conflicting catalog")+
     localButton("recover-catalog-conflict","Reload saved library","primary"));
   return actions.length?panel("Unsaved changes",'<div role="alert">'+actions.join("")+'</div>'):"";
