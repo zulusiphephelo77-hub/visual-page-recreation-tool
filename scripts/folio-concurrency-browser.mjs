@@ -340,6 +340,29 @@ try{
   assert.deepEqual(restored.answers,attempt.answers);
   assert.deepEqual(restored.result,committed.result);
  });
+ await step("Concurrent frozen insert transactions admit only one new same-version attempt",async()=>{
+  // Separate fixture namespace: exercise the real guarded IDB write without
+  // changing any earlier learner history or draft in the browser scenario.
+  const scope="folio-browser-atomic-insert";
+  const template={schema:"folio-attempt-v1",scope,k:"lesson-0",time:Date.now(),
+    test:{id:"atomic-test",title:"Atomic fixture",questions:[{id:"q",type:"programming",prompt:"Code",marks:2}]}};
+  const left={...template,id:"attempt/"+scope+"/a",answers:{q:"  left answer\n"}};
+  const right={...template,id:"attempt/"+scope+"/b",answers:{q:"  right answer\n"}};
+  const insert=(page,snapshot)=>page.evaluate(async snapshot=>{
+    try{await persistFrozenAttempt(snapshot,[]);return {ok:true,id:snapshot.id};}
+    catch(error){return {ok:false,code:error.code};}
+  },snapshot);
+  const results=await Promise.all([insert(a,left),insert(b,right)]);
+  assert.equal(results.filter(result=>result.ok).length,1);
+  assert.equal(results.find(result=>!result.ok).code,"SUBMISSION_HISTORY_CONFLICT");
+  const winner=results[0].ok?left:right,loser=results[0].ok?right:left;
+  assert.deepEqual(await a.evaluate(scope=>Materials.attemptKeys(scope),scope),[winner.id]);
+  assert.deepEqual(await b.evaluate(id=>Materials.get(id),winner.id),winner);
+  // A deliberate retake with the now-observed history is admissible.
+  await b.evaluate(({snapshot,prior})=>persistFrozenAttempt(snapshot,[prior]),{snapshot:loser,prior:winner.id});
+  assert.deepEqual((await a.evaluate(scope=>Materials.attemptKeys(scope),scope)).sort(),[left.id,right.id].sort());
+  assert.deepEqual(await a.evaluate(id=>Materials.get(id),winner.id),winner);
+ });
  await step("No network requests or uncaught errors",async()=>{assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);});
 }catch(e){
  for(const [name,page] of [["first",a],["second",b]])if(page&&!page.isClosed())

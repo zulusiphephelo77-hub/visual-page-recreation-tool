@@ -265,7 +265,25 @@ const Materials = (() => {
   }
   return {
     read,
-    add: doc => storage("readwrite", s => s.add(doc)),
+    add: (doc,guard) => storage("readwrite", (s,abort) => {
+      if (!guard) return s.add(doc);
+      // Scan the original workspace under the same exclusive transaction
+      // as the insert. A concurrent insert cannot interleave this check.
+      const read=s.openCursor(IDBKeyRange.bound("attempt/"+doc.scope+"/","attempt/"+doc.scope+"/\uffff"));
+      read.onsuccess=()=>{
+        try {
+          const cursor=read.result;
+          if (cursor) {
+            guard(cursor.value,cursor.primaryKey);
+            cursor.continue();
+          } else {
+            guard(null,null);
+            s.add(doc);
+          }
+        } catch(error){abort(error);}
+      };
+      return read;
+    }),
     attemptKeys: scope => storage("readonly", s => s.getAllKeys(IDBKeyRange.bound("attempt/"+scope+"/","attempt/"+scope+"/\uffff"))),
     put: (doc,guard) => storage("readwrite", (s,abort) => {
       if (!guard) return s.put(doc);
