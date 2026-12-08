@@ -1643,3 +1643,60 @@ test("unsupported offline decompression fails explicitly without executing archi
  await assert.rejects(run("decodeEmbeddedArchive({getAttribute:()=> 'gzip-base64',textContent:'abc'})"),/browser cannot unpack/);
  assert.equal(run("legacyStage"),0);
 });
+
+ // PR 57: deferred document work cannot escape its owner or overwrite a newer cache.
+function sourceHarness(materials){
+ const run=load({Materials:materials,File:class {},location:{hash:"#subject"}},true);
+ run("sessionKey='room';state=fresh();state.files=[{id:'source',name:'Source.pdf',role:'Guide'}];progress=()=>{}");
+ return run;
+}
+test("source extraction rejects stale reads and stops subsequent AI transcription",async()=>{
+ let release,reads=0,writes=0;
+ const run=sourceHarness({
+   get:async()=>new Promise(resolve=>{release=resolve;}),
+   read:async()=>{reads++;return [{ref:"Page 1",text:"text"}];},
+   put:async()=>{writes++;}
+ });
+ const pending=run("readableSource(state.files[0])");
+ run("location.hash='#other'");
+ release({id:"source",blob:{size:2,type:"application/pdf"},units:[]});
+ await assert.rejects(pending,/original document request/);
+ assert.equal(reads,0);
+ run("location.hash='#subject';var request=sourceRequest()");
+ run("var aiCalls=0;ask=async()=>{aiCalls++;location.hash='#else';return {text:'page'}}");
+ await assert.rejects(run("request.ask('transcribe',{})"),/original document request/);
+ await assert.rejects(run("request.ask('transcribe',{})"),/original document request/);
+ assert.equal(run("aiCalls"),1);
+ assert.equal(writes,0);
+});
+test("document extraction cache guard refuses missing or newer source without publishing preview",async()=>{
+ const old={id:"source",blob:{size:2,type:"application/pdf"},units:[]};
+ let current={...old,units:[{ref:"Page 1",text:"Newer text"}]},writes=0;
+ const run=sourceHarness({
+   get:async()=>structuredClone(old),
+   read:async()=>[{ref:"Page 1",text:"Stale text"}],
+   put:async(record,guard)=>{guard(current);writes++;current=record;}
+ });
+ run("previewSource={id:'source',units:[]}");
+ await assert.rejects(run("readableSource(state.files[0])"),/source changed/);
+ assert.equal(writes,0);
+ assert.equal(run("previewSource.units.length"),0);
+ current=null;
+ await assert.rejects(run("readableSource(state.files[0])"),/source changed/);
+ assert.equal(writes,0);
+ current=structuredClone(old);
+ await run("readableSource(state.files[0])");
+ assert.equal(writes,1);
+ assert.equal(run("previewSource.units[0].text"),"Stale text");
+});
+test("digest processing stops at the first superseded response without caching partial notes",async()=>{
+ let writes=0;
+ const run=sourceHarness({
+  get:async()=>({id:"source",units:[{ref:"Page 1",text:"x".repeat(50000)}]}),
+  put:async()=>{writes++;}
+ });
+ run("var aiCalls=0;ask=async()=>{aiCalls++;location.hash='#other';return {text:'digest'}}");
+ await assert.rejects(run("sourceBundle()"),/original document request/);
+ assert.equal(run("aiCalls"),1);
+ assert.equal(writes,0);
+});

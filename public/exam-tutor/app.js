@@ -501,10 +501,12 @@ function renderMaterials() {
     '<label class="formlabel" for="notes">Exam pointers and topics to skip</label><textarea class="answer" id="notes" rows="4" placeholder="Which topics should your tutor cover or skip?">' + esc(state.notes) +
     '</textarea>'+preferenceFields()+'<div class="actionrow">' + action("plan", "Build study roadmap","primary","arrow") + '</div>');
 }
-async function sourceBundle() {
+async function sourceBundle(request=sourceRequest()) {
+  request.check();
   const entries = [];
-  for (const f of state.files) {
-    const obj = await readableSource(f);
+  for (const f of request.files) {
+    const obj = await readableSource(f,request);
+    request.check();
     if (!obj) throw Error("Please remove and re-add " + f.name + "; its local contents are unavailable.");
     let text = obj.digest;
     if (!text) {
@@ -523,23 +525,22 @@ async function sourceBundle() {
             packet += "\n" + part;
           }
         if (packet) packets.push(packet);
-        const notes = [];
+        const baseline=sourceCacheBaseline(obj),notes = [];
         for (let i = 0; i < packets.length; i++) {
-          progress("Indexing " + f.name + " · " + (i + 1) + "/" + packets.length);
-          notes.push((await ask("digest", {
+          request.progress("Indexing " + f.name + " · " + (i + 1) + "/" + packets.length);
+          notes.push((await request.ask("digest", {
             source: f.name,
             material: packets[i]
           })).text);
         }
         text = notes.join("\n");
-        obj.digest = text;
-        await Materials.put(obj);
+        await saveSourceCache({...obj,digest:text},baseline,request);
       }
     }
     entries.push({
       file: f.name,
       role: f.role,
-      linkedTest: state.files.find(x=>x.id===f.memoFor)?.name,
+      linkedTest: request.files.find(x=>x.id===f.memoFor)?.name,
       text
     });
   }
@@ -547,8 +548,8 @@ async function sourceBundle() {
   while (combined.length > 78000) {
     const chunks = [];
     for (let i = 0; i < combined.length; i += 27000) {
-      progress("Combining the source index…");
-      chunks.push((await ask("digest", {
+      request.progress("Combining the source index…");
+      chunks.push((await request.ask("digest", {
         text: combined.slice(i, i + 27000)
       })).text);
     }
@@ -557,6 +558,7 @@ async function sourceBundle() {
       "Your sources exceed one course index. Use narrower exam pointers or split the course.");
     combined = next;
   }
+  request.check();
   return combined;
 }
 async function installPlan(plan, source) {
@@ -652,18 +654,21 @@ function renderRoadmap() {
   return hero("Study roadmap",plan.subject,plan.format)+panel("Lesson assessment progress",progressSummary(progress.lessons,"Lesson")+rows)+panel("Mock exam progress",progressSummary(progress.mocks,"Mock exam")+mocks)+sourcePanel;
 }
 async function contextFor(index=state.current) {
-  const extracts=relevantExtracts(index);
+  const request=sourceRequest();
   const preferences=state.preferences, revision=resultList().flatMap(r=>r.priorities||[]).slice(-10);
   const p = state.plan;
   const sourceIndex = await Materials.get("index-" + p.id);
+  request.check();
   if (!sourceIndex?.digest) throw Error("The source index is missing. Re-add the materials and rebuild the roadmap.");
+  const extracts=await relevantExtracts(index,request);
+  request.check();
   return {
     subject: p.subject,
     scope: p.scope,
     format: p.format,
     roadmap: p.lessons,
     sources: sourceIndex.digest,
-    originalExtracts: await extracts, preferences, revision
+    originalExtracts: extracts, preferences, revision
   };
 }
 
