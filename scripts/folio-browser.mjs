@@ -39,6 +39,7 @@ try{
   const libraryReadyMs=performance.now()-started;
   assert.equal(await page.locator(".subject-card").count(),0,"Fresh library must not create a statistics subject");
   assert.equal(await page.evaluate(()=>catalog.folders.length),0);
+  assert.equal(await page.evaluate(()=>legacyReady()),false,"Fresh universal library must not execute the archive");
   await page.getByText("Recover a previous built-in course",{exact:true}).click();
   await click('[data-library="open-legacy-archive"]');
   await visible('[aria-label="SDS600 study folder"]');
@@ -197,8 +198,24 @@ try{
  await page.locator("#import-feedback").setInputFiles({name:"historical-feedback.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({schema:"folio-feedback-v1",attemptId:prior.id,rows:historicalRows}))});
  await page.waitForFunction(()=>document.querySelector(".review")?.textContent.includes("Historical feedback correction"));
  assert.equal(await cumulative(),latestSummary);
+ const historicalBeforeReload=JSON.parse(await download('[data-library="export-attempt"]'));
+ const memoBefore=await page.evaluate(()=>{
+   const a=attemptRows.find(x=>x.id===state.selectedAttempt)||attemptRows[0];
+   return leaves(a.test).map(q=>bundledMemo(a.test,q.key));
+ });
+ assert.ok(memoBefore.some(x=>typeof x==="string"&&x.length>0),"Historical assessment must resolve its bundled memorandum");
  await page.reload();await visible("#attempt-picker");
  await page.waitForFunction(()=>document.querySelector(".review")?.textContent.includes("Historical feedback correction"));
+ assert.equal(await page.evaluate(()=>legacyReady()),true);
+ const memoAfter=await page.evaluate(()=>{
+   const a=attemptRows.find(x=>x.id===state.selectedAttempt)||attemptRows[0];
+   return leaves(a.test).map(q=>bundledMemo(a.test,q.key));
+ });
+ assert.deepEqual(memoAfter,memoBefore);
+ const historicalAfterReload=JSON.parse(await download('[data-library="export-attempt"]'));
+ assert.equal(historicalAfterReload.id,historicalBeforeReload.id);
+ assert.deepEqual(historicalAfterReload.result,historicalBeforeReload.result);
+ assert.deepEqual(historicalAfterReload.answers,historicalBeforeReload.answers);
  assert.equal(await cumulative(),latestSummary);
  const archivedFeedback=JSON.parse(await download('[data-library="export-attempt"]'));
  assert.deepEqual(archivedFeedback.answers,frozen.answers);
