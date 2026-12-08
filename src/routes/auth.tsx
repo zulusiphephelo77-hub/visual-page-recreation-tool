@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-export const Route = createFileRoute("/auth")({head:()=>({meta:[{title:"Sign in · Folio"}]}),component:SignIn});
+export const Route = createFileRoute("/auth")({head:()=>({meta:[{title:"Sign in · Folio"},{name:"description",content:"Sign in to Folio for authorized live tutoring and account recovery."},{property:"og:title",content:"Sign in · Folio"},{property:"og:description",content:"Sign in to Folio for authorized live tutoring and account recovery."},{property:"og:type",content:"website"},{name:"twitter:card",content:"summary"}]}),component:SignIn});
 function SignIn(){
  const navigate=useNavigate();
  const [email,setEmail]=useState(""),[password,setPassword]=useState(""),[busy,setBusy]=useState(false),[status,setStatus]=useState("");
