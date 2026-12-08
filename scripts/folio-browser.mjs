@@ -58,6 +58,16 @@ try{
  await step("Download backup, restore exact content, clipboard fallback",async()=>{
  backup=await download('[data-library="download-draft"]');const parsed=JSON.parse(backup);assert.ok(Object.values(parsed.answers).includes(original));
  await input().first().fill("Temporary edit");
+ const beforeInvalid=JSON.parse(await download('[data-library="download-draft"]'));
+ const incomplete=JSON.parse(backup);
+ delete incomplete.answers[Object.keys(incomplete.answers)[0]];
+ await page.locator("#restore-draft").setInputFiles({name:"incomplete.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(incomplete))});
+ await page.getByRole("alert").filter({hasText:"missing or unknown answers"}).waitFor();
+ assert.deepEqual(JSON.parse(await download('[data-library="download-draft"]')),beforeInvalid);
+ const extra=JSON.parse(backup);extra.answers.unrecognised="unexpected";
+ await page.locator("#restore-draft").setInputFiles({name:"extra.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(extra))});
+ await page.getByRole("alert").filter({hasText:"missing or unknown answers"}).waitFor();
+ assert.deepEqual(JSON.parse(await download('[data-library="download-draft"]')),beforeInvalid);
  await page.locator("#restore-draft").setInputFiles({name:"backup.json",mimeType:"application/json",buffer:Buffer.from(backup)});
  await page.waitForFunction(v=>document.querySelector("textarea[data-key]")?.value===v,original);
  await click('[data-action="backup"]');

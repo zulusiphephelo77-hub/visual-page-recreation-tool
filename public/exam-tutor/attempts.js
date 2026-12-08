@@ -177,7 +177,7 @@ function restoreDraft(t) {
     }
     try {
       const val = localStorage.getItem(key);
-      if (val !== null) d[p.key] = JSON.parse(val);
+      if (val !== null) d[p.key] = validateAnswerValue(p,JSON.parse(val));
       failedDraftReads.delete(key);
     } catch {
       failedDraftReads.add(key);
@@ -211,19 +211,62 @@ function draftFile(t) {
   };
 }
 
-function validateValues(t, input) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("The backup contains no answers.");
-  const out = {};
-  for (const p of leaves(t)) {
-    const val = input[p.key] ?? (p.type === "multi" ? [] : "");
-    if (p.type === "multi") {
-      if (!Array.isArray(val) || val.some(x => !p.options.includes(x)) || new Set(val).size !== val.length)
-      throw Error("Invalid multiple-choice answer.");
-    } else if (typeof val !== "string" || (p.type === "single" && val && !p.options.includes(val))) throw Error(
-      "Invalid answer for question " + p.label + ".");
-    out[p.key] = val;
+function validateAnswerValue(p,val) {
+  if (p.type==="multi") {
+    if (!Array.isArray(val) || !Array.isArray(p.options) ||
+        val.some(x=>typeof x!=="string" || !p.options.includes(x)) ||
+        new Set(val).size!==val.length) throw Error("Invalid multiple-choice answer for question "+p.label+".");
+  } else if (typeof val!=="string" ||
+      (p.type==="single" && val && (!Array.isArray(p.options) || !p.options.includes(val)))) {
+    throw Error("Invalid answer for question "+p.label+".");
   }
-  return out;
+  return structuredClone(val);
+}
+function validateValues(t,input) {
+  if (!responseRecord(input)) throw Error("The backup contains no answers.");
+  const parts=leaves(t),expected=new Set(parts.map(p=>p.key)),received=Object.keys(input);
+  if (expected.size!==parts.length || received.length!==expected.size ||
+      received.some(key=>!expected.has(key)) || parts.some(p=>!Object.hasOwn(input,p.key)))
+    throw Error("Backup contains missing or unknown answers. Your existing draft has not been changed.");
+  return Object.fromEntries(parts.map(p=>[p.key,validateAnswerValue(p,input[p.key])]));
+}
+function validateDraftBackup(t,scope,b) {
+  if (b?.schema!=="folio-draft-v1" || b.assessment?.id!==t.id || b.scope!==scope ||
+      JSON.stringify(unsignedTest(t))!==JSON.stringify(b.assessment))
+    throw Error("This backup belongs to a different assessment or version.");
+  return validateValues(t,b.answers);
+}
+let draftRestoreGeneration=0;
+async function restoreDraftBackup(file) {
+  const workspace=state,scope=sessionKey,t=currentTest(),view=state.view;
+  if (busy || savingAttempt || !t || !scope || catalogRestoreError || workspaceRecoveryActive())
+    throw Error("Open the original assessment before restoring a backup.");
+  const generation=++draftRestoreGeneration;
+  const original=JSON.stringify(freezeAnswers(t));
+  const hash=typeof location==="undefined"?null:location.hash;
+  const owns=()=>generation===draftRestoreGeneration && workspace===state && scope===sessionKey &&
+    t===currentTest() && view===state.view &&
+    (typeof location==="undefined" || location.hash===hash) &&
+    !catalogRestoreError && !workspaceRecoveryActive();
+  let raw;
+  try {raw=await file.text();}
+  catch(error) {if(!owns())return false;throw error;}
+  if(!owns())return false;
+  if(busy || savingAttempt || JSON.stringify(freezeAnswers(t))!==original)
+    throw Error("The draft changed while the backup was being read. Select the backup again.");
+  const vals=validateDraftBackup(t,scope,JSON.parse(raw));
+  if(!confirm("Replace this assessment’s current draft with the answers from the backup?"))return false;
+  // Validate and confirm everything before touching either storage or memory.
+  // Memory owns the complete restored draft even if individual writes fail.
+  state.answers[t.id]=vals;
+  let restoredToStorage=true;
+  for(const [k,v] of Object.entries(vals))
+    if(!persistDraftValue(draftPrefix(t)+k,v))restoredToStorage=false;
+  save();
+  render();
+  toast(restoredToStorage && storageOK ? "Answers restored." :
+    "Answers restored in memory; some data could not be saved. Download a backup before closing or refreshing.");
+  return true;
 }
 
 // Reviewed allocation is the score denominator. Legacy summaries without
@@ -666,21 +709,7 @@ document.addEventListener("change", async e => {
       render();
     }
     if (el.id === "restore-draft" && el.files.length) {
-      const b = JSON.parse(await el.files[0].text()),
-        t = currentTest();
-      if (b.schema !== "folio-draft-v1" || b.assessment?.id !== t.id || b.scope !== sessionKey || JSON
-        .stringify(unsignedTest(t)) !== JSON.stringify(b.assessment)) throw Error(
-        "This backup belongs to a different assessment or version.");
-      const vals = validateValues(t, b.answers);
-      if (!confirm("Replace this assessment’s current draft with the answers from the backup?")) return;
-      let restoredToStorage = true;
-      for (const [k, v] of Object.entries(vals)) {
-        if (!persistDraftValue(draftPrefix(t) + k, v)) restoredToStorage = false;
-      }
-      state.answers[t.id] = vals;
-      save();
-      render();
-      toast(restoredToStorage ? "Answers restored." : "Answers restored in memory; some could not be saved. Download a backup before closing or refreshing.");
+      await restoreDraftBackup(el.files[0]);
     }
     if (el.id === "import-feedback" && el.files.length) {
       const scope=sessionKey, workspace=state, a=chosenAttempt();
