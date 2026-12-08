@@ -88,6 +88,72 @@ try{
   assert.deepEqual(both.folders.map(f=>f.name).sort(),["First tab subject","Second tab subject"]);
   await b.close();b=null;
  });
+ await step("Interrupted uploads recover exact files in their original subject after navigation",async()=>{
+  // Tab a still owns the older catalog. Reopen it before testing uploads.
+  await a.close();a=await open();await visible(a,'[data-library="newfolder"]');
+  const destination=await a.evaluate(()=>catalog.folders.find(f=>f.name==="First tab subject").id);
+  const other=await a.evaluate(()=>catalog.folders.find(f=>f.name==="Second tab subject").id);
+  await click(a,'.subject-card[data-id="'+destination+'"]');
+  await click(a,'.room-tabs [data-id="documents"]');
+  await visible(a,"#folder-upload");
+  const first="First upload · α\n\nKeep exact indentation:\n    x = 1\n";
+  const second="Second upload · β\n  exact bytes\n";
+  await a.evaluate(()=>{
+    const original=Materials.add;
+    Materials.add=async function(record){
+      const result=await original.call(this,record);
+      if(record.blob?.name==="paused-first.txt"){
+        Materials.add=original;
+        location.hash="";
+      }
+      return result;
+    };
+  });
+  await a.locator("#folder-upload").setInputFiles([
+    {name:"paused-first.txt",mimeType:"text/plain",buffer:Buffer.from(first)},
+    {name:"paused-second.txt",mimeType:"text/plain",buffer:Buffer.from(second)}
+  ]);
+  await a.waitForFunction(()=>!busy && document.body.dataset.surface==="library" && pendingUpload?.queue.length===2);
+  await visible(a,'[data-library="retry-uploads"]');
+  assert.equal(await exitBlocked(a),true);
+  assert.match(await a.locator("#saved").innerText(),/documents not fully saved/i);
+  const queued=await a.evaluate(()=>pendingUpload.queue.map(item=>({id:item.meta.id,name:item.meta.name,folder:item.meta.folder,stored:item.stored})));
+  assert.deepEqual(queued.map(item=>item.stored),[true,false]);
+  assert.ok(queued.every(item=>item.folder===destination));
+  assert.equal(await a.evaluate(ids=>catalog.files.some(f=>ids.includes(f.id)),queued.map(item=>item.id)),false);
+  assert.equal(await a.evaluate(async id=>(await Materials.get(id)).blob.text(),queued[0].id),first);
+  assert.equal(await a.evaluate(async id=>(await Materials.get(id))==null,queued[1].id),true);
+  for(const [i,expected] of [first,second].entries()){
+    const [file]=await Promise.all([
+      a.waitForEvent("download"),
+      click(a,'[data-library="download-queued-upload"][data-id="'+queued[i].id+'"]')
+    ]);
+    assert.equal(file.suggestedFilename(),queued[i].name);
+    assert.deepEqual(await readFile(await file.path()),Buffer.from(expected));
+  }
+  await a.screenshot({path:resolve(report,"interrupted-upload-recovery.png"),fullPage:true});
+  // Explicitly retry from another subject; destination must remain unchanged.
+  await click(a,'.subject-card[data-id="'+other+'"]');
+  await a.waitForFunction(id=>room?.id===id,other);
+  await visible(a,'[data-library="retry-uploads"]');
+  await click(a,'[data-library="retry-uploads"]');
+  await a.waitForFunction(()=>!busy && pendingUpload===null);
+  assert.equal(await exitBlocked(a),false);
+  assert.equal(await a.evaluate(()=>room.id),other);
+  const saved=JSON.parse(await catalogRaw(a));
+  for(const item of queued){
+    const matches=saved.files.filter(f=>f.id===item.id);
+    assert.equal(matches.length,1);
+    assert.equal(matches[0].folder,destination);
+  }
+  assert.equal(await a.evaluate(()=>state.files.some(f=>f.name.startsWith("paused-"))),false);
+  b=await open();await visible(b,'[data-library="newfolder"]');
+  for(const [i,expected] of [first,second].entries()){
+    assert.equal(await b.evaluate(async id=>(await Materials.get(id)).blob.text(),queued[i].id),expected);
+    assert.equal(await b.evaluate(id=>catalog.files.filter(f=>f.id===id).length,queued[i].id),1);
+  }
+  await b.close();b=null;
+ });
  await step("Create a real offline assessment and open it in a second tab",async()=>{
   // Reload first to observe the newer catalog rather than attempting a stale import.
   await a.close();a=await open();await visible(a,'[data-library="newfolder"]');
