@@ -1124,3 +1124,14 @@ test("corrupted persisted grade or answer fails closed without changing current 
  assert.equal(await run("hydrateDrafts({preserveHistory:true})"),true);
  assert.equal(run("state.results['lesson-0'].earned"),2);
 });
+
+test("recovered assessment keys accept lesson and mock identifiers without accepting malformed keys",()=>{
+ const run=load();
+ run(`var a={id:'attempt/room/a',scope:'room',time:1,k:'lesson-0',test:{id:'t',title:'Test',questions:[{id:'q',type:'short',prompt:'Explain',marks:1}]},answers:{q:'exact answer'}}`);
+ for(const key of ["lesson-0","lesson-13","mock","mock-1"]){
+  assert.equal(run("validateRecoveredAttempt({...a,k:"+JSON.stringify(key)+"},a.id,a.scope).k"),key);
+ }
+ for(const key of ["lesson-d","lesson-","mock-other","mock-","lesson-0x",null,["lesson-0"]]){
+  assert.throws(()=>run("validateRecoveredAttempt({...a,k:"+JSON.stringify(key)+"},a.id,a.scope)"),/saved submission is invalid/);
+ }
+});

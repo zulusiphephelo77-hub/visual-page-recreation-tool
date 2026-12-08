@@ -125,7 +125,7 @@ function validateRecoveredAttempt(a,key,scope) {
   if(!responseRecord(a) || a.id!==key || a.scope!==scope ||
      !key.startsWith("attempt/"+scope+"/") ||
      (a.schema!==undefined && a.schema!=="folio-attempt-v1") ||
-     !Number.isFinite(a.time) || a.time<0 || !/^lesson-\\d+$|^mock(?:-\\d+)?$/.test(a.k) ||
+     !Number.isFinite(a.time) || a.time<0 || typeof a.k!=="string" || !/^(?:lesson-[0-9]+|mock(?:-[0-9]+)?)$/.test(a.k) ||
      !responseRecord(a.test) || !responseText(a.test.id) || !responseText(a.test.title) ||
      !Array.isArray(a.test.questions) || !a.test.questions.length) invalid();
   const ids=new Set(),safe=id=>typeof id==="string" && /^[a-zA-Z0-9_-]+$/.test(id) &&
