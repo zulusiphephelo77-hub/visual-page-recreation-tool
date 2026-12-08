@@ -2168,9 +2168,9 @@ test("all pending recovery exports bypass restore gates without mutating records
  pendingPackImport={file:{name:'original.json',exact:'original pack'}};
  catalogWriteConflict={candidate:'{"files":[]}'};
  catalogRestoreError={raw:'broken'};
- var action=(name,id)=>libraryAction({dataset:{library:name,id}});`);
+ var invokeRecoveryAction=(name,id)=>libraryAction({dataset:{library:name,id}});`);
  for(const [name,id] of [["export-unsaved-workspaces"],["export-unsaved-submissions"],["download-queued-upload","source"],["download-pack-import"],["export-catalog-conflict"]])
-  await run("action")(name,id);
+  await run("invokeRecoveryAction")(name,id);
  assert.equal(run("exports.length"),5);
  assert.equal(run("JSON.parse(exports[0].data).unsavedAnswers['room/draft/t/q']"),"  exact answer");
  assert.equal(run("JSON.parse(exports[1].data)[0].id"),"attempt/room/original");
@@ -2178,7 +2178,7 @@ test("all pending recovery exports bypass restore gates without mutating records
  assert.equal(run("exports[3].data===pendingPackImport.file"),true);
  assert.equal(run("exports[4].data"),'{"files":[]}');
  for(const action of ["discard-uploads","discard-pack-import","retry-workspace-write","retry-frozen-submission","recover-catalog-conflict"])
-  await run("action")(action);
+  await run("invokeRecoveryAction")(action);
  assert.equal(run("failedWorkspaceWrites.size"),1);
  assert.equal(run("failedSubmissionWrites.size"),1);
  assert.equal(run("pendingUpload.queue.length"),1);
