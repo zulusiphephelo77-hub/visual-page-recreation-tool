@@ -516,7 +516,6 @@ function activateLegacyArchive() {
     throw error;
   }
 }
-}
 function renderLibrary() {
   return '<div class="library-page"><div class="library-intro"><h1>My Learning Library</h1><p>Choose a subject to open its lessons, documents, assessments and results in one workspace.</p></div>'+
     '<section class="upload-zone" id="drop"><span class="upload-symbol">'+icon("upload")+'</span><h2>Add learning materials</h2><p>Choose the subject folder for your documents.</p><div class="upload-target"><label for="destination">Add to</label><select class="sel" id="destination">'+
