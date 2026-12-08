@@ -104,7 +104,9 @@ async function handleAction(el) {
       break;
     case "continue": {
       const r = selectedResult();
-      await openLesson(Number(r.k.slice(7)) + 1);
+      const next=Number(r.k.slice(7))+1;
+      if(next>=state.plan.lessons.length)navigate(room.kind,room.id,"mock-exams");
+      else await openLesson(next);
       break;
     }
     case "starttest": await startAssessment(); break;
@@ -155,11 +157,18 @@ document.addEventListener("change", e => {
   }
 });
 $("#drawer").addEventListener("close",()=>{
+  const drawer=$("#drawer");
+  // A queued close event may arrive after another modal has opened.
+  if(drawer.open)return;
   const opener=drawerOpener;
   drawerOpener=null;
+  const focused=document.activeElement;
+  // Native dialog close restores focus synchronously, before the queued
+  // close event. Never steal meaningful focus acquired since that close.
+  if(focused?.isConnected && focused!==document.body &&
+     focused!==document.documentElement && !drawer.contains(focused))return;
   if(opener?.isConnected && !opener.disabled)opener.focus({preventScroll:true});
-  else if(document.activeElement===document.body || !document.activeElement?.isConnected)
-    $("#main").focus({preventScroll:true});
+  else $("#main").focus({preventScroll:true});
 });
 $("#drawer").addEventListener("click", e => {
   if (e.target === $("#drawer") && e.clientX < $("#drawer").getBoundingClientRect().left) $("#drawer").close();

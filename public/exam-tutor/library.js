@@ -583,17 +583,13 @@ function renderMockExams() {
   if (!state.plan) return hero("Mock Exams", "Prepare for an exam") + panel("Start with a roadmap",
     '<p>Add this subject’s learning materials and generate a roadmap before opening a mock exam.</p>' +
     localButton("tab", "Open roadmap", "primary", 'data-id="roadmap"', "map"));
-  const mocks = state.plan.mocks || [];
+  const mocks = availableMocks(state.plan);
   if (!mocks.length) return hero("Mock Exams", "No mock exams yet") + panel("Course materials",
     '<p>Generate a course plan from this subject’s documents to see its mock examinations here.</p>' +
     localButton("tab", "Open roadmap", "primary", 'data-id="roadmap"', "map"));
   const progress=courseProgress();
-  return hero("Mock Exams", state.plan.subject || scopeTitle(), "Choose a saved mock examination.") +
-    panel("Available exams", progressSummary(progress.mocks,"Mock exam")+mocks.map((mock, index) => '<div class="road"><span class="number">' +
-      icon("list") + '</span><div><b>' + esc(mock.title || ("Mock exam " + (index + 1))) + '</b><p>' +
-      (mock.questions ? total(mock) + " marks" : "Full course scope") + '</p><p data-assessment-status="'+(index?"mock-"+index:"mock")+'">'+
-      esc(progressLabels[progress.rows.get(index?"mock-"+index:"mock").status])+'</p></div>' +
-      localButton("mock-paper", "Open exam", "alt", 'data-index="' + index + '"') + '</div>').join(""));
+  return hero("Mock Exams", state.plan.subject || scopeTitle(), "Choose an examination for this course. New papers are generated when requested.") +
+    panel("Available exams",progressSummary(progress.mocks,"Mock exam")+mockExamCards(state,progress));
 }
 
 function renderRevision() {
