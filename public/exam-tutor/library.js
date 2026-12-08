@@ -276,6 +276,18 @@ function legacyReady() {
   return typeof SDS600Pack!=="undefined" && typeof SDS600Expanded!=="undefined" &&
     typeof SDS600Memo!=="undefined" && typeof SDS600Modes!=="undefined" && typeof getSDS600Training==="function";
 }
+// Embedded source is bundled by the offline generator, never downloaded.
+async function decodeEmbeddedArchive(embedded) {
+  const encoding=embedded.getAttribute("data-encoding");
+  if (!encoding) return JSON.parse(embedded.textContent); // earlier standalone releases
+  if (encoding!=="gzip-base64") throw Error("Unknown embedded archive encoding.");
+  if (typeof DecompressionStream!=="function")
+    throw Error("This browser cannot unpack the offline archive. Open the same file in an up-to-date browser that supports gzip decompression.");
+  const bytes=Uint8Array.from(atob(embedded.textContent),c=>c.charCodeAt(0));
+  const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const decoded=await new Response(stream).arrayBuffer();
+  return new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(decoded);
+}
 let legacyLoading=null, legacyStage=0;
 function ensureLegacyArchive() {
   if (legacyReady()) return Promise.resolve();
@@ -285,10 +297,13 @@ function ensureLegacyArchive() {
     while(legacyStage<names.length) {
       const name=names[legacyStage];
       const embedded=document.querySelector('script[data-legacy="'+name+'"]');
+      // Decode before adding the script; a corrupt payload must not advance
+      // legacyStage. The same stage remains retryable after an error.
+      const source=embedded?await decodeEmbeddedArchive(embedded):null;
       await new Promise((resolve,reject)=>{
         const script=document.createElement("script");
         if(embedded) {
-          script.text=JSON.parse(embedded.textContent);
+          script.text=source;
           document.head.appendChild(script);
           resolve();
         } else {
