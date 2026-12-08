@@ -1251,3 +1251,9 @@ test("existing legacy folders and documents remain unchanged and imported course
  assert.match(run("renderLegacyArchive()"),/1 documents/);
  assert.match(run("renderSubjectFolders()"),/independent-sds/);
 });
+
+ test("legacy room labels match archived practice modes",()=>{
+  const run=load({},true);
+  assert.equal(run("JSON.stringify(legacyArchiveLabels)"),run("JSON.stringify(SDS600Modes.labels)"));
+  assert.equal(run("Object.isFrozen(legacyArchiveLabels)"),true);
+});

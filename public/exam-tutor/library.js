@@ -25,6 +25,7 @@ const freshCatalog = () => ({
   legacy: false
 });
 const sdsFolderId = "sds600-study-materials";
+const legacyArchiveLabels = Object.freeze({mcq:"MCQ quick revision",math:"Mathematics calculations",python:"Python programming"});
 const isSDSRoom = id => typeof id === "string" && (id === "sds600" || id.startsWith("sds600-"));
 const packSubject = pack => pack.subject || pack.name || "Imported subject";
 const subjectKey = value => String(value || "").toLowerCase()
@@ -190,7 +191,7 @@ function syncLocation(options={}) {
   let selection = null;
   if (kind === "doc") selection = catalog.files.find(f => f.id === id);
   if (kind === "folder") selection = catalog.folders.find(f => f.id === id);
-  if (kind === "pack") selection = catalog.packs.find(f => f.id === id) || (Object.hasOwn(SDS600Modes.labels,id?.replace(/^sds600-mode-/,"")) && id.startsWith("sds600-mode-") ? {id,name:"SDS600 · "+SDS600Modes.labels[id.slice(12)]} : id === "sds600-training" ? {id,name:"SDS600 · Statistics for Data Science"} : id === "sds600-v2" ? { id, name: "SDS600 · Exam revision v2" } : id === "sds600" ? {
+  if (kind === "pack") selection = catalog.packs.find(f => f.id === id) || (Object.hasOwn(legacyArchiveLabels,id?.replace(/^sds600-mode-/,"")) && id.startsWith("sds600-mode-") ? {id,name:"SDS600 · "+legacyArchiveLabels[id.slice(12)]} : id === "sds600-training" ? {id,name:"SDS600 · Statistics for Data Science"} : id === "sds600-v2" ? { id, name: "SDS600 · Exam revision v2" } : id === "sds600" ? {
     id,
     name: "SDS600 · Statistics for Data Science"
   } : id === "regression" ? {
