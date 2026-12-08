@@ -31,6 +31,10 @@ jobs:
       - run: node --test scripts/folio.test.mjs
       - run: bun run test
       - run: bun run build
+        env:
+          LOVABLE_API_KEY: folio-build-canary-gateway-key-79-not-real
+          FOLIO_AI_USER_IDS: folio-build-canary-private-allowlist-79
+          SUPABASE_SERVICE_ROLE_KEY: folio-build-canary-service-role-79-not-real
       - name: Generate standalone HTML
         run: |
           node scripts/folio-offline.mjs
@@ -40,6 +44,8 @@ jobs:
           grep -q '#1F3864' folio-release/Folio_SDS600_Offline.html
       - name: Measure production resource budget
         run: node scripts/folio-performance.mjs
+      - name: Verify public assets do not expose server credentials
+        run: node scripts/folio-client-security.mjs
       - name: Upload production resource report
         if: always()
         uses: actions/upload-artifact@v4

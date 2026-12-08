@@ -1,0 +1,29 @@
+name: Folio hosted release smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Signed-out hosted smoke (no inference or credentials)
+        run: node scripts/folio-hosted-smoke.mjs
+      - name: Upload hosted verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folio_hosted_report
+          path: folio-hosted-report/
+          if-no-files-found: warn
