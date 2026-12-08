@@ -642,6 +642,9 @@ async function submit() {
         } else {
           saved=await persistFrozenAttempt(snapshot);
         }
+        // Storage may complete after the original visit has been replaced.
+        if (sessionKey!==scope || state!==workspace || state.tests[k]?.id!==t.id)
+          throw Error("The submission was saved in its original workspace. Reopen that workspace to recover it.");
         attemptRows=mergeAttemptHistory([saved,...attemptRows.filter(x=>x.id!==saved.id)],[]);
         setPending(state,t.id,saved.id);
         if(state.pending?.k===k) state.pending=null;

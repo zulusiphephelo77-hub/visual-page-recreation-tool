@@ -230,3 +230,7 @@ CI correction: workflow 47981627371 failed 22 of 97 unit tests because an extra 
 ### Permanent engineering contract
 
 AGENTS.md requires validation before durable writes and publication, truthful save indicators, recoverable terminal states, explicit ownership and transitions for workflows with more than two modes, and same-commit documentation updates for lifecycle changes. These are review requirements, not evidence that every existing workflow already satisfies them. Existing unit, build and offline browser gates remain mandatory.
+
+### Submission commit ownership
+
+After the frozen attempt write or pending-record read completes, submission publication rechecks workspace identity, scope and assessment identity. A committed attempt remains recoverable in its original workspace; a superseded visit must not publish it or start grading in another workspace.
