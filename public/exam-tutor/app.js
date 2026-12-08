@@ -52,6 +52,9 @@ let catalogChecked=false;
 // Retain failed workspace writes separately from per-answer draft failures.
 // Each entry owns a detached snapshot; returning to a room creates a new visit.
 const failedWorkspaceWrites=new Map();
+const observedWorkspaceBytes=new Map();
+const workspaceWriteConflicts=new Set();
+let catalogWriteConflict=null;
 // Only the active failed restoration owns this write guard.
 let workspaceRestoreError = null;
 let catalogRestoreError = null;
@@ -92,7 +95,17 @@ function save() {
   }
   const snapshot={...state,answers:undefined,files:undefined};
   try {
-    localStorage.setItem(sessionKey,JSON.stringify(snapshot));
+    const next=JSON.stringify(snapshot);
+    if (observedWorkspaceBytes.has(sessionKey)) {
+      const current=localStorage.getItem(sessionKey);
+      if (current!==observedWorkspaceBytes.get(sessionKey) && current!==next) {
+        workspaceWriteConflicts.add(sessionKey);
+        throw Error("Workspace changed in another tab.");
+      }
+    }
+    localStorage.setItem(sessionKey,next);
+    if (observedWorkspaceBytes.has(sessionKey)) observedWorkspaceBytes.set(sessionKey,next);
+    workspaceWriteConflicts.delete(sessionKey);
     failedWorkspaceWrites.delete(sessionKey);
     storageOK=true;
   } catch {
@@ -104,6 +117,8 @@ function save() {
 function savedStatus() {
   if (workspaceRecoveryActive() || catalogRestoreError!==null)
     return {text:"Restore failed · original protected",ok:false};
+  if (catalogWriteConflict || workspaceWriteConflicts.size)
+    return {text:"Save conflict · back up changes",ok:false};
   if (!storageOK || failedWorkspaceWrites.size || hasDraftFailures())
     return {text:"Save failed · back up answers",ok:false};
   if (historyOwner?.workspace===state && historyOwner.scope===sessionKey && historyStatus==="failed")
