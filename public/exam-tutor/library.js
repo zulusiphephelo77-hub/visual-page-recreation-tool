@@ -178,6 +178,49 @@ function navigate(kind, id = "", next = "chat") {
   else location.hash = hash;
 }
 
+function legacyPackId(id) {
+  return ["sds600","sds600-v2","sds600-training"].includes(id) ||
+    (typeof id==="string" && id.startsWith("sds600-mode-") && Object.hasOwn(legacyArchiveLabels,id.slice(12)));
+}
+function legacyPack(id) {
+  if (id==="sds600") return SDS600Pack;
+  if (id==="sds600-v2") return SDS600Expanded;
+  if (id==="sds600-training") return getSDS600Training();
+  return SDS600Modes.packs[id.slice(12)];
+}
+function legacyReady() {
+  return typeof SDS600Pack!=="undefined" && typeof SDS600Expanded!=="undefined" &&
+    typeof SDS600Memo!=="undefined" && typeof SDS600Modes!=="undefined" && typeof getSDS600Training==="function";
+}
+let legacyLoading=null, legacyStage=0;
+function ensureLegacyArchive() {
+  if (legacyReady()) return Promise.resolve();
+  if (legacyLoading) return legacyLoading;
+  const names=["sds600.js","sds600-v2.js","sds600-memo.js","sds600-modes.js"];
+  legacyLoading=(async()=>{
+    while(legacyStage<names.length) {
+      const name=names[legacyStage];
+      const embedded=document.querySelector('script[data-legacy="'+name+'"]');
+      await new Promise((resolve,reject)=>{
+        const script=document.createElement("script");
+        if(embedded) {
+          script.text=JSON.parse(embedded.textContent);
+          document.head.appendChild(script);
+          resolve();
+        } else {
+          script.src=new URL(name,document.baseURI).href;
+          script.onload=resolve;
+          script.onerror=()=>{script.remove();reject(Error("Could not load archive: "+name));};
+          document.head.appendChild(script);
+        }
+      });
+      legacyStage++;
+    }
+    if(!legacyReady()) throw Error("Archive initialization failed. Reload Folio to retry.");
+  })().finally(()=>{legacyLoading=null;});
+  return legacyLoading;
+}
+
 function syncLocation(options={}) {
   if (busy) return;
   if (catalogRestoreError) {render();return;}
@@ -236,10 +279,6 @@ function syncLocation(options={}) {
       }
     }
     if (state.view === "check") state.view = "materials";
-    if (kind === "pack" && id === "sds600") pack = SDS600Pack;
-    if (kind === "pack" && id === "sds600-training") pack = getSDS600Training();
-    if (kind === "pack" && id === "sds600-v2") pack = SDS600Expanded;
-    if (kind === "pack" && id?.startsWith("sds600-mode-")) pack = SDS600Modes.packs[id.slice(12)];
     if (kind === "pack" && id === "regression") pack = {
       ...Sample,
       mocks: [Sample.mock]
@@ -259,7 +298,10 @@ function syncLocation(options={}) {
     return;
   }
   if (room?.kind === "pack" && !pack) {
-    if (state.plan?.offline) pack = state.plan;
+    if (legacyPackId(id)) {
+      if (legacyReady()) pack=legacyPack(id);
+      else {loadImportedPack(id);return;}
+    } else if (state.plan?.offline) pack = state.plan;
     else {
       loadImportedPack(id);
       return;
@@ -298,7 +340,7 @@ function loadImportedPack(id) {
   const owns=()=>packLoad===request && state===request.workspace &&
     sessionKey===request.scope && room?.kind==="pack" && room.id===id &&
     !catalogRestoreError && !workspaceRecoveryActive();
-  request.promise=Promise.resolve().then(()=>Materials.get("pack/"+id)).then(record=>{
+  request.promise=Promise.resolve().then(()=>legacyPackId(id)?ensureLegacyArchive().then(()=>({id:"pack/"+id,pack:legacyPack(id)})):Materials.get("pack/"+id)).then(record=>{
     if (!owns()) return false;
     if (!record?.pack || record.id!=="pack/"+id) throw Error("The imported study pack could not be found.");
     const validated=schemaPack(record.pack);
