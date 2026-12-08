@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 const base=new URL("../public/exam-tutor/",import.meta.url);
 function load(globals={},withLibrary=false){
   const context=vm.createContext({structuredClone,document:{addEventListener(){},querySelector(){return null;}},crypto:globalThis.crypto,...globals});
-  for(const file of ["course.js","sds600.js","sds600-v2.js","sds600-memo.js","sds600-modes.js","app.js","attempts.js",...(withLibrary?["library.js"]:[])])
+  for(const file of ["course.js","sds600-v2.js","sds600-memo.js","sds600-modes.js","app.js","attempts.js",...(withLibrary?["library.js"]:[])])
     vm.runInContext(readFileSync(new URL(file,base),"utf8"),context,{filename:file});
   return expression=>vm.runInContext(expression,context);
 }
