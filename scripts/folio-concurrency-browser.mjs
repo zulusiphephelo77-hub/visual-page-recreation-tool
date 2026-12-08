@@ -47,12 +47,21 @@ const feedback=(attempt,mark,label)=>({schema:"folio-feedback-v1",attemptId:atte
  strengths:[],weaknesses:[],priorities:[],worked:""});
 const uploadFeedback=(page,data)=>page.locator("#import-feedback").setInputFiles({name:"feedback.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(data))});
 const catalogRaw=page=>page.evaluate(()=>localStorage.getItem("folio.library.v2"));
+// A real browser event tests listener registration/cancellation without
+// automating or assuming the browser's native confirmation UI.
+const exitBlocked=page=>page.evaluate(()=>{
+ const event=new Event("beforeunload",{cancelable:true});
+ window.dispatchEvent(event);
+ return event.defaultPrevented;
+});
 let a,b,assessmentUrl,scope,key,attempt;
 const firstAnswer="  first tab answer\n    exact indentation\n",secondAnswer="  second tab answer\n    keep my draft\n";
 try{
  a=await open();await visible(a,'[data-library="newfolder"]');
  b=await open();await visible(b,'[data-library="newfolder"]');
  await step("Two offline tabs share a library; stale catalog writes fail closed and export",async()=>{
+  assert.equal(await exitBlocked(a),false);
+  assert.equal(await exitBlocked(b),false);
   await createFolder(a,"First tab subject");
   await a.waitForFunction(()=>document.body.dataset.surface==="overview");
   const saved=await catalogRaw(a);
@@ -63,12 +72,15 @@ try{
     "The folder modal must release the recovery controls after a conflict");
   assert.equal(await catalogRaw(a),saved);
   assert.match(await b.locator("#saved").innerText(),/conflict/i);
+  assert.equal(await exitBlocked(b),true);
+  assert.equal(await exitBlocked(a),false);
   const rejected=await download(b,'[data-library="export-catalog-conflict"]');
   assert.ok(rejected.folders.some(f=>f.name==="Second tab subject"));
   await b.screenshot({path:resolve(report,"concurrent-catalog-conflict.png"),fullPage:true});
   await click(b,'[data-library="recover-catalog-conflict"]');
   await visible(b,'[data-library="newfolder"]');
   assert.equal(await b.evaluate(()=>catalogWriteConflict),null);
+  assert.equal(await exitBlocked(b),false);
   assert.equal(await catalogRaw(b),saved);
   await createFolder(b,"Second tab subject");
   await b.waitForFunction(()=>document.body.dataset.surface==="overview");
@@ -99,6 +111,8 @@ try{
   assert.equal(await a.evaluate(k=>JSON.parse(localStorage.getItem(k)),key),firstAnswer);
   assert.equal(await b.locator('textarea[data-key]').first().inputValue(),secondAnswer);
   assert.match(await b.locator("#saved").innerText(),/save failed/i);
+  assert.equal(await exitBlocked(b),true);
+  assert.equal(await exitBlocked(a),false);
   const draft=await download(b,'[data-library="download-draft"]');
   assert.equal(draft.answers.code,secondAnswer);
   await visible(b,'[data-library="export-unsaved-workspaces"]');
@@ -121,6 +135,7 @@ try{
   await b.waitForFunction(()=>historyStatus==="ready");
   assert.equal(await b.evaluate(()=>state.notes),"First tab workspace metadata");
   assert.equal(await b.evaluate(()=>failedWorkspaceWrites.has(sessionKey)),false);
+  assert.equal(await exitBlocked(b),true,"Resolving metadata must not release an unsaved answer");
   assert.equal(await b.locator('textarea[data-key]').first().inputValue(),secondAnswer);
   assert.equal(await b.evaluate(k=>failedDraftWrites.get(k),key),secondAnswer);
   assert.equal(await b.evaluate(k=>localStorage.getItem(k),scope),firstWorkspace);
@@ -129,6 +144,7 @@ try{
   assert.equal(await b.evaluate(k=>failedDraftWrites.has(k),key),false);
   assert.equal(await b.evaluate(k=>JSON.parse(localStorage.getItem(k)),key),firstAnswer);
   assert.match(await b.locator("#saved").innerText(),/saved on this device/i);
+  assert.equal(await exitBlocked(b),false);
   await b.close();b=null;
   await a.reload();await visible(a,'textarea[data-key]');
   assert.equal(await a.locator('textarea[data-key]').first().inputValue(),firstAnswer);

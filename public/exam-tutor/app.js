@@ -127,7 +127,30 @@ function savedStatus() {
     return {text:"Checking local storage…",ok:false};
   return {text:navigator.onLine?"Saved on this device":"Offline · saved on this device",ok:true};
 }
+// Register only while this page owns data that could be lost on exit.
+// Read errors alone do not imply unsaved learner edits.
+let unloadGuardAttached=false;
+function hasUncommittedLearnerWork() {
+  return Boolean(failedWorkspaceWrites.size || failedDraftWrites.size ||
+    catalogWriteConflict || savingAttempt);
+}
+function protectUnsavedExit(event) {
+  // Recheck at dispatch in case the state was resolved since registration.
+  if (!hasUncommittedLearnerWork()) return;
+  event.preventDefault();
+  event.returnValue=true;
+}
+function syncUnloadGuard() {
+  if (typeof window==="undefined" || typeof window.addEventListener!=="function" ||
+      typeof window.removeEventListener!=="function") return;
+  const required=hasUncommittedLearnerWork();
+  if (required===unloadGuardAttached) return;
+  if (required) window.addEventListener("beforeunload",protectUnsavedExit);
+  else window.removeEventListener("beforeunload",protectUnsavedExit);
+  unloadGuardAttached=required;
+}
 function updateSaved() {
+  syncUnloadGuard();
   const node=$("#saved");
   if(node) {
     const status=savedStatus();

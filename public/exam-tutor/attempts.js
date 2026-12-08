@@ -674,6 +674,7 @@ async function submit() {
   const snapshot={schema:"folio-attempt-v1",id:"attempt/"+scope+"/"+uid(),k,time:Date.now(),scope,test:unsignedTest(t),answers:freezeAnswers(t)};
   let saved=null;
   savingAttempt=true;
+  syncUnloadGuard();
   try {
     await run("Saving and marking your submission…", async ()=>{
       if (sessionKey!==scope || state!==workspace || state.tests[k]?.id!==t.id)
@@ -709,7 +710,10 @@ async function submit() {
       }
       await gradeAttempt(saved);
     });
-  } finally { savingAttempt=false; }
+  } finally {
+    savingAttempt=false;
+    syncUnloadGuard();
+  }
 }
 
 function historyView() {

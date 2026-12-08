@@ -1495,3 +1495,46 @@ test("workspace conflict recovery refuses missing, corrupt or unrelated records 
  assert.equal(run("workspaceWriteConflicts.has('A')"),true);
  assert.equal(writes.length,0);
 });
+
+// PR 51: unload warning is scoped to genuine in-memory write risks.
+test("exit protection attaches once, survives unrelated saves and clears only after all unsaved work resolves",()=>{
+ const listeners=new Map(),adds=[],removes=[];
+ const run=load({window:{
+   addEventListener(name,fn){adds.push(name);listeners.set(name,fn);},
+   removeEventListener(name,fn){assert.equal(listeners.get(name),fn);removes.push(name);listeners.delete(name);}
+ }});
+ const dispatch=()=>{
+   const event={prevented:false,returnValue:undefined,preventDefault(){this.prevented=true;}};
+   listeners.get("beforeunload")?.(event);
+   return event;
+ };
+ run("updateSaved();failedDraftReads.add('unreadable');updateSaved()");
+ assert.equal(adds.length,0,"Read failure alone must not claim there is an unsaved edit");
+ run("failedDraftWrites.set('A/draft/t/q','  exact answer');updateSaved();updateSaved()");
+ assert.deepEqual(adds,["beforeunload"]);
+ assert.equal(dispatch().prevented,true);
+ assert.equal(dispatch().returnValue,true);
+ run("failedWorkspaceWrites.set('B',{notes:'pending'});catalogWriteConflict={candidate:'{}'};failedDraftWrites.clear();updateSaved()");
+ assert.equal(dispatch().prevented,true);
+ run("failedWorkspaceWrites.clear();updateSaved()");
+ assert.equal(dispatch().prevented,true);
+ run("catalogWriteConflict=null;updateSaved()");
+ assert.deepEqual(removes,["beforeunload"]);
+ assert.equal(dispatch().prevented,false);
+ run("savingAttempt=true;syncUnloadGuard()");
+ assert.equal(dispatch().prevented,true);
+ run("savingAttempt=false;syncUnloadGuard()");
+ assert.equal(dispatch().prevented,false);
+ assert.equal(adds.length,2);
+ assert.equal(removes.length,2);
+});
+test("beforeunload handler rechecks ownership and never writes storage or changes exact failed answers",()=>{
+ let writes=0;
+ const run=load({localStorage:{setItem(){writes++}}});
+ run("failedDraftWrites.set('room/draft/t/q','  exact code\\n')");
+ assert.equal(run("var event={prevented:false,preventDefault(){this.prevented=true;}};protectUnsavedExit(event);event.prevented"),true);
+ assert.equal(run("failedDraftWrites.get('room/draft/t/q')"),"  exact code\n");
+ run("failedDraftWrites.clear()");
+ assert.equal(run("event={prevented:false,preventDefault(){this.prevented=true;}};protectUnsavedExit(event);event.prevented"),false);
+ assert.equal(writes,0);
+});
