@@ -1577,3 +1577,51 @@ test("a different pending submission cannot silently consume a retained frozen c
  assert.equal(run("retry"),null);
  assert.equal(run("state.answers.t.q"),"  original code\n");
 });
+
+// PR 53: restore an exported frozen candidate without changing durable data.
+test("frozen submission backup stages only the original assessment and preserves exact answers",async()=>{
+ const records=new Map(),writes=[];
+ const run=recoveryHarness({attemptKeys:async()=>[],get:async id=>records.get(id),add:async a=>{writes.push(a);records.set(a.id,structuredClone(a));}});
+ run("state.view='test';var confirm=()=>true;var candidate={schema:'folio-attempt-v1',id:'attempt/room/backup',k:'lesson-0',time:1,scope:'room',test:unsignedTest(currentTest()),answers:{q:'  original backup\\n'}}");
+ assert.equal(await run("restoreSubmissionBackup({text:async()=>JSON.stringify([candidate,{...candidate,scope:'other'}])})"),true);
+ assert.equal(run("currentFailedSubmission().answers.q"),"  original backup\n");
+ assert.equal(run("state.answers.t.q"),"  original code\n");
+ assert.equal(writes.length,0);
+ assert.equal(run("hasUncommittedLearnerWork()"),true);
+ await run("submit()");
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].id,"attempt/room/backup");
+ assert.equal(writes[0].answers.q,"  original backup\n");
+ assert.equal(run("failedSubmissionWrites.size"),0);
+ // Reimporting the exact committed backup does not stage or mark it again.
+ assert.equal(await run("restoreSubmissionBackup({text:async()=>JSON.stringify([candidate])})"),false);
+ assert.equal(writes.length,1);
+ assert.equal(run("graded.length"),1);
+ assert.equal(run("failedSubmissionWrites.size"),0);
+});
+test("invalid, ambiguous and conflicting frozen backups fail before staging",async()=>{
+ const records=new Map(),run=recoveryHarness({get:async id=>records.get(id)});
+ run("state.view='test';var confirm=()=>true;var candidate={schema:'folio-attempt-v1',id:'attempt/room/backup',k:'lesson-0',time:1,scope:'room',test:unsignedTest(currentTest()),answers:{q:'exact'}}");
+ for(const expr of ["[candidate,candidate]","[{...candidate,scope:'other'}]","[{...candidate,answers:{q:null}}]","[{...candidate,result:{earned:2}}]","[{...candidate,test:{...candidate.test,title:'Different'}}]"]){
+  await assert.rejects(run("restoreSubmissionBackup({text:async()=>JSON.stringify("+expr+")})"));
+  assert.equal(run("failedSubmissionWrites.size"),0);
+ }
+ records.set("attempt/room/backup",{id:"attempt/room/backup",answers:{q:"different"}});
+ await assert.rejects(run("restoreSubmissionBackup({text:async()=>JSON.stringify([candidate])})"),/already owns this ID/);
+ assert.equal(run("failedSubmissionWrites.size"),0);
+ records.clear();
+ assert.equal(await run("restoreSubmissionBackup({text:async()=>JSON.stringify([candidate])})"),true);
+ await assert.rejects(run("restoreSubmissionBackup({text:async()=>JSON.stringify([{...candidate,id:'attempt/room/other'}])})"),/different unsaved frozen submission/);
+ assert.equal(run("currentFailedSubmission().id"),"attempt/room/backup");
+});
+test("navigation during frozen backup read cannot stage data or surface a stale error",async()=>{
+ let release;const run=recoveryHarness({get:async()=>new Promise(resolve=>{release=resolve;})});
+ run("state.view='test';var confirm=()=>true;var candidate={schema:'folio-attempt-v1',id:'attempt/room/backup',k:'lesson-0',time:1,scope:'room',test:unsignedTest(currentTest()),answers:{q:'exact'}}");
+ const pending=run("restoreSubmissionBackup({text:async()=>JSON.stringify([candidate])})");
+ await Promise.resolve();await Promise.resolve();
+ assert.equal(typeof release,"function");
+ run("sessionKey='other';state=fresh()");
+ release(undefined);
+ assert.equal(await pending,false);
+ assert.equal(run("failedSubmissionWrites.size"),0);
+});
