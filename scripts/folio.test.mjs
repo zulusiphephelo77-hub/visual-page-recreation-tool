@@ -1454,3 +1454,44 @@ test("a catalog created by another tab during migration is not replaced by an em
  assert.equal(run("catalog.folders[0].id"),"first");
  assert.equal(writes,0);
 });
+
+// PR 50: explicit scoped conflict recovery.
+test("draft recovery validates every conflicting answer before publishing and preserves unrelated failures",()=>{
+ const records=new Map(),storage={getItem:k=>records.get(k)??null,setItem:(k,v)=>records.set(k,v)};
+ const run=load({localStorage:storage});
+ run("sessionKey='room';var t={id:'t',questions:[{id:'a',type:'short',prompt:'A',marks:1},{id:'b',type:'single',prompt:'B',options:['X','Y'],marks:1}]};state.tests['lesson-0']=t;restoreDraft(t)");
+ const prefix=run("draftPrefix(t)");
+ records.set(prefix+"a",JSON.stringify("saved A"));records.set(prefix+"b",JSON.stringify("X"));
+ run("persistDraftValue(draftPrefix(t)+'a','  my A');persistDraftValue(draftPrefix(t)+'b','Y');restoreDraft(t);failedDraftWrites.set('other/draft/t/q','other')");
+ records.set(prefix+"b",JSON.stringify("invalid"));
+ assert.throws(()=>run("reloadConflictingDraft(t)"),/Invalid answer/);
+ assert.equal(run("state.answers.t.a"),"  my A");
+ assert.equal(run("failedDraftWrites.size"),3);
+ records.delete(prefix+"b");
+ assert.throws(()=>run("reloadConflictingDraft(t)"),/missing/);
+ assert.equal(run("state.answers.t.b"),"Y");
+ records.set(prefix+"b",JSON.stringify("X"));
+ assert.equal(run("reloadConflictingDraft(t)"),true);
+ assert.equal(run("state.answers.t.a"),"saved A");
+ assert.equal(run("state.answers.t.b"),"X");
+ assert.equal(run("failedDraftWrites.size"),1);
+ assert.equal(run("failedDraftWrites.get('other/draft/t/q')"),"other");
+ assert.equal(run("draftWriteConflicts.size"),0);
+ assert.equal(run("persistDraftValue(draftPrefix(t)+'a','edited after recovery')"),true);
+ assert.equal(records.get(prefix+"a"),JSON.stringify("edited after recovery"));
+});
+test("workspace conflict recovery refuses missing, corrupt or unrelated records before changing memory",()=>{
+ const {run,records,writes}=catalogHarness();
+ run("sessionKey='A';state.notes='unsaved';failedWorkspaceWrites.set('A',{notes:'unsaved'});workspaceWriteConflicts.add('A')");
+ assert.equal(run("readWorkspaceConflict('B')"),null);
+ assert.throws(()=>run("readWorkspaceConflict('A')"),/missing/);
+ records.set("A",'{"tests":null}');
+ assert.throws(()=>run("readWorkspaceConflict('A')"),/invalid structure/);
+ assert.equal(run("state.notes"),"unsaved");
+ assert.equal(run("failedWorkspaceWrites.get('A').notes"),"unsaved");
+ const raw=JSON.stringify({notes:"saved",unknown:"keep"});records.set("A",raw);
+ assert.equal(run("readWorkspaceConflict('A').raw"),raw);
+ assert.equal(run("readWorkspaceConflict('A').record.unknown"),"keep");
+ assert.equal(run("workspaceWriteConflicts.has('A')"),true);
+ assert.equal(writes.length,0);
+});

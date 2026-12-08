@@ -102,15 +102,36 @@ function workspaceWriteBackup() {
 }
 function writeRecoveryPanel() {
   const actions=[];
-  if (failedWorkspaceWrites.size) {
-    actions.push('<p>Workspace changes are not saved. Download unsaved workspace metadata and failed answer writes before leaving Folio. If another tab changed the record, retry will not overwrite it; review your backup before reopening the saved workspace.</p>'+
+  if (failedWorkspaceWrites.size || failedDraftWrites.size) {
+    actions.push('<p>Some changes are not saved. Download unsaved workspace metadata and failed answer writes before leaving Folio. A conflicting record will not be overwritten by retry.</p>'+
       localButton("export-unsaved-workspaces","Download unsaved workspace data")+
-      (failedWorkspaceWrites.has(sessionKey)?localButton("retry-workspace-write","Retry workspace save"):""));
+      (failedWorkspaceWrites.has(sessionKey)?localButton("retry-workspace-write","Retry workspace save"):"")+
+      (workspaceWriteConflicts.has(sessionKey)?localButton("reload-workspace-conflict","Reload saved workspace"):"")+
+      (state.view==="test" && ["assessment","assessments","teach"].includes(tab) && conflictingDraftParts(currentTest()).length
+        ?localButton("reload-draft-conflict","Reload conflicting saved answers"):""));
   }
   if (catalogWriteConflict) actions.push('<p>The library changed in another tab. Your conflicting catalog metadata is available to download. Reload the newer catalog, then reapply your change or select the original file again.</p>'+
     localButton("export-catalog-conflict","Download conflicting catalog")+
     localButton("recover-catalog-conflict","Reload saved library","primary"));
   return actions.length?panel("Unsaved changes",'<div role="alert">'+actions.join("")+'</div>'):"";
+}
+function refreshWriteRecovery() {
+  const target=$("#write-recovery");
+  if (!target) return;
+  const html=writeRecoveryPanel();
+  if (target.folioRecoveryHTML!==html) {
+    target.innerHTML=html;
+    target.folioRecoveryHTML=html;
+  }
+}
+// Read and validate before abandoning the stale visit. Invalid or missing
+// durable data must leave its unsaved candidate and write guard intact.
+function readWorkspaceConflict(scope) {
+  if (!scope || scope!==sessionKey || !workspaceWriteConflicts.has(scope) ||
+      !failedWorkspaceWrites.has(scope)) return null;
+  const raw=localStorage.getItem(scope);
+  if (raw===null) throw Error("The saved workspace is missing. Your unsaved data is still available to download.");
+  return {raw,record:validateWorkspaceRecord(JSON.parse(raw))};
 }
 
 function localButton(id, label, cls = "alt", extra = "", symbol = "") {
@@ -299,13 +320,18 @@ function syncLocation(options={}) {
   } : null);
   const nextKey = selection ? "folio.room." + kind + "." + id : "";
   const recovering=options.retryRestore===true && workspaceRecoveryActive() && nextKey===sessionKey;
-  const changed = nextKey !== sessionKey || recovering;
+  const reloading=options.reloadConflict===true;
+  // A recovery click may not act on a different workspace or a removed route.
+  if (reloading && nextKey!==sessionKey) return;
+  const replacement=reloading?readWorkspaceConflict(nextKey):null;
+  if (reloading && !replacement) return;
+  const changed = nextKey !== sessionKey || recovering || reloading;
   if (changed) {
     clearPreview();
     pack = null;
     packLoad = null;
     readerIndex = 0;
-    if (sessionKey) save();
+    if (sessionKey && !reloading) save();
     const original=recovering ? workspaceRestoreError : null;
     sessionKey = nextKey;
     workspaceRestoreError = null;
@@ -316,7 +342,13 @@ function syncLocation(options={}) {
     if (nextKey) {
       let raw=null;
       try {
-        if (failedWorkspaceWrites.has(nextKey)) {
+        if (replacement) {
+          state={...state,...replacement.record,answers:{},files:[]};
+          observedWorkspaceBytes.set(nextKey,replacement.raw);
+          failedWorkspaceWrites.delete(nextKey);
+          workspaceWriteConflicts.delete(nextKey);
+          // Failed per-answer writes remain owned by their exact keys.
+        } else if (failedWorkspaceWrites.has(nextKey)) {
           // Never replace newer unsaved metadata with older persisted bytes.
           // Clone to keep async work from the previous visit obsolete.
           state={...state,...structuredClone(failedWorkspaceWrites.get(nextKey)),answers:{},files:[]};
@@ -857,7 +889,7 @@ function render() {
   else if (tab === "mock-exams") body = renderMockExams();
   else if (tab === "revision") body = renderRevision();
   else body = renderOverview();
-  $("#main").innerHTML = (room ? roomNavigation() : "") + status + writeRecoveryPanel() + body;
+  $("#main").innerHTML = (room ? roomNavigation() : "") + status + '<div id="write-recovery"></div>' + body;
   if (busy) $("#main").querySelectorAll("button,input,select,textarea").forEach(el => el.disabled = true);
   updateProgress();
   updateSim();
@@ -904,6 +936,21 @@ async function libraryAction(el) {
     case "retry-workspace-write":
       if (failedWorkspaceWrites.has(sessionKey)) {save();render();}
       break;
+    case "reload-workspace-conflict":
+      if (!savingAttempt && workspaceWriteConflicts.has(sessionKey) &&
+          confirm("Reload the saved workspace and discard this tab's unsaved workspace metadata? Download unsaved data first. Unsaved answers remain available separately."))
+        syncLocation({reloadConflict:true});
+      break;
+    case "reload-draft-conflict": {
+      const t=currentTest();
+      if (!savingAttempt && conflictingDraftParts(t).length &&
+          confirm("Replace only the conflicting unsaved answers in this assessment with the saved answers? Download your unsaved data first. Other answers and submissions are unchanged.") &&
+          reloadConflictingDraft(t)) {
+        render();
+        toast("Conflicting answers reloaded from storage.");
+      }
+      break;
+    }
     case "export-catalog-conflict":
       if (catalogWriteConflict)
         download("Folio-conflicting-catalog.json",catalogWriteConflict.candidate,"application/json");

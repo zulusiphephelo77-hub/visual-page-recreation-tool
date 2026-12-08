@@ -266,6 +266,34 @@ function restoreDraft(t) {
   }
 }
 
+// Recover only conflicting answers in this exact assessment. Validate the
+// complete selection before publishing any replacement; never write storage.
+function conflictingDraftParts(t) {
+  if (!t || !sessionKey) return [];
+  return leaves(t).filter(p=>draftWriteConflicts.has(draftPrefix(t)+p.key));
+}
+function reloadConflictingDraft(t) {
+  if (busy || savingAttempt || workspaceRecoveryActive() || catalogRestoreError ||
+      !t || t!==currentTest()) return false;
+  const parts=conflictingDraftParts(t);
+  if (!parts.length) return false;
+  const prefix=draftPrefix(t);
+  const replacements=parts.map(p=>{
+    const key=prefix+p.key,raw=localStorage.getItem(key);
+    if (raw===null) throw Error("A conflicting saved answer is missing. Your unsaved answers are still available to download.");
+    return {key,part:p.key,raw,value:validateAnswerValue(p,JSON.parse(raw))};
+  });
+  const draft=state.answers[t.id] || (state.answers[t.id]={});
+  for (const {key,part,raw,value} of replacements) {
+    draft[part]=value;
+    observedDraftBytes.set(key,raw);
+    failedDraftWrites.delete(key);
+    failedDraftReads.delete(key);
+    draftWriteConflicts.delete(key);
+  }
+  return true;
+}
+
 function freezeAnswers(t) {
   const d = answersFor(t.id);
   return Object.fromEntries(leaves(t).map(p => [p.key, structuredClone(d[p.key] ?? (p.type === "multi" ? [] :
