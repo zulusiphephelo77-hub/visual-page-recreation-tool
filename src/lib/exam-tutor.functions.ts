@@ -107,6 +107,28 @@ function admit(client: string) {
   return true;
 }
 
+// Project-wide gateway failures are shared by authenticated callers in this
+// server instance. Never open this circuit for account-specific auth/rate
+// failures, malformed requests, or malformed AI content.
+type GatewayBlock = { code:"AI_CREDITS_EXHAUSTED"|"AI_RATE_LIMIT"; until:number };
+let gatewayBlock:GatewayBlock|null=null;
+let gatewayProbe=false;
+function gatewayCooldown() {
+  if (!gatewayBlock) return null;
+  if (!gatewayProbe && Date.now()>=gatewayBlock.until) return null;
+  const seconds=Math.max(1,Math.ceil((gatewayBlock.until-Date.now())/1000));
+  return {ok:false as const,code:gatewayBlock.code,error:gatewayProbe
+    ?"The tutor service is checking recovery. Retry shortly; offline study is still available."
+    :"The tutor service is temporarily paused after a gateway failure. Retry in "+seconds+" seconds; offline study is still available."};
+}
+function recordGatewayBlock(status:number) {
+  if (status!==402 && status!==429) return;
+  const code=status===402?"AI_CREDITS_EXHAUSTED":"AI_RATE_LIMIT";
+  const until=Date.now()+(status===402?300000:60000);
+  // A concurrent rate-limit response cannot shorten a credit cooldown.
+  if (!gatewayBlock || until>gatewayBlock.until) gatewayBlock={code,until};
+}
+
 export const tutorRequest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((value: unknown) => input.parse(value))
@@ -116,13 +138,20 @@ export const tutorRequest = createServerFn({ method: "POST" })
     const key = process.env['LOVABLE_API_KEY'];
     if (!key) return { ok: false, code:"AI_CREDENTIAL_MISSING", error: "Enable Lovable AI for this project and configure LOVABLE_API_KEY, then retry. Your answers stay saved." };
     if ((data.task === "transcribe") !== Boolean(data.image)) return { ok: false, code:"AI_REQUEST_INVALID", error: "Choose one study image to transcribe." };
-    if (!admit(context.userId)) return { ok: false, code:"AI_RATE_LIMIT", error: "Too many tutor requests. Wait a minute and retry." };
     const marking=data.task==="mark"?validateMarkRequest(data.context):null;
     if(data.task==="mark" && !marking)return {ok:false,code:"AI_REQUEST_INVALID",error:"The marking request was incomplete. Reopen the saved submission and retry."};
+    const blocked=gatewayCooldown();
+    if (blocked) return blocked;
+    if (!admit(context.userId)) return { ok: false, code:"AI_RATE_LIMIT", error: "Too many tutor requests. Wait a minute and retry." };
     const model = process.env['LOVABLE_TUTOR_MODEL'] || "google/gemini-2.5-flash";
     const userContent = data.image
       ? [{ type: "text", text: "Transcribe the attached learning material." }, { type: "image_url", image_url: { url: data.image } }]
       : data.context;
+    // Only one request may probe an expired cooldown. Other callers fail
+    // fast until that probe settles. Earlier concurrent successes cannot clear it.
+    const probeBlock=gatewayBlock;
+    const isProbe=probeBlock!==null;
+    if (isProbe) gatewayProbe=true;
     try {
       const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
         method: "POST",
@@ -138,6 +167,7 @@ export const tutorRequest = createServerFn({ method: "POST" })
         }),
       });
       if (!response.ok) {
+        recordGatewayBlock(response.status);
         const messages: Record<number,string> = { 401:"The project's Lovable AI credential was rejected.", 403:"Lovable AI access is disabled for this project.", 402:"This project's Lovable AI credit is exhausted.", 429:"The AI gateway is busy. Wait a moment and retry." };
         const codes:Record<number,string>={401:"AI_CREDENTIAL_REJECTED",403:"AI_UNAUTHORISED",402:"AI_CREDITS_EXHAUSTED",429:"AI_RATE_LIMIT"};
         return {ok:false,code:codes[response.status]||"AI_SERVICE_UNAVAILABLE",error:messages[response.status]||"The tutor service could not complete this request. Please retry."};
@@ -157,6 +187,13 @@ export const tutorRequest = createServerFn({ method: "POST" })
     } catch(error) {
       const timeout=error instanceof Error && (error.name==="TimeoutError" || error.name==="AbortError");
       return {ok:false,code:timeout?"AI_TIMEOUT":"AI_NETWORK_FAILED",error:timeout?"The tutor request timed out. Retry the current step.":"The tutor connection was interrupted. Retry the current step."};
+    } finally {
+      if (isProbe) {
+        // If the probe observed another qualifying failure, its newly opened
+        // block remains authoritative; otherwise allow normal requests again.
+        if (gatewayBlock===probeBlock) gatewayBlock=null;
+        gatewayProbe=false;
+      }
     }
   });
 

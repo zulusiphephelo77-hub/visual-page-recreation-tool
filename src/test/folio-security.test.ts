@@ -53,3 +53,58 @@ describe("Folio server request boundaries",()=>{
   expect(gateway).toHaveBeenCalledOnce();
  });
 });
+
+describe("shared project gateway cooldown",()=>{
+ it("blocks requests from another authorised caller and permits one recovery probe",async()=>{
+  vi.stubEnv("FOLIO_AI_USER_IDS","allowed-user,second-user");
+  const start=Date.now();
+  const clock=vi.spyOn(Date,"now").mockReturnValue(start);
+  const call=(userId:string,task="chat",context="{}")=>handler()({data:{task,context},context:{userId}});
+  try{
+   gateway.mockResolvedValueOnce({ok:false,status:402});
+   expect(await call("allowed-user")).toMatchObject({ok:false,code:"AI_CREDITS_EXHAUSTED"});
+   expect(await call("second-user")).toMatchObject({ok:false,code:"AI_CREDITS_EXHAUSTED",error:expect.stringContaining("300 seconds")});
+   expect(await call("outsider")).toMatchObject({ok:false,code:"AI_UNAUTHORISED"});
+   expect(await call("second-user","mark")).toMatchObject({ok:false,code:"AI_REQUEST_INVALID"});
+   expect(gateway).toHaveBeenCalledTimes(1);
+   clock.mockReturnValue(start+300001);
+   let finish!:(result:unknown)=>void;
+   gateway.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+   const probe=call("second-user");
+   expect(await call("allowed-user")).toMatchObject({ok:false,code:"AI_CREDITS_EXHAUSTED",error:expect.stringContaining("checking recovery")});
+   expect(gateway).toHaveBeenCalledTimes(2);
+   const valid={ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({answer:"Recovered"})},finish_reason:"stop"}]})};
+   finish(valid);
+   expect(await probe).toMatchObject({ok:true});
+   gateway.mockResolvedValueOnce(valid);
+   expect(await call("allowed-user")).toMatchObject({ok:true});
+   expect(gateway).toHaveBeenCalledTimes(3);
+  }finally{clock.mockRestore();}
+ });
+ it("extends a gateway rate-limit cooldown on a failed probe and never clears it with an older success",async()=>{
+  const start=Date.now();
+  const clock=vi.spyOn(Date,"now").mockReturnValue(start);
+  const call=()=>handler()({data:{task:"chat",context:"{}"},context:{userId:"allowed-user"}});
+  const valid={ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({answer:"Recovered"})},finish_reason:"stop"}]})};
+  try{
+   let finish!:(result:unknown)=>void;
+   gateway.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+   const old=call();
+   gateway.mockResolvedValueOnce({ok:false,status:429});
+   expect(await call()).toMatchObject({ok:false,code:"AI_RATE_LIMIT"});
+   finish(valid);
+   expect(await old).toMatchObject({ok:true});
+   expect(await call()).toMatchObject({ok:false,code:"AI_RATE_LIMIT"});
+   expect(gateway).toHaveBeenCalledTimes(2);
+   clock.mockReturnValue(start+60001);
+   gateway.mockResolvedValueOnce({ok:false,status:429});
+   expect(await call()).toMatchObject({ok:false,code:"AI_RATE_LIMIT"});
+   expect(await call()).toMatchObject({ok:false,code:"AI_RATE_LIMIT"});
+   expect(gateway).toHaveBeenCalledTimes(3);
+   clock.mockReturnValue(start+120002);
+   gateway.mockResolvedValueOnce(valid);
+   expect(await call()).toMatchObject({ok:true});
+   expect(gateway).toHaveBeenCalledTimes(4);
+  }finally{clock.mockRestore();}
+ });
+});
