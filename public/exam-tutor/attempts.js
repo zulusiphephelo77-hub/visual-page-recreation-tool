@@ -1104,11 +1104,10 @@ async function registerPackImport(item,owner) {
       throw Error("The stored study pack could not be verified. Download the original file before discarding this import.");
     item.storedOwner=owner;
   }
-  if (!item.stored) {
-    await Materials.add({id:key,pack:item.pack});
-    item.stored=true;
-    item.storedOwner=owner;
-  }
+  if (!item.stored)
+    await recoverImportInsert(item,owner,{id:key,pack:item.pack},
+      current=>JSON.stringify(current.pack)===JSON.stringify(item.pack),
+      ()=>{item.check?.();requireUploadCatalog(owner,"");});
   // A route change after commit pauses registration, not the durable blob.
   item.check?.();
   try {
@@ -1123,7 +1122,7 @@ async function registerPackImport(item,owner) {
       throw error;
     }
   } catch(error) {
-    if (canRollbackImport(owner,"pack",id)) {
+    if (!item.retainOnRollback && canRollbackImport(owner,"pack",id)) {
       try {
         await Materials.remove(key,()=>guardImportRollback(owner,"pack",id));
         item.stored=false;

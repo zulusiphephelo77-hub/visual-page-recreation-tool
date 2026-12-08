@@ -639,6 +639,47 @@ function guardImportRollback(owner,kind,id) {
   if (!canRollbackImport(owner,kind,id))
     throw Error("The library changed before rollback. The stored original is protected.");
 }
+// Compare in bounded chunks so verifying a large original does not allocate
+// two whole-file buffers on a low-memory device.
+async function sameUploadBytes(a,b,check) {
+  if (!a || !b || a.size!==b.size || a.type!==b.type ||
+      typeof a.slice!=="function" || typeof b.slice!=="function") return false;
+  for (let offset=0;offset<a.size;offset+=1048576) {
+    const end=Math.min(a.size,offset+1048576);
+    const left=new Uint8Array(await a.slice(offset,end).arrayBuffer());
+    check();
+    const right=new Uint8Array(await b.slice(offset,end).arrayBuffer());
+    check();
+    if (left.length!==right.length || left.some((value,i)=>value!==right[i])) return false;
+  }
+  return true;
+}
+async function recoverImportInsert(item,owner,record,verify,check) {
+  // A rejection may mean the transaction did not commit, or that its
+  // acknowledgement was lost. Never overwrite an existing record.
+  if (item.insertUnverified) {
+    const current=await Materials.get(record.id);
+    check();
+    if (current!=null) {
+      if (current.id!==record.id || !await verify(current))
+        throw Error("The stored original could not be verified. Download the original file before discarding this import.");
+      check();
+      item.stored=true;
+      item.storedOwner=owner;
+      // An identical record is safe to register, not safe to delete: its
+      // original writer is uncertain.
+      item.retainOnRollback=true;
+      item.insertUnverified=false;
+      return;
+    }
+  }
+  check();
+  item.insertUnverified=true;
+  await Materials.add(record);
+  item.stored=true;
+  item.storedOwner=owner;
+  item.insertUnverified=false;
+}
 async function registerUpload(item,owner) {
   const {file,meta}=item, id=meta.id;
   item.check?.();
@@ -654,23 +695,20 @@ async function registerUpload(item,owner) {
   }
   item.check?.();
   requireUploadCatalog(owner,meta.folder);
+  const check=()=>{item.check?.();requireUploadCatalog(owner,meta.folder);};
+  const verify=async current=>current?.id===id &&
+    JSON.stringify(current.units)===JSON.stringify(item.units) &&
+    await sameUploadBytes(current.blob,file,check);
   if (item.stored && item.storedOwner!==owner) {
-    // A catalog reload is an explicit retry, not permission to attach a
-    // missing or different stored source. IDs and original file are retained.
     const current=await Materials.get(id);
-    item.check?.();
-    requireUploadCatalog(owner,meta.folder);
-    if (!current || current.id!==id || current.blob?.size!==file.size ||
-        current.blob?.type!==file.type || JSON.stringify(current.units)!==JSON.stringify(item.units))
+    check();
+    if (!await verify(current))
       throw Error("The stored upload could not be verified. Download the original file before discarding this queue.");
+    check();
     item.storedOwner=owner;
   }
-  if (!item.stored) {
-    // add, not put: an unexpected collision must not overwrite an existing source.
-    await Materials.add({id,blob:file,units:item.units});
-    item.stored=true;
-    item.storedOwner=owner;
-  }
+  if (!item.stored)
+    await recoverImportInsert(item,owner,{id,blob:file,units:item.units},verify,check);
   // Navigation after insert pauses registration. Retain the exact stored
   // candidate for explicit retry; never remove it just because a visit ended.
   item.check?.();
@@ -687,7 +725,7 @@ async function registerUpload(item,owner) {
   } catch(error) {
     // Only remove our own newly inserted, unregistered record. If cleanup
     // fails, keep the ID and stored flag so a retry registers that same blob.
-    if (canRollbackImport(owner,"document",id)) {
+    if (!item.retainOnRollback && canRollbackImport(owner,"document",id)) {
       try {
         await Materials.remove(id,()=>guardImportRollback(owner,"document",id));
         item.stored=false;

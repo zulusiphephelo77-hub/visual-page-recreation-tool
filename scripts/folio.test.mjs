@@ -518,7 +518,8 @@ function uploadHarness(){
    Materials:{
      read:async f=>{events.push(["read",f.name]);if(failures.read)throw Error("Extraction failed");return [{ref:"Section 1",text:f.name}];},
      add:async d=>{events.push(["add",d.id]);if(failures.add || records.has(d.id))throw Error("Insert failed");records.set(d.id,d);},
-     remove:async id=>{events.push(["remove",id]);if(failures.remove)throw Error("Cleanup failed");records.delete(id);}
+     remove:async id=>{events.push(["remove",id]);if(failures.remove)throw Error("Cleanup failed");records.delete(id);},
+     get:async id=>records.get(id)
    },
    document:{addEventListener(){},querySelector(){return null;}}
  },true);
@@ -2071,4 +2072,64 @@ test("rollback guard fails closed on unreadable, missing or changed durable cata
  }
  run("localStorage.getItem=()=>{throw Error('unavailable')}");
  assert.equal(run("canRollbackImport(catalog,'document',queue[0].meta.id)"),false);
+});
+
+ // PR 69: uncertain insert acknowledgement recovers exact original content.
+test("document acknowledgement failure retries the same verified bytes without another insert",async()=>{
+ const {run,records,events,failures}=uploadHarness();
+ run(`var originalAdd=Materials.add;Materials.add=async record=>{
+   await originalAdd(record);throw Error("Acknowledgement lost");
+ };`);
+ // Real Blob methods, including bounded slice comparison.
+ const blob=new Blob(["  original α\n"],{type:"text/plain"});
+ // Use the harness's existing file metadata but real byte operations.
+ run("var setOriginalFile=file=>{queue[0].file=file;queue[0].meta.size=file.size}");
+ Object.defineProperty(blob,"name",{value:"one.txt"});
+ run("setOriginalFile")(blob);
+ const id=run("queue[0].meta.id");
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/Acknowledgement lost/);
+ assert.equal(run("queue[0].insertUnverified"),true);
+ assert.equal(run("catalog.files.length"),1);
+ assert.equal(records.has(id),true);
+ run("Materials.add=originalAdd");
+ failures.catalog=true;
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/Could not register/);
+ assert.equal(run("queue[0].stored"),true);
+ assert.equal(records.has(id),true);
+ assert.equal(events.some(e=>e[0]==="remove"),false);
+ failures.catalog=false;
+ await run("registerUpload(queue[0],catalog)");
+ assert.equal(run("catalog.files[1].id"),id);
+ assert.equal(events.filter(e=>e[0]==="add").length,1);
+ assert.equal(await records.get(id).blob.text(),"  original α\n");
+});
+test("pack acknowledgement failure recovers identical stored pack on retry",async()=>{
+ const {run,records,events,failures}=packImportHarness();
+ run("var originalAdd=Materials.add;Materials.add=async record=>{await originalAdd(record);throw Error('Acknowledgement lost')}");
+ await assert.rejects(run("registerPackImport(item,catalog)"),/Acknowledgement lost/);
+ const retained=records.get("pack/new");
+ assert.equal(run("item.insertUnverified"),true);
+ run("Materials.add=originalAdd");
+ failures.catalog=true;
+ await assert.rejects(run("registerPackImport(item,catalog)"),/Could not register/);
+ assert.equal(records.get("pack/new"),retained);
+ failures.catalog=false;
+ await run("registerPackImport(item,catalog)");
+ assert.equal(run("catalog.packs[1].id"),"new");
+ assert.deepEqual(events,[["add","pack/new"]]);
+});
+test("uncertain upload refuses equal-size different bytes even with identical extracted units",async()=>{
+ const {run,records,events}=uploadHarness();
+ const original=new Blob(["abc"],{type:"text/plain"}),different=new Blob(["xyz"],{type:"text/plain"});
+ Object.defineProperty(original,"name",{value:"one.txt"});
+ run("var setOriginalFile=file=>{queue[0].file=file;queue[0].meta.size=file.size}");
+ run("setOriginalFile")(original);
+ run("var originalAdd=Materials.add;Materials.add=async record=>{await originalAdd(record);throw Error('Acknowledgement lost')}");
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/Acknowledgement lost/);
+ const id=run("queue[0].meta.id");
+ records.set(id,{...records.get(id),blob:different});
+ await assert.rejects(run("registerUpload(queue[0],catalog)"),/could not be verified/);
+ assert.equal(run("catalog.files.length"),1);
+ assert.equal(await records.get(id).blob.text(),"xyz");
+ assert.deepEqual(events.filter(e=>e[0]==="add"||e[0]==="remove"),[["add",id]]);
 });
