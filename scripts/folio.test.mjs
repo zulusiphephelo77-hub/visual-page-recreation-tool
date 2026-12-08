@@ -1266,3 +1266,27 @@ test("legacy archive routing recognizes only bundled IDs",()=>{
   assert.equal(run('legacyPackId("sds600-custom")'),false);
   assert.equal(run('legacyPack("sds600")===SDS600Pack'),true);
 });
+
+test("clearing a document preview invalidates pending reads and revokes its URL once",async()=>{
+ const revoked=[],created=[],pending=[];
+ const run=load({URL:{createObjectURL(blob){created.push(blob);return "blob:preview";},revokeObjectURL(url){revoked.push(url);}},
+   Materials:{get(id){return new Promise(resolve=>pending.push({id,resolve}));}}},true);
+ run("catalog={files:[{id:'a',name:'a.pdf',folder:'f'},{id:'b',name:'b.pdf',folder:'f'}],folders:[],packs:[]};room={kind:'folder',id:'f'};tab='documents';readerIndex=0");
+ const first=run("loadReader(visibleFiles()[0])");
+ run("readerIndex=1");
+ const second=run("loadReader(visibleFiles()[1])");
+ pending[1].resolve({id:"b",blob:{type:"application/pdf"},units:[]});
+ await second;
+ pending[0].resolve({id:"a",blob:{type:"application/pdf"},units:[]});
+ await first;
+ assert.equal(run("previewSource.id"),"b");
+ assert.equal(created.length,1);
+ run("clearPreview();clearPreview()");
+ assert.deepEqual(revoked,["blob:preview"]);
+ const third=run("loadReader(visibleFiles()[1])");
+ run("tab='roadmap';clearPreview()");
+ pending[2].resolve({id:"b",blob:{type:"application/pdf"},units:[]});
+ await third;
+ assert.equal(run("previewSource"),null);
+ assert.equal(created.length,1);
+});
