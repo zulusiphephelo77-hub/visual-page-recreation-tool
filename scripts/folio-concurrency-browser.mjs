@@ -59,6 +59,8 @@ try{
   assert.equal(await catalogRaw(b),saved,"The second page must see the same durable storage");
   await createFolder(b,"Second tab subject");
   await visible(b,'[data-library="export-catalog-conflict"]');
+  assert.equal(await b.locator("#drawer").evaluate(el=>el.open),false,
+    "The folder modal must release the recovery controls after a conflict");
   assert.equal(await catalogRaw(a),saved);
   assert.match(await b.locator("#saved").innerText(),/conflict/i);
   const rejected=await download(b,'[data-library="export-catalog-conflict"]');
@@ -76,7 +78,7 @@ try{
  });
  await step("Create a real offline assessment and open it in a second tab",async()=>{
   // Reload first to observe the newer catalog rather than attempting a stale import.
-  await a.goto(url);await visible(a,'[data-library="newfolder"]');
+  await a.close();a=await open();await visible(a,'[data-library="newfolder"]');
   await a.locator("#import-pack").setInputFiles({name:"concurrency-pack.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});
   await visible(a,'[data-action="openlesson"]');
   await click(a,'[data-action="openlesson"][data-i="0"]');
