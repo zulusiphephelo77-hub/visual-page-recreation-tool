@@ -125,6 +125,14 @@ function writeRecoveryPanel() {
       batch.queue.map(item=>'<p>'+esc(item.meta.name)+' '+localButton("download-queued-upload","Download original file","alt",'data-id="'+esc(item.meta.id)+'"')+'</p>').join("")+
       localButton("discard-uploads","Discard unfinished upload queue"));
   }
+  if (pendingPackImport) {
+    const item=pendingPackImport;
+    actions.push('<p>Unfinished study pack import · '+esc(item.meta?.name||item.file.name||"Study pack")+
+      '. Keep or download the original file before leaving.</p>'+
+      (!catalogWriteConflict?localButton("retry-pack-import","Retry original pack import","primary"):"")+
+      localButton("download-pack-import","Download original study pack")+
+      localButton("discard-pack-import","Discard unfinished pack import"));
+  }
   if (catalogWriteConflict) actions.push('<p>The library changed in another tab. Download your conflicting catalog metadata before closing or refreshing Folio. Reload the newer catalog, then reapply your change or select the original file again.</p>'+
     localButton("export-catalog-conflict","Download conflicting catalog")+
     localButton("recover-catalog-conflict","Reload saved library","primary"));
@@ -1077,6 +1085,18 @@ async function libraryAction(el) {
   if (packLoad && !pack && packLoad.workspace===state && packLoad.scope===sessionKey &&
       !["home","retry-pack"].includes(a)) return;
   switch (a) {
+    case "retry-pack-import":
+      await resumePackImport();
+      break;
+    case "download-pack-import":
+      if (pendingPackImport) {
+        const file=pendingPackImport.file;
+        download(file.name||"Folio-study-pack.json",file,file.type||"application/json");
+      }
+      break;
+    case "discard-pack-import":
+      if (pendingPackImport && confirm("Discard only the unfinished pack import? Keep or download the original file first. Stored study packs and learner records will not be deleted.") && discardPackImport()) render();
+      break;
     case "retry-uploads":
       await resumeUploads();
       break;
