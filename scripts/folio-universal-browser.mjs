@@ -92,7 +92,7 @@ try{
  assert.ok(await noOverflow(),"Long document title overflows at 320px");
  await page.screenshot({path:resolve(report,"ux-long-document-320.png"),fullPage:true});
  await home();
- assert.ok(await noOverflow(),"Long subject title overflows at 320px");
+ assert.ok(await noOverflow(),"Long subject title overflows at 320px: "+JSON.stringify(await page.evaluate(()=>Array.from(document.querySelectorAll("body *")).filter(e=>e.getBoundingClientRect().right>innerWidth+2).slice(0,15).map(e=>({tag:e.tagName,id:e.id,cls:e.className,width:e.getBoundingClientRect().width,right:e.getBoundingClientRect().right})))));
  await page.setViewportSize({width:1280,height:900});
  results.push({name:"Empty surfaces and long titles at 320px",status:"passed"});
  for(const f of subjects){
