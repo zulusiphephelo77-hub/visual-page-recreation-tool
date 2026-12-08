@@ -578,7 +578,8 @@ try{
   assert.deepEqual(result,{rejected:true,absent:true,duplicate:true,preserved:true});
  });
  await step("Deferred built-in packs retain room identities and assessment allocations",async()=>{
-  const result=await page.evaluate(()=>{
+  const result=await page.evaluate(async()=>{
+    await ensureLegacyArchive();
     const names=Object.keys(SDS600Modes.packs);
     const packs=names.map(name=>SDS600Modes.packs[name]);
     const training=getSDS600Training();
