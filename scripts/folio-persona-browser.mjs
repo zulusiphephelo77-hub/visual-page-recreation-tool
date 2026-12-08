@@ -136,6 +136,7 @@ try{
    }
    const backup=await download('[data-library="download-draft"]');
    await checkpoint("assessment");
+   let interruptedId=null;
    if(breaker){
     // Interrupt the actual native insert after commit, before publication.
     await page.evaluate(()=>{
@@ -153,7 +154,14 @@ try{
     await tab("results");await visible("#attempt-picker");await page.waitForFunction(()=>historyStatus==="ready");
     const pending=await download('[data-library="export-attempt"]');
     assert.deepEqual(pending.answers,backup.answers);
-    assert.equal(pending.result,null);
+    // validateRecoveredGrade returns undefined for an absent grade; the
+    // JSON export therefore omits result rather than serializing null.
+    assert.equal(Object.hasOwn(pending,"result"),false);
+    interruptedId=pending.id;
+    assert.deepEqual(await page.evaluate(scope=>Materials.attemptKeys(scope),pending.scope),[interruptedId]);
+    assert.equal(await page.evaluate(async id=>(await Materials.get("grade/"+id))===undefined,interruptedId),true);
+    assert.equal(await page.evaluate(()=>window.personaCalls.filter(task=>task==="mark").length),0);
+    assert.match(await page.locator("#main").innerText(),/Submission saved · marking pending/);
     await checkpoint("interrupted-submission");
     await click('[data-library="retry-mark"]');await idle();await visible("#attempt-picker");
    }else{
@@ -161,6 +169,10 @@ try{
    }
    const attempt=await download('[data-library="export-attempt"]');
    assert.deepEqual(attempt.answers,backup.answers);
+   if(breaker){
+    assert.equal(attempt.id,interruptedId);
+    assert.equal(await page.evaluate(()=>window.personaCalls.filter(task=>task==="mark").length),1);
+   }
    assert.equal(attempt.result.earned,breaker?5:2);
    assert.equal(attempt.result.markedMax,attempt.result.max);
    assert.equal(await page.locator("#attempt-picker option").count(),1);
