@@ -605,8 +605,11 @@ function ownedSourceRequest(inputMatches) {
     return result;
   },progress:text=>{check();source.progress(text);}};
 }
+function documentStatus(record) {
+  return record?.units?.length ? "Ready" : record?.status==="Failed" ? "Failed" : record?.status==="Processing" ? "Processing" : "Uploaded";
+}
 function sourceCacheBaseline(record) {
-  return JSON.stringify([record?.id,record?.units,record?.digest,record?.blob?.size,record?.blob?.type]);
+  return JSON.stringify([record?.id,record?.units,record?.digest,record?.blob?.size,record?.blob?.type,record?.status]);
 }
 async function saveSourceCache(record,baseline,request) {
   request.check();
@@ -628,10 +631,31 @@ async function readableSource(f,request=sourceRequest()) {
   if (!record.blob) throw Error("Please upload " + f.name + " again to read its contents.");
   const baseline=sourceCacheBaseline(record);
   request.progress("Reading " + f.name + "…");
-  const units=await Materials.read(new File([record.blob],f.name,{type:record.blob.type}),request.ask,request.progress);
-  request.check();
-  const candidate={...record,units};
-  await saveSourceCache(candidate,baseline,request);
+  // Persist lifecycle state for newly registered documents. Legacy records
+  // retain their original guarded extraction path.
+  let processing=record;
+  if (record.status) {
+    processing={...record,status:"Processing"};
+    await saveSourceCache(processing,baseline,request);
+    if (previewSource?.id===f.id) {previewSource=processing;paintReader();}
+  }
+  let units;
+  try {
+    units=await Materials.read(new File([record.blob],f.name,{type:record.blob.type}),request.ask,request.progress);
+    request.check();
+    if (!units?.some(u=>typeof u.text==="string" && u.text.trim()))
+      throw Error("No readable material was found in "+f.name+".");
+  } catch(error) {
+    request.check();
+    if (record.status) {
+      const failed={...processing,status:"Failed"};
+      await saveSourceCache(failed,sourceCacheBaseline(processing),request);
+      if (previewSource?.id===f.id) previewSource=failed;
+    }
+    throw error;
+  }
+  const candidate={...record,units,...(record.status?{status:"Ready"}:{})};
+  await saveSourceCache(candidate,sourceCacheBaseline(processing),request);
   if (previewSource?.id===f.id) previewSource=candidate;
   return candidate;
 }
@@ -756,7 +780,7 @@ async function registerUpload(item,owner) {
     item.storedOwner=owner;
   }
   if (!item.stored)
-    await recoverImportInsert(item,owner,{id,blob:file,units:item.units},verify,check);
+    await recoverImportInsert(item,owner,{id,blob:file,units:item.units,status:item.units.length?"Ready":"Uploaded"},verify,check);
   // Navigation after insert pauses registration. Retain the exact stored
   // candidate for explicit retry; never remove it just because a visit ended.
   item.check?.();
@@ -1038,8 +1062,8 @@ function paintReader() {
   const chunks = previewSource.units || [];
   const transcript = chunks.length ? '<div class="excerpts">' + chunks.map(u => '<section><h3>' + esc(u.ref) +
     '</h3><p>' + esc(u.text) + '</p></section>').join("") + '</div>' : localButton("transcript",
-    "Read document text", "alt");
-  body.innerHTML = '<p class="reader-name">' + esc(f.name) + '</p>' + media + (media ?
+    documentStatus(previewSource)==="Failed"?"Retry extraction":"Read document text", "alt");
+  body.innerHTML = '<p class="reader-name">' + esc(f.name) + '</p><p class="caption" role="status">' + esc(documentStatus(previewSource)) + '</p>' + media + (media ?
     '<details><summary>Text transcript</summary>' + transcript + '</details>' : transcript);
 }
 

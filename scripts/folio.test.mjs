@@ -2375,3 +2375,22 @@ test("memo targets accept universal and legacy papers only within the same subje
  }
  assert.equal(run("memoTarget(memo,{id:'p',folder:'subject',role:'Textbook'})"),false);
 });
+
+test("registered deferred document persists processing failure and retries original source",async()=>{
+ let record={id:"source",blob:{size:2,type:"application/pdf"},units:[],status:"Uploaded"};
+ const transitions=[];
+ let fail=true;
+ const run=sourceHarness({
+  get:async()=>structuredClone(record),
+  put:async(candidate,guard)=>{guard(record);record=structuredClone(candidate);transitions.push(record.status);},
+  read:async()=>{if(fail)throw Error("Unreadable fixture");return [{ref:"Page 1",text:"Recovered original"}];}
+ });
+ await assert.rejects(run("readableSource(state.files[0])"),/Unreadable fixture/);
+ assert.equal(record.status,"Failed");
+ assert.deepEqual(record.units,[]);
+ fail=false;
+ await run("readableSource(state.files[0])");
+ assert.deepEqual(transitions,["Processing","Failed","Processing","Ready"]);
+ assert.equal(record.units[0].text,"Recovered original");
+ assert.equal(record.id,"source");
+});
