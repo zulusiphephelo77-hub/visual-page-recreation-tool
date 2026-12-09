@@ -2323,3 +2323,33 @@ test("consolidated archive retains the deleted v1 source and audited compatibili
  for(const name of ["mcq","math","python"])
   assert.equal(run("legacyPack('sds600-mode-"+name+"')===SDS600Modes.packs["+JSON.stringify(name)+"]"),true);
 });
+
+test("universal document roles are suggested and legacy roles remain selectable", () => {
+  const run = load({}, true);
+  assert.equal(run("hintsFor('SDS600 exam pointers.pdf')"), "Exam pointers");
+  assert.equal(run("hintsFor('textbook chapter 3.pdf')"), "Textbook");
+  assert.equal(run("hintsFor('lecture 4.pptx')"), "Lecture notes");
+  assert.equal(run("hintsFor('past paper 2024.pdf')"), "Previous examination");
+  assert.equal(run("hintsFor('practice test 2.docx')"), "Practice test");
+  assert.equal(run("hintsFor('marking memorandum.pdf')"), "Marking memorandum");
+  assert.equal(run("hintsFor('supplementary notes.md')"), "Supplementary material");
+  assert.equal(run("hintsFor('study guide.pdf')"), "Study guide");
+  assert.equal(run("hintsFor('notes.pdf')"), "Lecture notes");
+  const legacy = JSON.parse(run("JSON.stringify(roles)"));
+  for (const role of ["Calculation test", "Programming test", "Supplementary notes"]) {
+    assert.ok(legacy.includes(role), `legacy role ${role} missing`);
+  }
+});
+
+test("document source priority orders exam pointers first and legacy roles last", () => {
+  const run = load({}, true);
+  const order = JSON.parse(run(
+    "JSON.stringify(roles.filter(r=>roleRank(r)<9).sort((a,b)=>roleRank(a)-roleRank(b)))"
+  ));
+  assert.deepEqual(order.slice(0, 3), ["Exam pointers", "Study guide", "Textbook"]);
+  assert.deepEqual(order.slice(-2), ["Supplementary material", "Supplementary notes"]);
+  assert.equal(run("roleRank('Calculation test')"), 7);
+  assert.equal(run("roleRank('Programming test')"), 7);
+  assert.equal(run("roleRank('Supplementary notes')"), 8);
+  assert.equal(run("roleRank('Unknown role')"), 9);
+});

@@ -1,8 +1,42 @@
 "use strict";
 const catalogKey = "folio.library.v2";
-const roles = ["Study guide", "Exam pointers", "Question bank", "Calculation test", "Programming test",
-  "Marking memorandum", "Supplementary notes"
+const ROLE = Object.freeze({
+  STUDY_GUIDE: "Study guide",
+  TEXTBOOK: "Textbook",
+  LECTURE_NOTES: "Lecture notes",
+  EXAM_POINTERS: "Exam pointers",
+  QUESTION_BANK: "Question bank",
+  PREVIOUS_EXAM: "Previous examination",
+  PRACTICE_TEST: "Practice test",
+  MARKING_MEMO: "Marking memorandum",
+  SUPPLEMENTARY: "Supplementary material"
+});
+// Universal roles first. Legacy SDS600 roles stay selectable so no existing
+// document, stored role value or historical assessment is invalidated.
+const roles = [
+  ROLE.STUDY_GUIDE, ROLE.TEXTBOOK, ROLE.LECTURE_NOTES,
+  ROLE.EXAM_POINTERS, ROLE.QUESTION_BANK, ROLE.PREVIOUS_EXAM,
+  ROLE.PRACTICE_TEST, ROLE.MARKING_MEMO, ROLE.SUPPLEMENTARY,
+  "Calculation test", "Programming test", "Supplementary notes"
 ];
+const rolePriority = Object.freeze({
+  [ROLE.EXAM_POINTERS]: 0,
+  [ROLE.STUDY_GUIDE]: 1,
+  [ROLE.TEXTBOOK]: 2,
+  [ROLE.LECTURE_NOTES]: 3,
+  [ROLE.PREVIOUS_EXAM]: 4,
+  [ROLE.QUESTION_BANK]: 5,
+  [ROLE.MARKING_MEMO]: 6,
+  [ROLE.PRACTICE_TEST]: 7,
+  [ROLE.SUPPLEMENTARY]: 8,
+  "Calculation test": 7,
+  "Programming test": 7,
+  "Supplementary notes": 8
+});
+function roleRank(role) {
+  return Object.prototype.hasOwnProperty.call(rolePriority, role)
+    ? rolePriority[role] : 9;
+}
 const accepts =
   ".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.tsv,.json,.py,.cpp,.h,.java,.js,.html,.log,.png,.jpg,.jpeg,.webp,.gif,.bmp";
 let catalog, room = null,
@@ -608,14 +642,19 @@ function report(e) {
 }
 
 function hintsFor(file) {
-  const n = file.toLowerCase();
-  if (/memo|marking/.test(n)) return roles[5];
-  if (/pointer/.test(n)) return roles[1];
-  if (/bank|past.paper/.test(n)) return roles[2];
-  if (/python|programming/.test(n)) return roles[4];
-  if (/calculation/.test(n)) return roles[3];
-  if (/notes/.test(n)) return roles[6];
-  return roles[0];
+  const n = String(file || "").toLowerCase();
+  if (/memo|marking|memorandum/.test(n)) return ROLE.MARKING_MEMO;
+  if (/pointer|exam\s*scope|scope\s*guide/.test(n)) return ROLE.EXAM_POINTERS;
+  if (/textbook/.test(n)) return ROLE.TEXTBOOK;
+  if (/lecture|slides|presentation|class\s*notes/.test(n)) return ROLE.LECTURE_NOTES;
+  if (/past\s*paper|previous\s*exam|exam\s*paper|exam\s*question/.test(n)) return ROLE.PREVIOUS_EXAM;
+  if (/practice\s*test|practice\s*paper|mock\s*paper/.test(n)) return ROLE.PRACTICE_TEST;
+  if (/question\s*bank|past\s*questions|question\s*set/.test(n)) return ROLE.QUESTION_BANK;
+  if (/supplement|additional|extra\s*notes/.test(n)) return ROLE.SUPPLEMENTARY;
+  if (/study\s*guide|revision\s*guide|guide/.test(n)) return ROLE.STUDY_GUIDE;
+  if (/\bnotes\b/.test(n)) return ROLE.LECTURE_NOTES;
+  if (/python|programming|calculation|code|test/.test(n)) return ROLE.PRACTICE_TEST;
+  return ROLE.STUDY_GUIDE;
 }
 // One queued file owns one new ID for the lifetime of its retryable operation.
 function uploadQueue(files,folder) {
