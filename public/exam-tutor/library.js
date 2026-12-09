@@ -1464,12 +1464,14 @@ document.addEventListener("dragover", e => {
 icons.folder = "M3 6h7l2 2h9v12H3z";
 icons.back = "M20 12H4 M10 6l-6 6 6 6";
 
+function memoTarget(f,t) {
+  return t.id!==f.id && t.folder===f.folder && ["Previous examination","Practice test","Question bank","Calculation test","Programming test","Past paper"].includes(t.role);
+}
 function memoSelect(f) {
   if (f.role !== "Marking memorandum") return "";
   return '<label class="caption">Marking guide for <select class="sel" data-memo="' + esc(f.id) +
     '"><option value="">Select a test</option>' +
-    state.files.filter(t => t.id !== f.id && ["Question bank", "Calculation test", "Programming test", "Past paper"]
-      .includes(t.role))
+    state.files.filter(t => memoTarget(f,t))
     .map(t => '<option value="' + esc(t.id) + '" ' + (f.memoFor === t.id ? "selected" : "") + '>' + esc(t.name) +
       '</option>').join("") + '</select></label>';
 }
@@ -1485,6 +1487,11 @@ document.addEventListener("change", e => {
   if (el.dataset.memo) {
     const f = catalog.files.find(x => x.id === el.dataset.memo);
     if (f) {
+      if (f.role!=="Marking memorandum" || (el.value && !catalog.files.some(t=>t.id===el.value && memoTarget(f,t)))) {
+        el.value=f.memoFor||"";
+        report(Error("Choose a compatible paper in the same subject."));
+        return;
+      }
       const hadMemo=Object.hasOwn(f,"memoFor"),prior=f.memoFor;
       f.memoFor = el.value;
       try {

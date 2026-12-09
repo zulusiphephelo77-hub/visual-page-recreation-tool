@@ -2353,3 +2353,25 @@ test("document source priority orders exam pointers first and legacy roles last"
   assert.equal(run("roleRank('Supplementary notes')"), 8);
   assert.equal(run("roleRank('Unknown role')"), 9);
 });
+
+test("sourceBundle sorts reverse-uploaded documents without changing their original order",async()=>{
+ const roles=["Exam pointers","Study guide","Textbook","Lecture notes","Previous examination","Question bank","Marking memorandum","Practice test","Supplementary material"];
+ const run=load({},true);
+ const files=roles.map((role,i)=>({id:String(i),name:"Source "+i,role})).reverse();
+ run("var fixtureFiles="+JSON.stringify(files)+";var readOrder=[];readableSource=async f=>{readOrder.push(f.role);return {digest:f.role+' content'};}");
+ const combined=await run("sourceBundle({files:fixtureFiles,check(){}})");
+ assert.deepEqual(JSON.parse(run("JSON.stringify(readOrder)")),roles);
+ assert.deepEqual(JSON.parse(run("JSON.stringify(fixtureFiles)")),files);
+ assert.ok(combined.startsWith("Exam pointers · Source 0"));
+ assert.ok(combined.endsWith("Supplementary material content"));
+});
+
+test("memo targets accept universal and legacy papers only within the same subject",()=>{
+ const run=load({},true);
+ run("var memo={id:'m',folder:'subject',role:'Marking memorandum'}");
+ for(const role of ["Previous examination","Practice test","Calculation test","Programming test","Question bank","Past paper"]){
+  assert.equal(run("memoTarget(memo,{id:'p',folder:'subject',role:"+JSON.stringify(role)+"})"),true);
+  assert.equal(run("memoTarget(memo,{id:'p',folder:'other',role:"+JSON.stringify(role)+"})"),false);
+ }
+ assert.equal(run("memoTarget(memo,{id:'p',folder:'subject',role:'Textbook'})"),false);
+});
