@@ -2394,3 +2394,11 @@ test("registered deferred document persists processing failure and retries origi
  assert.equal(record.units[0].text,"Recovered original");
  assert.equal(record.id,"source");
 });
+
+test("marking sources exclude unrelated and cross-subject memoranda and ambiguous historical papers",()=>{
+ const run=load({},true);
+ run(`var fixture=[{id:"p",role:"Previous examination",folder:"s"},{id:"q",role:"Practice test",folder:"s"},{id:"m",role:"Marking memorandum",folder:"s",memoFor:"p"},{id:"n",role:"Marking memorandum",folder:"s",memoFor:"q"},{id:"x",role:"Marking memorandum",folder:"other",memoFor:"p"}];`);
+ assert.equal(run('markingSources(fixture,{questions:[{paperId:"p"}]}).map(f=>f.id).join(",")'),"p,q,m");
+ assert.equal(run('markingSources(fixture,{questions:[{source:"paper"}]}).map(f=>f.id).join(",")'),"p,q");
+ assert.equal(run('markingSources(fixture,{questions:[{paperId:"p"},{paperId:"q"}]}).map(f=>f.id).join(",")'),"p,q");
+});

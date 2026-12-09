@@ -724,9 +724,9 @@ async function gradeAttempt(a) {
     const questions=leaves(a.test).filter(p=>pending.has(p.key));
     const answers=Object.fromEntries(questions.map(p=>[p.key,a.answers[p.key]]));
     try {
-      const context=await contextFor(index);
+      const context=await contextFor(index,a.test);
       requireOwner();
-      const res=await ask("mark",{...context,questions,answers,lesson:workspace.lessons[a.k]});
+      const res=await ask("mark",{...context,questions,answers});
       requireOwner();
       const evaluated=validateMarkRows(questions,answers,res.rows);
       const validInsights=validateMarkInsights(res);

@@ -696,10 +696,22 @@ function renderRoadmap() {
   const sourcePanel = sources.length ? panel("Study sources",'<div class="prose">'+table([["Document","Purpose"],...sources])+'</div>') : "";
   return hero("Study roadmap",plan.subject,plan.format)+panel("Lesson assessment progress",progressSummary(progress.lessons,"Lesson")+rows)+panel("Mock exam progress",progressSummary(progress.mocks,"Mock exam")+mocks)+sourcePanel;
 }
-async function contextFor(index=state.current) {
+function markingSources(files,test) {
+  const ids=new Set(test.questions.map(q=>q.paperId||""));
+  const paper=ids.size===1 && !ids.has("") ? files.find(f=>f.id===[...ids][0]) : null;
+  return files.filter(f=>f.role!=="Marking memorandum" ? !f.memoFor :
+    paper && f.memoFor===paper.id && memoTarget(f,paper));
+}
+async function contextFor(index=state.current,markingTest=null) {
   const request=sourceRequest();
   const preferences=state.preferences, revision=resultList().flatMap(r=>r.priorities||[]).slice(-10);
   const p = state.plan;
+  if (markingTest) {
+    const scoped={...request,files:markingSources(request.files,markingTest)};
+    const extracts=await relevantExtracts(index,scoped);
+    request.check();
+    return {subject:p.subject,scope:p.scope,format:p.format,originalExtracts:extracts};
+  }
   const sourceIndex = await Materials.get("index-" + p.id);
   request.check();
   if (!sourceIndex?.digest) throw Error("The source index is missing. Re-add the materials and rebuild the roadmap.");
@@ -776,6 +788,12 @@ function validateGeneratedAssessment(raw) {
 }
 function normalizeTest(raw,id,title) {
   const valid=validateGeneratedAssessment(raw);
+  const papers=state.files.filter(f=>["Previous examination","Practice test","Question bank","Calculation test","Programming test","Past paper"].includes(f.role));
+  valid.questions.forEach((q,i)=>{
+    const original=raw.questions[i];
+    if(q.origin==="Original exam question" && papers.some(f=>f.id===original.paperId))
+      q.paperId=original.paperId;
+  });
   return {id,title,subject:state.plan.subject,training:true,questions:valid.questions};
 }
 // Preparation requests are owned by an exact workspace visit and course object.
@@ -871,7 +889,7 @@ async function ensureTest(r=studyRequest(state.current)) {
     else {
       const context=await contextFor(index);
       requireStudyOwner(r);
-      raw=await ask(mock?"mock":"test",{...context,lesson:mock?"Full course":r.workspace.lessons[k]});
+      raw=await ask(mock?"mock":"test",{...context,papers:r.workspace.files.filter(f=>["Previous examination","Practice test","Question bank","Calculation test","Programming test","Past paper"].includes(f.role)).map(f=>({id:f.id,name:f.name})),lesson:mock?"Full course":r.workspace.lessons[k]});
     }
     requireStudyOwner(r);
     if (!raw || !Array.isArray(raw.questions) || !raw.questions.length)
