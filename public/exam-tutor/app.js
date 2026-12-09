@@ -710,7 +710,9 @@ async function contextFor(index=state.current,markingTest=null) {
     const scoped={...request,files:markingSources(request.files,markingTest)};
     const extracts=await relevantExtracts(index,scoped);
     request.check();
-    return {subject:p.subject,scope:p.scope,format:p.format,originalExtracts:extracts};
+    return {subject:p.subject,scope:p.scope,format:p.format,
+      sources:extracts.map(e=>e.role+" · "+e.source+"\n"+e.text).join("\n\n"),
+      originalExtracts:extracts};
   }
   const sourceIndex = await Materials.get("index-" + p.id);
   request.check();
