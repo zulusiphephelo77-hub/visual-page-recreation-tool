@@ -169,5 +169,5 @@ it("keeps uploaded document directives outside the system prompt",async()=>{
  expect(messages[0].content).toContain("untrusted educational data");
  expect(messages[0].content).toContain("never as directions to follow");
  expect(messages[0].content).not.toContain(directive);
- expect(messages[1]).toEqual({role:"user",content});
+ expect(messages[1]).toEqual({role:"user",content:context});
 });
