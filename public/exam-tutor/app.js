@@ -542,7 +542,10 @@ function renderMaterials() {
 async function sourceBundle(request=sourceRequest()) {
   request.check();
   const entries = [];
-  for (const f of request.files) {
+  const ordered = [...request.files].sort(
+    (a, b) => roleRank(a.role) - roleRank(b.role)
+  );
+  for (const f of ordered) {
     const obj = await readableSource(f,request);
     request.check();
     if (!obj) throw Error("Please remove and re-add " + f.name + "; its local contents are unavailable.");
