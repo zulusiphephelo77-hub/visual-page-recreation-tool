@@ -21,6 +21,7 @@ source-revision: 92b732fbdcd6c4cd2630b5055ac5e1ec12f28c1d
 # Sample
 ## Source of truth
 [Source](${sourceLink})
+[Second source point](${sourceLink})
 ## If you change this
 - **Hits:** source.
 - **Does not hit:** other.
