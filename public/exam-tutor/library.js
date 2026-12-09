@@ -752,7 +752,7 @@ async function recoverImportInsert(item,owner,record,verify,check) {
   item.storedOwner=owner;
   item.insertUnverified=false;
 }
-async function registerUpload(item,owner) {
+async function registerUpload(item,owner,{retainExtractionFailure=false}={}) {
   const {file,meta}=item, id=meta.id;
   item.check?.();
   requireUploadCatalog(owner,meta.folder);
@@ -762,8 +762,16 @@ async function registerUpload(item,owner) {
   if (!accepts.split(",").includes(ext)) throw Error("Unsupported file: "+file.name+
     ". Choose a PDF, modern Office file, text, code or image.");
   if (item.units===null) {
-    item.units=[".pdf",".jpg",".jpeg",".gif",".webp",".png",".bmp"].includes(ext)
-      ? [] : await Materials.read(file,ask,progress);
+    try {
+      item.units=[".pdf",".jpg",".jpeg",".gif",".webp",".png",".bmp"].includes(ext)
+        ? [] : await Materials.read(file,ask,progress);
+    } catch(error) {
+      item.check?.();
+      requireUploadCatalog(owner,meta.folder);
+      if (!retainExtractionFailure) throw error;
+      item.units=[];
+      item.extractionFailed=true;
+    }
   }
   item.check?.();
   requireUploadCatalog(owner,meta.folder);
@@ -780,7 +788,7 @@ async function registerUpload(item,owner) {
     item.storedOwner=owner;
   }
   if (!item.stored)
-    await recoverImportInsert(item,owner,{id,blob:file,units:item.units,status:item.units.length?"Ready":"Uploaded"},verify,check);
+    await recoverImportInsert(item,owner,{id,blob:file,units:item.units,status:item.extractionFailed?"Failed":item.units.length?"Ready":"Uploaded"},verify,check);
   // Navigation after insert pauses registration. Retain the exact stored
   // candidate for explicit retry; never remove it just because a visit ended.
   item.check?.();
@@ -823,12 +831,14 @@ async function resumeUploads(batch=pendingUpload) {
   };
   return run("Saving your documents…",async()=>{
     check();
+    let failedDocuments=0;
     while (batch.queue.length) {
       const item=batch.queue[0];
       item.check=check;
-      try {await registerUpload(item,owner);}
+      try {await registerUpload(item,owner,{retainExtractionFailure:true});}
       finally {delete item.check;}
       // Registration succeeded; never retry a completed document.
+      if(item.extractionFailed) failedDocuments++;
       batch.queue.shift();
       check();
       progress("Saving documents · "+batch.queue.length+" remaining");
@@ -836,7 +846,7 @@ async function resumeUploads(batch=pendingUpload) {
     pendingUpload=null;
     listing="documents";
     filterFolder=batch.folder;
-    toast("Documents added.");
+    toast(failedDocuments ? "Documents saved. "+failedDocuments+" could not be read; open Documents to retry extraction." : "Documents added.");
   },{operationGuard:owns}).finally(()=>{
     if (pendingUpload===batch && !batch.queue.length) pendingUpload=null;
     updateSaved();

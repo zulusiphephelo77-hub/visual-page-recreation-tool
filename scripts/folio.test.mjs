@@ -2402,3 +2402,15 @@ test("marking sources exclude unrelated and cross-subject memoranda and ambiguou
  assert.equal(run('markingSources(fixture,{questions:[{source:"paper"}]}).map(f=>f.id).join(",")'),"p,q");
  assert.equal(run('markingSources(fixture,{questions:[{paperId:"p"},{paperId:"q"}]}).map(f=>f.id).join(",")'),"p,q");
 });
+
+test("normal upload retains failed extraction bytes and identity for reader retry",async()=>{
+ const {run,records,failures}=uploadHarness();
+ failures.read=true;
+ await run("addFiles([files[0]],'subject')");
+ const id=run("catalog.files[1].id");
+ assert.equal(records.get(id).status,"Failed");
+ assert.deepEqual(Array.from(records.get(id).units),[]);
+ assert.equal(records.get(id).blob.name,"one.txt");
+ assert.equal(run("pendingUpload"),null);
+ assert.equal(records.get("existing").blob,"keep me");
+});
