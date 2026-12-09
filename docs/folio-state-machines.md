@@ -469,3 +469,7 @@ Newly registered sources carry status in the existing Materials record: Uploaded
 ### Marking source isolation
 
 New generated original questions may retain a paper ID validated against the current workspace paper list. Frozen assessments retain that field without rewriting older submissions. Marking bypasses the combined course digest and lesson text; only current scoped extracts are supplied. A memorandum is eligible only for a single unambiguous paper ID across the assessment and a compatible same-folder link. Historical or mixed-paper assessments receive no linked memorandum; existing local and previously awarded marks remain protected. This is conservative source isolation, not verification that AI accurately transcribed an original question.
+
+### Eager extraction failure recovery
+
+The normal upload batch opts into retaining failed eager extraction as a registered Failed Materials record with original bytes, empty units and unchanged upload ID. Catalog and insert failures retain the existing queue and rollback rules. The reader's existing guarded extraction retry handles the saved record. The lower-level registration default continues to reject extraction failures for callers requiring atomic eager extraction. A failed document is not reported as readable.
