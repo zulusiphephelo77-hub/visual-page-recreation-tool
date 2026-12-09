@@ -8,6 +8,8 @@ on:
       - "public/folio.svg"
       - "public/favicon.ico"
       - "scripts/folio*.mjs"
+      - "docs/architecture-map/**"
+      - "AGENTS.md"
       - "package.json"
       - "bun.lock"
       - "vite.config.ts"
@@ -28,6 +30,10 @@ jobs:
           node-version: 22
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - name: Verify source-linked architecture map
+        run: |
+          node scripts/folio-map-check.mjs
+          node --test scripts/folio-map-check.test.mjs
       - run: node --test scripts/folio.test.mjs
       - run: bun run test
       - run: bun run build
