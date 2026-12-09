@@ -24,3 +24,7 @@
 - Give every error or terminal state a meaningful exit: scoped retry, export/recovery or explicit discard where appropriate. Never silently discard learner records.
 - Any workflow with more than two modes must have an explicit state machine, named owner, transition guards and failure/recovery tests. Reject stale asynchronous results and errors after ownership changes.
 - Audit read-only first, report evidence and proposed diff before edits, keep changes scoped, and never weaken existing regression tests. No new dependency, paid service or storage key without explicit approval.
+
+## Architecture orientation
+
+- For a small, source-linked guide to owners, workflows and first-order change impact, start at [docs/architecture-map/AGENTS.md](docs/architecture-map/AGENTS.md). The map is navigation, not a replacement for live code, lifecycle contracts or tests.
