@@ -465,3 +465,7 @@ Release candidate, not unconditional production sign-off. Stop speculative devel
 ### Deferred document extraction status
 
 Newly registered sources carry status in the existing Materials record: Uploaded for deferred PDF/image extraction, Ready for already extracted sources. The source request owns guarded transitions Uploaded/Failed/Processing → Processing → Ready or Failed. A failed extraction retains original bytes and no fabricated units; reader retry uses the same ID and blob. Interrupted Processing can be retried. Legacy records retain their original extraction path and derive display status from saved units. Eager Office/text extraction still uses the existing recoverable upload queue before registration; persistent failed eager uploads remain a separate gap.
+
+### Marking source isolation
+
+New generated original questions may retain a paper ID validated against the current workspace paper list. Frozen assessments retain that field without rewriting older submissions. Marking bypasses the combined course digest and lesson text; only current scoped extracts are supplied. A memorandum is eligible only for a single unambiguous paper ID across the assessment and a compatible same-folder link. Historical or mixed-paper assessments receive no linked memorandum; existing local and previously awarded marks remain protected. This is conservative source isolation, not verification that AI accurately transcribed an original question.
