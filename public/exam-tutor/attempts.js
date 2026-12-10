@@ -1172,6 +1172,9 @@ function schemaPack(x) {
       if (section.explorer && (!Array.isArray(section.explorer.steps) || !section.explorer.steps.length || section
           .explorer.steps.some(step => typeof step?.label !== "string" || typeof step.detail !== "string")))
       throw Error("Invalid interactive example.");
+      if (section.kind !== undefined || section.definition !== undefined || section.output !== undefined ||
+          section.expandables !== undefined || section.visual !== undefined)
+        validateTeachingResponse({sections:[section]});
     }
     validSet(l.questions,x.training===true);
   }

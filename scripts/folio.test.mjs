@@ -2624,3 +2624,63 @@ test("Phase 3 lesson progression distinguishes all six states, skipping, retakes
  run("state.skipped.push('lesson-6')");
  assert.equal(run("recommendedLesson(state,history)"),7);
 });
+
+test("Phase 4 safe expression evaluator supports arithmetic without executing code",()=>{
+ const run=load();
+ assert.equal(run("evalSafeExpr('2 + 3 * 4',{})"),14);
+ assert.equal(run("evalSafeExpr('(x - mu) / (s / sqrt(n))',{x:105,mu:100,s:10,n:25})"),2.5);
+ assert.equal(run("evalSafeExpr('1 - (1 - a) ^ k',{a:0.9,k:2})"),0.99);
+ assert.equal(run("evalSafeExpr('min(a, max(b, 5))',{a:12,b:3})"),5);
+ assert.equal(run("evalSafeExpr('10 / x',{x:0})"),null);
+ for(const unsafe of ["alert(1)","process.exit()","constructor","toString","__proto__","unknown + 1","sqrt(1,2)","pow(2)","window.location"])
+  assert.equal(run("evalSafeExpr("+JSON.stringify(unsafe)+",{x:2})"),null);
+});
+
+test("Phase 4 teaching validation and safe structured renderer cover all 15 components and escape HTML",()=>{
+ const run=load();
+ const xss="<script>alert(1)</script><img src=x onerror=alert(1)>";
+ const payload={sections:[
+  {title:"Explain "+xss,text:"Plain "+xss,kind:"explanation",
+   definition:{term:"Term "+xss,meaning:"Meaning "+xss},
+   math:"s = √(Σ(xᵢ − x̄)² / (n − 1))",
+   table:[["Col",xss],["Val",42]],
+   code:"print('hi')",output:"hi "+xss,
+   explorer:{title:"Trace "+xss,steps:[{label:"Step 1 "+xss,detail:"Detail "+xss,state:"a=[1,2] "+xss},{label:"Step 2",detail:"Done",state:"a=[2,1]"}]},
+   expandables:[{title:"More "+xss,body:"Deep "+xss}],
+   visual:{type:"chart",title:"CI "+xss,kind:"interval",xLabel:"Score",yLabel:"Group",caption:"Cap "+xss,points:[{label:"A "+xss,value:10,low:8,high:12}]}},
+  {title:"Scatter",text:"Points",visual:{type:"chart",title:"Scatter",kind:"scatter",points:[{label:"P1",x:1,value:2},{label:"P2",x:3,value:6}]}},
+  {title:"Dist",text:"Curve",visual:{type:"chart",title:"Normal",kind:"distribution",points:[{label:"-1",value:0.24},{label:"0",value:0.4},{label:"1",value:0.24}]}},
+  {title:"Bar",text:"ANOVA",visual:{type:"chart",title:"Means",kind:"bar",points:[{label:"G1",value:5},{label:"G2",value:8}]}},
+  {title:"Stack",text:"LIFO",visual:{type:"diagram",title:"Stack "+xss,layout:"stack",nodes:[{id:"a",label:"7 "+xss,detail:"top"}],edges:[]}},
+  {title:"Cloud",text:"VPC",visual:{type:"diagram",title:"VPC",layout:"architecture",nodes:[{id:"alb",label:"ALB",group:"Public"},{id:"app",label:"EC2",group:"Private"}],edges:[{from:"alb",to:"app",label:"HTTPS"}]}},
+  {title:"Flow",text:"Logic",visual:{type:"flowchart",title:"Policy",nodes:[{id:"s",label:"Request",shape:"start"},{id:"d",label:"Allowed?",shape:"decision"},{id:"e",label:"Grant",shape:"end"}],edges:[{from:"s",to:"d"},{from:"d",to:"e",label:"Yes"}]}},
+  {title:"Time",text:"History",visual:{type:"timeline",title:"Deploy",events:[{marker:"Step 1 "+xss,title:"Build",detail:"Compile "+xss}]}},
+  {title:"Tree",text:"BST",visual:{type:"tree",title:"BST",root:{label:"8",children:[{label:"3",edge:"L"},{label:"10",edge:"R"}]}}},
+  {title:"Matrix",text:"Ledger",visual:{type:"matrix",title:"T-Account",rowLabels:["Cash"],colLabels:["Dr","Cr"],rows:[[500,0]]}},
+  {title:"Slider",text:"Live",visual:{type:"slider",title:"Break-even",controls:[{id:"f",label:"Fixed",min:100,max:1000,step:50,value:500,unit:"R"},{id:"m",label:"Margin",min:5,max:50,step:5,value:25,unit:"R"}],outputs:[{label:"Units",expr:"f / m",decimals:1}]}}
+ ]};
+ run("var valid=validateTeachingResponse("+JSON.stringify(payload)+")");
+ assert.equal(run("valid.sections.length"),11);
+ const html=run("sections({sections:valid.sections})");
+ assert.ok(!html.includes("<script>"));
+ assert.ok(!html.includes("<img"));
+ assert.ok(html.includes("&lt;script&gt;"));
+ assert.ok(html.includes("&lt;img"));
+ for(const marker of ['class="edu-def"','role="math"','class="edu-output"','data-visual="chart"','data-visual="diagram"','data-visual="flowchart"','data-visual="timeline"','data-visual="tree"','data-visual="matrix"','data-visual="slider"','class="sim edu-explorer"','class="edu-more"','class="edu-state"'])
+  assert.ok(html.includes(marker),"Missing rendered educational component: "+marker);
+ for(const bad of [
+  {title:"X",text:"Y",kind:"bad_kind"},
+  {title:"X",text:"Y",definition:{term:" ",meaning:"ok"}},
+  {title:"X",text:"Y",output:123},
+  {title:"X",text:"Y",expandables:[]},
+  {title:"X",text:"Y",visual:{type:"chart",title:"C",kind:"interval",points:[{label:"A",value:5,low:7,high:3}]}},
+  {title:"X",text:"Y",visual:{type:"diagram",title:"D",nodes:[{id:"a",label:"A"}],edges:[{from:"a",to:"ghost"}]}},
+  {title:"X",text:"Y",visual:{type:"matrix",title:"M",rows:[[1,2]],colLabels:["OnlyOne"]}},
+  {title:"X",text:"Y",visual:{type:"slider",title:"S",controls:[{id:"a",label:"A",min:10,max:5,step:1,value:7}],outputs:[{label:"O",expr:"a"}]}},
+  {title:"X",text:"Y",visual:{type:"slider",title:"S",controls:[{id:"a",label:"A",min:1,max:10,step:1,value:5}],outputs:[{label:"O",expr:"eval(a)"}]}}
+ ]) assert.throws(()=>run("validateTeachingResponse({sections:["+JSON.stringify(bad)+"]})"),/invalid/);
+ // Offline pack schemaPack also rejects malformed visuals while accepting valid visuals.
+ const mockPaper=[{title:"Mock",questions:[{id:"m1",type:"single",prompt:"M",options:["A","B"],correct:"A",marks:1}]}];
+ assert.throws(()=>run("schemaPack({schema:'folio-pack-v1',subject:'S',lessons:[{id:'l1',title:'L',sections:[{title:'T',text:'X',visual:{type:'slider',title:'Bad',controls:[{id:'x',label:'X',min:0,max:10,step:1,value:5}],outputs:[{label:'O',expr:'alert(1)'}]}}],questions:[{id:'q1',type:'single',prompt:'P',options:['A','B'],correct:'A',marks:1}]}],mocks:"+JSON.stringify(mockPaper)+"})"),/invalid/);
+ assert.equal(run("schemaPack({schema:'folio-pack-v1',subject:'S',lessons:[{id:'l1',title:'L',sections:[{title:'T',text:'X',visual:{type:'timeline',title:'Steps',events:[{marker:'1',title:'Start',detail:'Go'}]}}],questions:[{id:'q1',type:'single',prompt:'P',options:['A','B'],correct:'A',marks:1}]}],mocks:"+JSON.stringify(mockPaper)+"}).subject"),"S");
+});

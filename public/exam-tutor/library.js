@@ -1251,6 +1251,7 @@ function render() {
   updateProgress();
   updateSim();
   updateOutlier();
+  updateSliders();
   updateSaved();
   paintReader();
   if (tab === "documents") paintDocumentStatuses();

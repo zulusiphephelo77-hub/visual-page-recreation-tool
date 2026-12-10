@@ -195,3 +195,46 @@ it("validates and projects roadmap prerequisites and supplementary flags at the 
   expect(await call()).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
  }
 });
+
+it("validates and projects Phase 4 structured teaching visuals while rejecting unsafe payloads",async()=>{
+ const call=()=>handler()({data:{task:"lesson",context:"{}"},context:{userId:"allowed-user"}});
+ const respond=(payload:unknown)=>gateway.mockResolvedValueOnce({
+  ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify(payload)}}]})
+ });
+ respond({sections:[
+  {title:"What is a CI?",text:"Plain explanation",kind:"explanation",definition:{term:"Confidence Interval",meaning:"Range of plausible parameter values."},
+   visual:{type:"chart",title:"95% CI",kind:"interval",xLabel:"Mean",points:[{label:"Group A",value:10,low:8,high:12}]},
+   expandables:[{title:"Why 95%?",body:"Long-run coverage rate."}],html:"<script>alert(1)</script>",simulation:"outlier"},
+  {title:"Slider demo",text:"Adjust n.",kind:"visual",
+   visual:{type:"slider",title:"Standard Error",controls:[{id:"s",label:"SD",min:1,max:20,step:1,value:10},{id:"n",label:"Sample n",min:4,max:100,step:1,value:25}],outputs:[{label:"SE",expr:"s / sqrt(n)",decimals:2}]}},
+  {title:"Code",text:"Trace stack.",kind:"programming",code:"stack = [1]\nprint(stack.pop())",output:"1",
+   explorer:{title:"Trace",steps:[{label:"Pop",detail:"Removes top",state:"stack=[]"}]},
+   visual:{type:"diagram",title:"Stack",layout:"stack",nodes:[{id:"top",label:"1"}],edges:[]}},
+  {title:"Flow & Tree",text:"Decision flow.",visual:{type:"flowchart",title:"IAM Check",nodes:[{id:"s",label:"Start",shape:"start"},{id:"d",label:"Allow?",shape:"decision"}],edges:[{from:"s",to:"d",label:"eval"}]}},
+  {title:"Tree",text:"BST.",visual:{type:"tree",title:"BST",root:{label:"8",children:[{label:"3",edge:"L"},{label:"10",edge:"R"}]}}},
+  {title:"Timeline",text:"Deploy.",visual:{type:"timeline",title:"CI/CD",events:[{marker:"T1",title:"Build",detail:"Compile"}]}},
+  {title:"Matrix",text:"Ledger.",visual:{type:"matrix",title:"Entries",rowLabels:["Cash"],colLabels:["Dr","Cr"],rows:[[100,0]]}}
+ ]});
+ const ok=await call();
+ expect(ok.ok).toBe(true);
+ const parsed=JSON.parse(ok.content);
+ expect(parsed.sections).toHaveLength(7);
+ expect(parsed.sections[0].html).toBeUndefined();
+ expect(parsed.sections[0].simulation).toBeUndefined();
+ expect(parsed.sections[0].definition).toEqual({term:"Confidence Interval",meaning:"Range of plausible parameter values."});
+ expect(parsed.sections[1].visual.type).toBe("slider");
+ expect(parsed.sections[2].output).toBe("1");
+ const badVisuals=[
+  {sections:[{title:"Bad",text:"x",kind:"unknown_stage"}]},
+  {sections:[{title:"Bad",text:"x",visual:{type:"chart",title:"CI",kind:"interval",points:[{label:"A",value:10,low:12,high:8}]}}]},
+  {sections:[{title:"Bad",text:"x",visual:{type:"diagram",title:"Arch",nodes:[{id:"a",label:"A"}],edges:[{from:"a",to:"missing"}]}}]},
+  {sections:[{title:"Bad",text:"x",visual:{type:"matrix",title:"M",rowLabels:["R1","R2"],rows:[[1,2]]}}]},
+  {sections:[{title:"Bad",text:"x",visual:{type:"slider",title:"XSS",controls:[{id:"x",label:"X",min:0,max:10,step:1,value:5}],outputs:[{label:"Out",expr:"alert(x)"}]}}]},
+  {sections:[{title:"Bad",text:"x",visual:{type:"slider",title:"Proto",controls:[{id:"x",label:"X",min:0,max:10,step:1,value:5}],outputs:[{label:"Out",expr:"constructor"}]}}]},
+  {sections:[{title:"Bad",text:"x",visual:{type:"tree",title:"Deep",root:{label:"1",children:[{label:"2",children:[{label:"3",children:[{label:"4",children:[{label:"5",children:[{label:"6",children:[{label:"7"}]}]}]}]}]}]}}}]}
+ ];
+ for(const payload of badVisuals){
+  respond(payload);
+  expect(await call()).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
+ }
+});

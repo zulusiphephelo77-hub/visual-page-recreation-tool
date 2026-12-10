@@ -18,7 +18,7 @@ export function validateMap(root) {
   if (!files.some(file => basename(file) === "AGENTS.md")) errors.push("Missing architecture-map/AGENTS.md");
   let cards = 0, anchors = 0;
   for (const file of files) {
-    const content = readFileSync(file, "utf8");
+    const content = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
     const name = relative(root, file).split(sep).join("/");
     const local = relative(map, file).split(sep).join("/");
     if (/^(objects|processes)\/[^/]+\.md$/.test(local) && basename(file) !== "CONTEXT.md") {

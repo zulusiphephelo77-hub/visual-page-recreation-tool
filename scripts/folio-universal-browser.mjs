@@ -667,6 +667,143 @@ try{
   results.push({name:"Phase 3 automatic course generation, roadmap adjustment, six lesson states, skip and continuation",status:"passed"});
   console.log("PASS Phase 3 automatic course generation and lesson progression");
  }
+ {
+  // Phase 4 acceptance: generate structured lessons across three substantially
+  // different subjects (Statistics, Programming, Cloud Computing) using the
+  // reusable safe renderer, interactive sliders/explorers/expandables and Start
+  // Lesson Assessment without subject-specific hardcoding or HTML/JS execution.
+  const phase4Subjects=[
+   {
+    name:"Statistics Phase 4",
+    file:"stats-ci-anova.md",
+    guide:"# Confidence Intervals and ANOVA\nMargin of error shrinks with sqrt(n). One-way ANOVA compares between-group and within-group variance.",
+    lessonTitle:"Confidence Intervals & One-Way ANOVA",
+    sections:[
+     {kind:"explanation",title:"Why confidence intervals matter",text:"A confidence interval gives a plausible range for a population mean from a sample."},
+     {kind:"definition",title:"Exam-ready definition",text:"Memorise the exact parameter-focused wording.",definition:{term:"95% Confidence Interval",meaning:"An interval procedure that captures the true population mean in 95% of repeated random samples."}},
+     {kind:"application",title:"Practical application",text:"Used in quality control and clinical trials to quantify estimation uncertainty."},
+     {kind:"formulas",title:"Core formula",text:"Multiply the critical value by the standard error.",math:"x̄ ± z · (s / √n)"},
+     {kind:"symbols",title:"Formula symbols",text:"Each symbol has a specific role.",table:[["Symbol","Meaning"],["x̄","Sample mean"],["z","Critical z-score"],["s","Sample standard deviation"],["n","Sample size"]]},
+     {kind:"simple_example",title:"Simple example",text:"With x̄ = 50, s = 10, n = 25, standard error is 10 / 5 = 2."},
+     {kind:"worked_example",title:"Step-by-step worked example",text:"Follow every step carefully.",explorer:{title:"Compute a 95% CI",steps:[{label:"Standard error",detail:"SE = s / √n = 10 / √25 = 2.0",state:"SE = 2.0"},{label:"Margin of error",detail:"ME = 1.96 × 2.0 = 3.92",state:"ME = 3.92"},{label:"Interval bounds",detail:"50 ± 3.92 gives [46.08, 53.92]",state:"[46.08, 53.92]"}]}},
+     {kind:"exam_example",title:"Exam-style ANOVA comparison",text:"Compare three group intervals before computing F.",visual:{type:"chart",title:"95% Group Mean Intervals",kind:"interval",xLabel:"Score",points:[{label:"Group A",value:72,low:68,high:76},{label:"Group B",value:81,low:77,high:85},{label:"Group C",value:75,low:71,high:79}]}},
+     {kind:"visual",title:"Interactive margin of error",text:"Increase sample size n to observe the standard error shrink.",visual:{type:"slider",title:"Confidence Interval Width",controls:[{id:"s",label:"Std dev s",min:2,max:20,step:2,value:10},{id:"n",label:"Sample size n",min:4,max:100,step:1,value:25}],outputs:[{label:"Standard error",expr:"s / sqrt(n)",decimals:2},{label:"95% margin of error",expr:"1.96 * s / sqrt(n)",decimals:2}]}},
+     {kind:"mistakes",title:"Common mistakes",text:"Do not say there is a 95% probability the fixed population mean moved into the interval."},
+     {kind:"memory",title:"Memory technique",text:"Bigger n shrinks SE by square root of n: quadruple n to halve the error."},
+     {kind:"summary",title:"Revision summary",text:"Report point estimate, margin of error, bounds and context.",expandables:[{title:"What if population σ is unknown?",body:"Use the t-distribution with df = n − 1 instead of z."}]}
+    ],
+    expectVisuals:["chart","slider"],
+    sliderCheck:{varName:"n",newVal:"100",expectedOut:"1.00"}
+   },
+   {
+    name:"Programming Phase 4",
+    file:"dsa-trees-stacks.md",
+    guide:"# Stacks and Binary Search Trees\nA stack is LIFO. A BST places smaller keys in the left subtree and larger keys in the right subtree.",
+    lessonTitle:"Stacks & Binary Search Trees",
+    sections:[
+     {kind:"explanation",title:"How stacks and BSTs organise data",text:"Stacks control call frames; binary search trees enable ordered logarithmic lookup. Safe literal: <img src=x onerror=window.__p4xss=1>"},
+     {kind:"definition",title:"Binary Search Tree",text:"Ordering invariant holds at every node.",definition:{term:"BST Invariant",meaning:"Every key in the left subtree is strictly less than the node key; every key in the right subtree is strictly greater."}},
+     {kind:"visual",title:"Stack frame layout",text:"Push and pop operate on TOP.",visual:{type:"diagram",title:"Call Stack",layout:"stack",nodes:[{id:"f3",label:"search(3)",detail:"active frame"},{id:"f2",label:"search(8)",detail:"caller"},{id:"f1",label:"main()",detail:"entry"}]}},
+     {kind:"worked_example",title:"Binary tree structure",text:"Trace left/right branches from root 8.",visual:{type:"tree",title:"Binary Search Tree",root:{label:"8",children:[{label:"3",edge:"L",children:[{label:"1",edge:"L"},{label:"6",edge:"R"}]},{label:"10",edge:"R",children:[{label:"14",edge:"R"}]}]}}},
+     {kind:"programming",title:"Python search implementation",text:"Iterative BST search avoids recursion stack overhead.",code:"def contains(node, target):\n  while node:\n    if target == node.val: return True\n    node = node.left if target < node.val else node.right\n  return False",output:"True",explorer:{title:"Trace contains(root, 6)",steps:[{label:"Start at root",detail:"6 < 8 so move left.",state:"node = 8 -> left"},{label:"Visit 3",detail:"6 > 3 so move right.",state:"node = 3 -> right"},{label:"Found 6",detail:"6 == 6 returns True.",state:"return True"}]}},
+     {kind:"mistakes",title:"Common mistakes",text:"Checking only immediate children does not guarantee global BST validity."},
+     {kind:"summary",title:"Revision summary",text:"Balanced BST lookup is O(log n); skewed BST degrades to O(n).",expandables:[{title:"Why use iterative search?",body:"It uses O(1) auxiliary space instead of O(h) call-stack frames."}]}
+    ],
+    expectVisuals:["diagram","tree"],
+    explorerNext:"node = 3 -> right"
+   },
+   {
+    name:"Cloud Computing Phase 4",
+    file:"cloud-vpc-iam.md",
+    guide:"# VPC Architecture, IAM and Multi-AZ Availability\nRequests enter an ALB in a public subnet and route to private subnets. Explicit IAM Deny overrides Allow.",
+    lessonTitle:"VPC Routing, IAM Evaluation & Availability",
+    sections:[
+     {kind:"explanation",title:"Layered cloud isolation",text:"Separate public ingress from private compute tiers and enforce least-privilege IAM policies."},
+     {kind:"definition",title:"Explicit Deny Rule",text:"Default deny applies unless explicitly allowed.",definition:{term:"IAM Policy Evaluation",meaning:"An explicit Deny always overrides any Allow across identity, resource and SCP policies."}},
+     {kind:"visual",title:"Multi-tier VPC architecture",text:"Traffic flows through the load balancer to private instances.",visual:{type:"diagram",title:"AWS VPC Service Flow",layout:"architecture",nodes:[{id:"alb",label:"Application LB",group:"Public Subnet",detail:"TLS 443"},{id:"app",label:"App Service",group:"Private Subnet",detail:"Port 8080"},{id:"db",label:"RDS Primary",group:"Data Subnet",detail:"Encrypted"}],edges:[{from:"alb",to:"app",label:"HTTPS forward"},{from:"app",to:"db",label:"SQL via SG"}]}},
+     {kind:"worked_example",title:"IAM decision flow",text:"Evaluate explicit denies before allows.",visual:{type:"flowchart",title:"IAM Evaluation Flowchart",nodes:[{id:"s",label:"Incoming API call",shape:"start"},{id:"d1",label:"Explicit Deny?",shape:"decision"},{id:"d2",label:"Explicit Allow?",shape:"decision"},{id:"ok",label:"Allow request",shape:"end"},{id:"no",label:"Deny request",shape:"end"}],edges:[{from:"s",to:"d1"},{from:"d1",to:"no",label:"Yes"},{from:"d1",to:"d2",label:"No"},{from:"d2",to:"ok",label:"Yes"},{from:"d2",to:"no",label:"No"}]}},
+     {kind:"application",title:"Role permission matrix",text:"Compare actions across service roles.",visual:{type:"matrix",title:"IAM Role × Action Matrix",rowLabels:["ReadOnly","Deployer"],colLabels:["s3:Get","s3:Put","iam:*"],rows:[["Allow","Deny","Deny"],["Allow","Allow","Deny"]]}},
+     {kind:"exam_example",title:"Release lifecycle timeline",text:"Trace blue/green deployment stages.",visual:{type:"timeline",title:"Deployment Pipeline",events:[{marker:"Phase 1",title:"Build & Scan",detail:"Package immutable image and verify SBOM."},{marker:"Phase 2",title:"Canary Shift",detail:"Route 10% traffic and inspect error alarms."},{marker:"Phase 3",title:"Full Cutover",detail:"Promote green fleet and retain rollback target."}]}},
+     {kind:"visual",title:"Multi-AZ availability calculator",text:"Combine independent AZ availability.",visual:{type:"slider",title:"Composite Availability",controls:[{id:"a",label:"Single-AZ availability",min:0.9,max:0.99,step:0.01,value:0.95},{id:"k",label:"Availability zones",min:1,max:4,step:1,value:2}],outputs:[{label:"Combined uptime %",expr:"(1 - (1 - a) ^ k) * 100",unit:"%",decimals:2}]}},
+     {kind:"summary",title:"Revision summary",text:"Keep databases private, enforce explicit denies, and replicate across AZs."}
+    ],
+    expectVisuals:["diagram","flowchart","matrix","timeline","slider"],
+    sliderCheck:{varName:"k",newVal:"3",expectedOut:"99.99 %"},
+    forbidChart:true
+   }
+  ];
+  for(const subj of phase4Subjects){
+   await page.evaluate(s=>{
+    window.__p4xss=undefined;
+    window.p4Calls=[];
+    window.requestFolioTutor=async({data})=>{
+     const ctx=JSON.parse(data.context);
+     window.p4Calls.push({task:data.task,context:ctx});
+     if(data.task==="roadmap")return {ok:true,content:JSON.stringify({subject:s.name,format:"Phase 4 structured course",lessons:[{title:s.lessonTitle,chapter:"Unit 1",difficulty:"Intermediate",topics:[s.lessonTitle],refs:[s.file]}]})};
+     if(data.task==="lesson")return {ok:true,content:JSON.stringify({sections:s.sections})};
+     if(data.task==="test")return {ok:true,content:JSON.stringify({title:s.lessonTitle+" assessment",questions:[{type:"single",prompt:"Check understanding of "+s.lessonTitle,options:["Correct option","Distractor 1","Distractor 2","Distractor 3"],correct:"Correct option",marks:2,model:"Verified explanation."}]})};
+     return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected Phase 4 task: "+data.task};
+    };
+   },subj);
+   await click('[data-library="newfolder"]');
+   await visible("#folder-name");
+   await page.locator("#folder-name").fill(subj.name);
+   await click("#folder-form button");
+   await page.getByRole("heading",{name:subj.name,exact:true}).first().waitFor();
+   await tab("documents");
+   await page.locator("#folder-upload").setInputFiles({name:subj.file,mimeType:"text/markdown",buffer:Buffer.from(subj.guide)});
+   await page.waitForFunction(()=>state.files.length===1&&!busy);
+   await tab("roadmap");
+   await click('[data-action="plan"]');
+   await visible('[data-action="openlesson"]');
+   await idle();
+   await click('[data-action="openlesson"][data-i="0"]');
+   await visible('[data-action="starttest"]');
+   await idle();
+   assert.equal(await page.evaluate(()=>window.__p4xss),undefined,"AI text must never execute HTML/JS");
+   for(const vType of subj.expectVisuals)
+    assert.ok(await page.locator('[data-visual="'+vType+'"]').count()>=1,subj.name+" missing visual: "+vType);
+   if(subj.forbidChart)
+    assert.equal(await page.locator('[data-visual="chart"]').count(),0,"Non-statistical subject should not force statistical charts");
+   assert.ok(await page.locator(".edu-def").count()>=1,subj.name+" missing definition component");
+   if(subj.sliderCheck){
+    const slider=page.locator('input[data-slider][data-var="'+subj.sliderCheck.varName+'"]').first();
+    await slider.fill(subj.sliderCheck.newVal);
+    await slider.dispatchEvent("input");
+    assert.ok((await page.locator(".edu-outputs").first().innerText()).includes(subj.sliderCheck.expectedOut),subj.name+" slider output did not update");
+   }
+   if(subj.explorerNext){
+    await page.locator('.edu-explorer [data-action="step"][data-d="1"]').first().click();
+    assert.ok((await page.locator(".edu-state").first().innerText()).includes(subj.explorerNext));
+    await page.locator(".edu-more summary").first().click();
+    assert.equal(await page.locator(".edu-more").first().evaluate(el=>el.open),true);
+   }
+   // Mobile 360px layout check on structured educational lesson.
+   await page.setViewportSize({width:360,height:800});
+   assert.ok(await noOverflow(),subj.name+" structured lesson overflows at 360px");
+   await page.screenshot({path:resolve(report,"phase4-"+subj.file.replace(/[^a-z0-9]/gi,"-")+"-360.png"),fullPage:true});
+   await page.setViewportSize({width:1280,height:900});
+   // Start Lesson Assessment must work without auto-submitting or showing solutions.
+   assert.equal(await page.locator('[data-action="starttest"]').innerText(),"Start Lesson Assessment");
+   await click('[data-action="starttest"]');
+   await visible(".testhead");
+   await idle();
+   assert.equal(await page.evaluate(()=>Object.keys(state.results).length),0);
+   assert.ok(!(await page.locator("#main").innerText()).includes("Verified explanation."));
+   // Reload preserves the saved structured lesson cleanly without regenerating.
+   await tab("roadmap");
+   await page.reload();
+   await visible('[data-action="openlesson"]');
+   await page.waitForFunction(()=>historyStatus==="ready"&&!busy);
+   await click('[data-action="openlesson"][data-i="0"]');
+   await visible('[data-action="starttest"]');
+   for(const vType of subj.expectVisuals)
+    assert.ok(await page.locator('[data-visual="'+vType+'"]').count()>=1,subj.name+" visual lost after reload: "+vType);
+   await home();
+  }
+  results.push({name:"Phase 4 universal AI teaching engine and adaptive structured renderer across Statistics, Programming and Cloud Computing",status:"passed"});
+  console.log("PASS Phase 4 universal AI teaching engine across three subjects");
+ }
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);

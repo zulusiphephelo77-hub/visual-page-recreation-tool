@@ -305,6 +305,145 @@ function validateRoadmap(raw) {
   // AI may describe content, not set workspace flags, identities or stored results.
   return {subject:raw.subject,format:raw.format||"",lessons};
 }
+const sectionKindLabels=Object.freeze({
+  explanation:"Beginner explanation",definition:"Exam-ready definition",application:"Practical application",
+  formulas:"Rules & formulas",symbols:"Formula symbols",simple_example:"Simple example",
+  worked_example:"Worked example",exam_example:"Exam-style example",visual:"Visual demonstration",
+  programming:"Programming implementation",mistakes:"Common mistakes",memory:"Memory technique",summary:"Revision summary"
+});
+const safeMathFns={
+  sqrt:[1,Math.sqrt],abs:[1,Math.abs],round:[1,Math.round],exp:[1,Math.exp],ln:[1,Math.log],
+  log10:[1,Math.log10],floor:[1,Math.floor],ceil:[1,Math.ceil],pow:[2,Math.pow],min:[-2,Math.min],max:[-2,Math.max]
+};
+function evalSafeExpr(expr,vars){
+  if(typeof expr!=="string"||!expr.trim()||expr.length>160)return null;
+  const tok=expr.match(/\d+(?:\.\d+)?|[a-zA-Z][a-zA-Z0-9_]*|[+\-*/^(),]|\S/g);
+  if(!tok||tok.length>80)return null;
+  let i=0;const peek=()=>tok[i];
+  const pE=()=>{let v=pT();while(peek()==="+"||peek()==="-"){const op=tok[i++],r=pT();v=op==="+"?v+r:v-r;}return v;};
+  const pT=()=>{let v=pP();while(peek()==="*"||peek()==="/"){const op=tok[i++],r=pP();v=op==="*"?v*r:v/r;}return v;};
+  const pP=()=>{let v=pU();if(peek()==="^"){i++;v=Math.pow(v,pP());}return v;};
+  const pU=()=>peek()==="-"?(i++,-pU()):peek()==="+"?(i++,pU()):pA();
+  const pA=()=>{
+    const t=tok[i++];if(t===undefined)throw 0;
+    if(t==="("){const v=pE();if(tok[i++]!==")")throw 0;return v;}
+    if(/^\d/.test(t))return Number(t);
+    if(/^[a-zA-Z]/.test(t)){
+      if(peek()==="("&&Object.hasOwn(safeMathFns,t)){
+        const [arity,fn]=safeMathFns[t];i++;const args=[pE()];
+        while(peek()===","){i++;args.push(pE());}
+        if(tok[i++]!==")"||(arity>0?args.length!==arity:args.length<-arity))throw 0;
+        return fn(...args);
+      }
+      if(Object.hasOwn(vars,t))return vars[t];
+    }
+    throw 0;
+  };
+  try{const v=pE();return i===tok.length&&Number.isFinite(v)?v:null;}catch{return null;}
+}
+function validateTreeNode(n,st,depth){
+  if(!responseRecord(n)||!responseText(n.label)||depth>6||++st.n>31||
+     (n.edge!==undefined&&typeof n.edge!=="string")||(n.detail!==undefined&&typeof n.detail!=="string"))
+    invalidTutorResponse("tree visual");
+  const out={label:n.label};
+  if(n.edge!==undefined)out.edge=n.edge;
+  if(n.detail!==undefined)out.detail=n.detail;
+  if(n.children!==undefined){
+    if(!Array.isArray(n.children)||n.children.length>6)invalidTutorResponse("tree visual");
+    out.children=n.children.map(c=>validateTreeNode(c,st,depth+1));
+  }
+  return out;
+}
+function validateVisualEdges(edges,ids,max,label){
+  if(edges===undefined)return undefined;
+  if(!Array.isArray(edges)||edges.length>max)invalidTutorResponse(label);
+  return edges.map(e=>{
+    if(!responseRecord(e)||!responseText(e.from)||!responseText(e.to)||!ids.has(e.from)||!ids.has(e.to)||
+       (e.label!==undefined&&typeof e.label!=="string"))invalidTutorResponse(label);
+    return {from:e.from,to:e.to,...(e.label!==undefined?{label:e.label}:{})};
+  });
+}
+function validateTeachingVisual(v){
+  if(!responseRecord(v)||!responseText(v.title)||(v.caption!==undefined&&typeof v.caption!=="string"))
+    invalidTutorResponse("visual");
+  const base={type:v.type,title:v.title,...(v.caption!==undefined?{caption:v.caption}:{})};
+  if(v.type==="chart"){
+    if(!["bar","line","scatter","distribution","interval"].includes(v.kind)||!Array.isArray(v.points)||!v.points.length||v.points.length>40||
+       (v.xLabel!==undefined&&typeof v.xLabel!=="string")||(v.yLabel!==undefined&&typeof v.yLabel!=="string"))
+      invalidTutorResponse("chart visual");
+    const points=v.points.map(p=>{
+      if(!responseRecord(p)||!responseText(p.label)||!Number.isFinite(p.value)||
+         (p.x!==undefined&&!Number.isFinite(p.x))||(p.low!==undefined&&!Number.isFinite(p.low))||
+         (p.high!==undefined&&!Number.isFinite(p.high))||
+         (v.kind==="interval"&&(p.low===undefined||p.high===undefined||p.low>p.high)))invalidTutorResponse("chart visual");
+      return {label:p.label,value:p.value,...(p.x!==undefined?{x:p.x}:{}),...(p.low!==undefined?{low:p.low}:{}),...(p.high!==undefined?{high:p.high}:{})};
+    });
+    return {...base,kind:v.kind,points,...(v.xLabel!==undefined?{xLabel:v.xLabel}:{}),...(v.yLabel!==undefined?{yLabel:v.yLabel}:{})};
+  }
+  if(v.type==="diagram"){
+    const layouts=["architecture","network","permissions","array","stack","queue","linked-list","cards"];
+    if((v.layout!==undefined&&!layouts.includes(v.layout))||!Array.isArray(v.nodes)||!v.nodes.length||v.nodes.length>24)
+      invalidTutorResponse("diagram visual");
+    const ids=new Set(),nodes=v.nodes.map(n=>{
+      if(!responseRecord(n)||!responseText(n.id)||ids.has(n.id)||!responseText(n.label)||
+         (n.detail!==undefined&&typeof n.detail!=="string")||(n.group!==undefined&&typeof n.group!=="string"))
+        invalidTutorResponse("diagram visual");
+      ids.add(n.id);
+      return {id:n.id,label:n.label,...(n.detail!==undefined?{detail:n.detail}:{}),...(n.group!==undefined?{group:n.group}:{})};
+    });
+    const edges=validateVisualEdges(v.edges,ids,40,"diagram visual");
+    return {...base,...(v.layout?{layout:v.layout}:{}),nodes,...(edges?{edges}:{})};
+  }
+  if(v.type==="flowchart"){
+    const shapes=["start","process","decision","end"];
+    if(!Array.isArray(v.nodes)||!v.nodes.length||v.nodes.length>20)invalidTutorResponse("flowchart visual");
+    const ids=new Set(),nodes=v.nodes.map(n=>{
+      if(!responseRecord(n)||!responseText(n.id)||ids.has(n.id)||!responseText(n.label)||
+         (n.shape!==undefined&&!shapes.includes(n.shape))||(n.detail!==undefined&&typeof n.detail!=="string"))
+        invalidTutorResponse("flowchart visual");
+      ids.add(n.id);
+      return {id:n.id,label:n.label,...(n.shape?{shape:n.shape}:{}),...(n.detail!==undefined?{detail:n.detail}:{})};
+    });
+    const edges=validateVisualEdges(v.edges,ids,30,"flowchart visual");
+    return {...base,nodes,...(edges?{edges}:{})};
+  }
+  if(v.type==="timeline"){
+    if(!Array.isArray(v.events)||!v.events.length||v.events.length>24)invalidTutorResponse("timeline visual");
+    return {...base,events:v.events.map(e=>{
+      if(!responseRecord(e)||!responseText(e.marker)||!responseText(e.title)||!responseText(e.detail))invalidTutorResponse("timeline visual");
+      return {marker:e.marker,title:e.title,detail:e.detail};
+    })};
+  }
+  if(v.type==="tree")return {...base,root:validateTreeNode(v.root,{n:0},1)};
+  if(v.type==="matrix"){
+    if(!Array.isArray(v.rows)||!v.rows.length||v.rows.length>12||!Array.isArray(v.rows[0])||!v.rows[0].length||v.rows[0].length>12||
+       v.rows.some(r=>!Array.isArray(r)||r.length!==v.rows[0].length||r.some(c=>typeof c!=="string"&&!Number.isFinite(c)))||
+       (v.rowLabels!==undefined&&(!responseStrings(v.rowLabels)||v.rowLabels.length!==v.rows.length))||
+       (v.colLabels!==undefined&&(!responseStrings(v.colLabels)||v.colLabels.length!==v.rows[0].length)))
+      invalidTutorResponse("matrix visual");
+    return {...base,rows:v.rows.map(r=>r.slice()),...(v.rowLabels?{rowLabels:v.rowLabels.slice()}:{}),...(v.colLabels?{colLabels:v.colLabels.slice()}:{})};
+  }
+  if(v.type==="slider"){
+    if(!Array.isArray(v.controls)||!v.controls.length||v.controls.length>5||!Array.isArray(v.outputs)||!v.outputs.length||v.outputs.length>6)
+      invalidTutorResponse("slider visual");
+    const vars={},controls=v.controls.map(c=>{
+      if(!responseRecord(c)||typeof c.id!=="string"||!/^[a-zA-Z][a-zA-Z0-9_]{0,15}$/.test(c.id)||Object.hasOwn(safeMathFns,c.id)||
+         Object.hasOwn(vars,c.id)||!responseText(c.label)||!Number.isFinite(c.min)||!Number.isFinite(c.max)||c.max<=c.min||
+         !Number.isFinite(c.step)||c.step<=0||!Number.isFinite(c.value)||c.value<c.min||c.value>c.max||
+         (c.unit!==undefined&&typeof c.unit!=="string"))invalidTutorResponse("slider visual");
+      vars[c.id]=c.value;
+      return {id:c.id,label:c.label,min:c.min,max:c.max,step:c.step,value:c.value,...(c.unit!==undefined?{unit:c.unit}:{})};
+    });
+    const outputs=v.outputs.map(o=>{
+      if(!responseRecord(o)||!responseText(o.label)||!responseText(o.expr)||evalSafeExpr(o.expr,vars)===null||
+         (o.unit!==undefined&&typeof o.unit!=="string")||
+         (o.decimals!==undefined&&(!Number.isInteger(o.decimals)||o.decimals<0||o.decimals>6)))invalidTutorResponse("slider visual");
+      return {label:o.label,expr:o.expr,...(o.unit!==undefined?{unit:o.unit}:{}),...(o.decimals!==undefined?{decimals:o.decimals}:{})};
+    });
+    return {...base,controls,outputs};
+  }
+  invalidTutorResponse("visual");
+}
 function validateTeachingResponse(raw) {
   if (!responseRecord(raw) || !Array.isArray(raw.sections) || !raw.sections.length)
     invalidTutorResponse("teaching sections");
@@ -312,7 +451,16 @@ function validateTeachingResponse(raw) {
     if (!responseRecord(s) || !responseText(s.title) || !responseText(s.text))
       invalidTutorResponse("teaching section");
     const out={title:s.title,text:s.text};
-    for (const field of ["code","math"]) if (s[field]!==undefined) {
+    if (s.kind!==undefined) {
+      if (typeof s.kind!=="string" || !Object.hasOwn(sectionKindLabels,s.kind)) invalidTutorResponse("teaching kind");
+      out.kind=s.kind;
+    }
+    if (s.definition!==undefined) {
+      if (!responseRecord(s.definition) || !responseText(s.definition.term) || !responseText(s.definition.meaning))
+        invalidTutorResponse("teaching definition");
+      out.definition={term:s.definition.term,meaning:s.definition.meaning};
+    }
+    for (const field of ["code","output","math"]) if (s[field]!==undefined) {
       if (typeof s[field]!=="string") invalidTutorResponse("teaching "+field);
       out[field]=s[field];
     }
@@ -326,10 +474,18 @@ function validateTeachingResponse(raw) {
     if (s.explorer!==undefined) {
       const e=s.explorer;
       if (!responseRecord(e) || !responseText(e.title) || !Array.isArray(e.steps) || !e.steps.length ||
-          e.steps.some(step=>!responseRecord(step) || !responseText(step.label) || !responseText(step.detail)))
+          e.steps.some(step=>!responseRecord(step) || !responseText(step.label) || !responseText(step.detail) ||
+            (step.state!==undefined && typeof step.state!=="string")))
         invalidTutorResponse("interactive example");
-      out.explorer={title:e.title,steps:e.steps.map(step=>({label:step.label,detail:step.detail}))};
+      out.explorer={title:e.title,steps:e.steps.map(step=>({label:step.label,detail:step.detail,...(step.state!==undefined?{state:step.state}:{})}))};
     }
+    if (s.expandables!==undefined) {
+      if (!Array.isArray(s.expandables) || !s.expandables.length || s.expandables.length>12 ||
+          s.expandables.some(x=>!responseRecord(x) || !responseText(x.title) || !responseText(x.body)))
+        invalidTutorResponse("expandable explanations");
+      out.expandables=s.expandables.map(x=>({title:x.title,body:x.body}));
+    }
+    if (s.visual!==undefined) out.visual=validateTeachingVisual(s.visual);
     return out;
   })};
 }
@@ -1005,14 +1161,165 @@ function updateSim() {
   $("#simout").textContent = "ŷ = " + m + " × " + x + " + " + b + " = " + (m * x + b) + " rand";
 }
 
+function renderChartVisual(v){
+  const W=360,H=176,L=42,R=16,T=16,B=34,pw=W-L-R,ph=H-T-B,pts=v.points;
+  const trim=s=>s.length>12?s.slice(0,11)+"…":s;
+  const fmt=n=>Number.isInteger(n)?String(n):String(Number(n.toFixed(2)));
+  let body="";
+  if(v.kind==="interval"){
+    const vals=pts.flatMap(p=>[p.low,p.value,p.high]);
+    const lo=Math.min(...vals),hi=Math.max(...vals),sp=hi-lo||1;
+    const sx=x=>L+((x-lo)/sp)*pw,rowH=ph/pts.length;
+    body='<line x1="'+L+'" y1="'+(H-B)+'" x2="'+(W-R)+'" y2="'+(H-B)+'" stroke="#8493AA"/>'+
+      '<text x="'+L+'" y="'+(H-18)+'" font-size="9" fill="#5B6478">'+esc(fmt(lo))+'</text>'+
+      '<text x="'+(W-R)+'" y="'+(H-18)+'" font-size="9" text-anchor="end" fill="#5B6478">'+esc(fmt(hi))+'</text>'+
+      pts.map((p,i)=>{
+        const y=T+(i+0.5)*rowH,x1=sx(p.low),x2=sx(p.high),xm=sx(p.value);
+        return '<text x="'+(L-4)+'" y="'+(y+3)+'" font-size="9" text-anchor="end" fill="#161B33">'+esc(trim(p.label))+'</text>'+
+          '<line x1="'+x1.toFixed(1)+'" y1="'+y.toFixed(1)+'" x2="'+x2.toFixed(1)+'" y2="'+y.toFixed(1)+'" stroke="#1371BE" stroke-width="3"/>'+
+          '<line x1="'+x1.toFixed(1)+'" y1="'+(y-5).toFixed(1)+'" x2="'+x1.toFixed(1)+'" y2="'+(y+5).toFixed(1)+'" stroke="#1F3864" stroke-width="1.5"/>'+
+          '<line x1="'+x2.toFixed(1)+'" y1="'+(y-5).toFixed(1)+'" x2="'+x2.toFixed(1)+'" y2="'+(y+5).toFixed(1)+'" stroke="#1F3864" stroke-width="1.5"/>'+
+          '<circle cx="'+xm.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="4" fill="#1B7F4B"/>';
+      }).join("");
+  }else{
+    const ys=pts.map(p=>p.value),yMin=v.kind==="bar"?Math.min(0,...ys):Math.min(...ys),yMax=Math.max(...ys),ySp=yMax-yMin||1;
+    const sy=y=>T+ph-((y-yMin)/ySp)*ph;
+    body='<path d="M'+L+' '+T+'V'+(H-B)+'H'+(W-R)+'" stroke="#8493AA" fill="none"/>'+
+      '<text x="'+(L-4)+'" y="'+(T+6)+'" font-size="9" text-anchor="end" fill="#5B6478">'+esc(fmt(yMax))+'</text>'+
+      '<text x="'+(L-4)+'" y="'+(H-B)+'" font-size="9" text-anchor="end" fill="#5B6478">'+esc(fmt(yMin))+'</text>';
+    if(v.kind==="bar"){
+      const bw=Math.min(34,pw/pts.length*0.65),step=pw/pts.length,baseY=sy(Math.max(yMin,0));
+      body+=pts.map((p,i)=>{
+        const x=L+i*step+(step-bw)/2,y=sy(p.value),h=Math.max(2,Math.abs(baseY-y)),top=Math.min(y,baseY);
+        return '<rect x="'+x.toFixed(1)+'" y="'+top.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="2" fill="#1371BE"/>'+
+          '<text x="'+(x+bw/2).toFixed(1)+'" y="'+(top-3).toFixed(1)+'" font-size="8.5" text-anchor="middle" fill="#161B33">'+esc(fmt(p.value))+'</text>'+
+          '<text x="'+(x+bw/2).toFixed(1)+'" y="'+(H-B+12)+'" font-size="8.5" text-anchor="middle" fill="#5B6478">'+esc(trim(p.label))+'</text>';
+      }).join("");
+    }else{
+      const xs=pts.map((p,i)=>p.x??i),xMin=Math.min(...xs),xMax=Math.max(...xs),xSp=xMax-xMin||1;
+      const sx=x=>L+(pts.length===1?pw/2:((x-xMin)/xSp)*pw);
+      const coords=pts.map((p,i)=>[sx(xs[i]),sy(p.value)]);
+      if(v.kind==="distribution"&&coords.length>1)
+        body+='<polygon points="'+coords[0][0].toFixed(1)+','+(H-B)+' '+coords.map(c=>c[0].toFixed(1)+','+c[1].toFixed(1)).join(" ")+' '+coords.at(-1)[0].toFixed(1)+','+(H-B)+'" fill="#EAF2FB"/>';
+      if(v.kind!=="scatter"&&coords.length>1)
+        body+='<polyline points="'+coords.map(c=>c[0].toFixed(1)+','+c[1].toFixed(1)).join(" ")+'" fill="none" stroke="#1371BE" stroke-width="2.2"/>';
+      body+=coords.map((c,i)=>'<circle cx="'+c[0].toFixed(1)+'" cy="'+c[1].toFixed(1)+'" r="3.5" fill="'+(v.kind==="scatter"?"#1F3864":"#1B7F4B")+'"/>'+
+        (pts.length<=8?'<text x="'+c[0].toFixed(1)+'" y="'+(H-B+12)+'" font-size="8.5" text-anchor="middle" fill="#5B6478">'+esc(trim(pts[i].label))+'</text>':"")).join("");
+    }
+  }
+  const axis=(v.xLabel?'<text x="'+(L+pw/2)+'" y="'+(H-4)+'" font-size="9" text-anchor="middle" fill="#1F3864">'+esc(v.xLabel)+'</text>':"")+
+    (v.yLabel?'<text x="11" y="'+(T+ph/2)+'" font-size="9" text-anchor="middle" fill="#1F3864" transform="rotate(-90 11 '+(T+ph/2)+')">'+esc(v.yLabel)+'</text>':"");
+  return '<svg class="edu-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(v.title)+'">'+body+axis+'</svg>';
+}
+function renderDiagramVisual(v){
+  const lay=v.layout||"architecture",byId=new Map(v.nodes.map(n=>[n.id,n]));
+  const cell=(n,badge="")=>'<div class="edu-node">'+(badge?'<span class="edu-badge">'+esc(badge)+'</span>':"")+'<b>'+esc(n.label)+'</b>'+(n.detail?'<small>'+esc(n.detail)+'</small>':"")+'</div>';
+  let body="";
+  if(lay==="array")body='<div class="edu-seq edu-array">'+v.nodes.map((n,i)=>cell(n,"["+i+"]")).join("")+'</div>';
+  else if(lay==="stack")body='<div class="edu-stack">'+v.nodes.map((n,i)=>cell(n,i===0?"TOP":"")).join("")+'</div>';
+  else if(lay==="queue")body='<div class="edu-seq edu-queue">'+v.nodes.map((n,i)=>cell(n,i===0?"FRONT":i===v.nodes.length-1?"REAR":"")).join("")+'</div>';
+  else if(lay==="linked-list")body='<div class="edu-seq edu-list">'+v.nodes.map(n=>cell(n)+'<span class="edu-arrow" aria-hidden="true">→</span>').join("")+'<span class="edu-null">null</span></div>';
+  else{
+    const groups=new Map();
+    for(const n of v.nodes){const g=n.group||"";if(!groups.has(g))groups.set(g,[]);groups.get(g).push(n);}
+    body='<div class="edu-arch">'+[...groups].map(([g,ns])=>'<div class="edu-group">'+(g?'<div class="edu-gtitle">'+esc(g)+'</div>':"")+'<div class="edu-nodes">'+ns.map(n=>cell(n)).join("")+'</div></div>').join("")+'</div>';
+  }
+  const links=v.edges?.length?'<ul class="edu-edges">'+v.edges.map(e=>'<li><b>'+esc(byId.get(e.from)?.label||e.from)+'</b><span class="edu-arrow">→</span><b>'+esc(byId.get(e.to)?.label||e.to)+'</b>'+(e.label?' <span>('+esc(e.label)+')</span>':"")+'</li>').join("")+'</ul>':"";
+  return body+links;
+}
+function renderFlowchartVisual(v){
+  const byId=new Map(v.nodes.map(n=>[n.id,n])),out=new Map();
+  for(const e of v.edges||[]){if(!out.has(e.from))out.set(e.from,[]);out.get(e.from).push(e);}
+  return '<ol class="edu-flow">'+v.nodes.map(n=>{
+    const es=out.get(n.id)||[];
+    return '<li class="edu-flow-node edu-shape-'+esc(n.shape||"process")+'"><b>'+esc(n.label)+'</b>'+(n.detail?'<small>'+esc(n.detail)+'</small>':"")+
+      (es.length?'<div class="edu-flow-links">'+es.map(e=>'<span class="tag">'+(e.label?esc(e.label)+' → ':'↓ ')+esc(byId.get(e.to)?.label||e.to)+'</span>').join("")+'</div>':"")+'</li>';
+  }).join("")+'</ol>';
+}
+function renderTimelineVisual(v){
+  return '<ol class="edu-timeline">'+v.events.map(e=>'<li><span class="tag">'+esc(e.marker)+'</span><div><b>'+esc(e.title)+'</b><p>'+esc(e.detail)+'</p></div></li>').join("")+'</ol>';
+}
+function renderTreeBranch(n){
+  return '<li><div class="edu-tree-node">'+(n.edge?'<span class="edu-edge-tag">'+esc(n.edge)+'</span>':"")+'<b>'+esc(n.label)+'</b>'+(n.detail?'<small>'+esc(n.detail)+'</small>':"")+'</div>'+
+    (n.children?.length?'<ul>'+n.children.map(renderTreeBranch).join("")+'</ul>':"")+'</li>';
+}
+function renderMatrixVisual(v){
+  const head=v.colLabels?'<tr>'+(v.rowLabels?'<th></th>':"")+v.colLabels.map(c=>'<th scope="col">'+esc(c)+'</th>').join("")+'</tr>':"";
+  const rows=v.rows.map((r,i)=>'<tr>'+(v.rowLabels?'<th scope="row">'+esc(v.rowLabels[i])+'</th>':"")+r.map(c=>'<td>'+esc(c)+'</td>').join("")+'</tr>').join("");
+  return '<div class="scrollbox" tabindex="0" role="region" aria-label="'+esc(v.title)+'"><table class="edu-matrix">'+head+rows+'</table></div>';
+}
+function renderSliderVisual(v,idx){
+  return '<div class="sim edu-slider" data-slider-sec="'+idx+'"><div class="sliders">'+v.controls.map(c=>
+    '<label><span>'+esc(c.label)+': <strong data-slider-val="'+esc(c.id)+'">'+esc(c.value)+(c.unit?" "+esc(c.unit):"")+'</strong></span>'+
+    '<input type="range" data-slider="'+idx+'" data-var="'+esc(c.id)+'" min="'+c.min+'" max="'+c.max+'" step="'+c.step+'" value="'+c.value+'"></label>'
+  ).join("")+'</div><div class="edu-outputs" data-slider-out="'+idx+'"></div></div>';
+}
+function updateSliders(onlyIdx=null){
+  const lesson=state.lessons[activeKey()];if(!lesson)return;
+  document.querySelectorAll("[data-slider-sec]").forEach(box=>{
+    const idx=+box.dataset.sliderSec;
+    if(onlyIdx!==null&&idx!==onlyIdx)return;
+    const v=lesson.sections?.[idx]?.visual;
+    if(!v||v.type!=="slider")return;
+    const vars={};
+    box.querySelectorAll("input[data-slider]").forEach(inp=>{
+      const id=inp.dataset.var,val=Number(inp.value);
+      vars[id]=val;
+      const c=v.controls.find(x=>x.id===id);
+      const lbl=box.querySelector('[data-slider-val="'+id+'"]');
+      if(lbl)lbl.textContent=val+(c?.unit?" "+c.unit:"");
+    });
+    const outBox=box.querySelector("[data-slider-out]");
+    if(outBox)outBox.innerHTML=v.outputs.map(o=>{
+      const res=evalSafeExpr(o.expr,vars);
+      const txt=res===null?"Undefined":(o.decimals!==undefined?res.toFixed(o.decimals):String(Number(res.toFixed(3))))+(o.unit?" "+o.unit:"");
+      return '<div class="edu-out-row"><span>'+esc(o.label)+'</span><output>'+esc(txt)+'</output></div>';
+    }).join("");
+  });
+}
+function renderVisual(v,idx){
+  if(!v)return "";
+  let inner="";
+  if(v.type==="chart")inner=renderChartVisual(v);
+  else if(v.type==="diagram")inner=renderDiagramVisual(v);
+  else if(v.type==="flowchart")inner=renderFlowchartVisual(v);
+  else if(v.type==="timeline")inner=renderTimelineVisual(v);
+  else if(v.type==="tree")inner='<ul class="edu-tree">'+renderTreeBranch(v.root)+'</ul>';
+  else if(v.type==="matrix")inner=renderMatrixVisual(v);
+  else if(v.type==="slider")inner=renderSliderVisual(v,idx);
+  if(!inner)return "";
+  return '<figure class="edu-visual" data-visual="'+esc(v.type)+'"><b>'+esc(v.title)+'</b>'+inner+(v.caption?'<figcaption>'+esc(v.caption)+'</figcaption>':"")+'</figure>';
+}
+function setExplorerStep(idx,stepIdx){
+  const steps=state.lessons[activeKey()]?.sections?.[idx]?.explorer?.steps;
+  if(!steps||!steps.length)return;
+  const n=Math.max(0,Math.min(steps.length-1,stepIdx));
+  const sel=$("#step-"+idx),det=$("#detail-"+idx),st=$("#state-"+idx);
+  if(sel)sel.value=String(n);
+  if(det)det.textContent=steps[n].detail;
+  if(st){st.textContent=steps[n].state||"";st.hidden=!steps[n].state;}
+}
 function sections(lesson) {
-  return lesson.sections.map((s, i) => '<section><h3>' + esc(s.title) + '</h3><p>' + esc(s.text) + '</p>' + (s
-      .code ? '<pre><code>' + esc(s.code) + '</code></pre>' : "") + table(s.table) + visualSection(s) + (s.simulation ===
-      "regression" ? simulation() : "") + (Array.isArray(s.explorer?.steps) && s.explorer.steps.length ?
-      '<div class="sim"><b>' + esc(s.explorer.title) + '</b><label class="formlabel" for="step-' + i +
-      '">Explore each step</label><select id="step-' + i + '" class="sel" data-explore="' + i + '">' + s.explorer
-      .steps.map((x, j) => '<option value="' + j + '">' + (j + 1) + '. ' + esc(x.label) + '</option>').join("") +
-      '</select><p id="detail-' + i + '">' + esc(s.explorer.steps[0].detail) + '</p></div>' : "") + '</section>')
+  return lesson.sections.map((s, i) => '<section'+(s.kind?' class="edu-sec" data-kind="'+esc(s.kind)+'"':"")+'>'+
+      (s.kind&&sectionKindLabels[s.kind]?'<span class="tag edu-kind">'+esc(sectionKindLabels[s.kind])+'</span>':"")+
+      '<h3>' + esc(s.title) + '</h3><p>' + esc(s.text) + '</p>' +
+      (s.definition?'<dl class="edu-def"><dt>'+esc(s.definition.term)+'</dt><dd>'+esc(s.definition.meaning)+'</dd></dl>':"") +
+      visualSection(s) + table(s.table) +
+      (s.code ? '<pre><code>' + esc(s.code) + '</code></pre>' : "") +
+      (s.output ? '<div class="edu-output"><span>Expected output</span><pre><code>' + esc(s.output) + '</code></pre></div>' : "") +
+      renderVisual(s.visual, i) +
+      (s.simulation === "regression" ? simulation() : "") +
+      (Array.isArray(s.explorer?.steps) && s.explorer.steps.length ?
+        '<div class="sim edu-explorer"><b>' + esc(s.explorer.title) + '</b><div class="edu-step-bar"><label class="formlabel" for="step-' + i +
+        '">Explore each step</label><div class="actions"><button type="button" class="btn alt" data-action="step" data-i="'+i+'" data-d="-1">Previous</button>'+
+        '<select id="step-' + i + '" class="sel" data-explore="' + i + '">' + s.explorer
+        .steps.map((x, j) => '<option value="' + j + '">' + (j + 1) + '. ' + esc(x.label) + '</option>').join("") +
+        '</select><button type="button" class="btn alt" data-action="step" data-i="'+i+'" data-d="1">Next</button></div></div><p id="detail-' + i + '">' +
+        esc(s.explorer.steps[0].detail) + '</p>' +
+        (s.explorer.steps.some(x=>x.state)?'<pre id="state-'+i+'" class="edu-state"'+(s.explorer.steps[0].state?'':' hidden')+'>'+esc(s.explorer.steps[0].state||"")+'</pre>':"") +
+        '</div>' : "") +
+      (Array.isArray(s.expandables)&&s.expandables.length?'<div class="edu-expandables">'+s.expandables.map(x=>'<details class="edu-more"><summary>'+esc(x.title)+'</summary><p>'+esc(x.body)+'</p></details>').join("")+'</div>':"") +
+      '</section>')
     .join("");
 }
 

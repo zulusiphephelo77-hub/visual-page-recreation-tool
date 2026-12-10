@@ -695,3 +695,42 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
 .road .actions,.rec-bar{flex-wrap:wrap;gap:6px;min-width:0}
 .rec-bar{margin:10px 0}.rec-bar b,.fileline .filename{overflow-wrap:anywhere;min-width:0}
 @media(max-width:750px){.road .actions{grid-column:2;justify-self:start}}
+.edu-kind{display:inline-block;margin-bottom:6px;background:var(--green);color:var(--navy);border-color:var(--line)}
+.edu-sec[data-kind="mistakes"] .edu-kind{background:var(--warning-bg);color:var(--warning-ink)}
+.edu-sec[data-kind="summary"] .edu-kind{background:var(--success-bg);color:var(--success)}
+.edu-def{margin:10px 0;padding:12px 14px;border-left:3px solid var(--navy);background:var(--deep);border-radius:0 8px 8px 0}
+.edu-def dt{font-weight:700;color:var(--navy)}.edu-def dd{margin:4px 0 0;overflow-wrap:anywhere}
+.edu-output{margin:10px 0}.edu-output span{display:block;font:600 11px var(--mono);color:var(--muted);text-transform:uppercase;margin-bottom:4px}
+.edu-output pre,.edu-state{margin:0;background:#F4F6FA;border:1px solid var(--line);color:var(--ink)}
+.edu-visual{margin:14px 0;padding:14px;background:var(--deep);border:1px solid var(--line);border-radius:10px;min-width:0;max-width:100%}
+.edu-visual>b{display:block;color:var(--navy);margin-bottom:10px}
+.edu-visual figcaption{font-size:12px;color:var(--muted);margin-top:8px}
+.edu-svg{width:100%;max-width:520px;height:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
+.edu-seq,.edu-nodes,.edu-arch{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.edu-stack{display:flex;flex-direction:column;gap:6px;max-width:260px}
+.edu-group{border:1px dashed #8493AA;border-radius:8px;padding:10px;background:var(--card);min-width:0;max-width:100%}
+.edu-gtitle{font:600 11px var(--mono);color:var(--navy);text-transform:uppercase;margin-bottom:6px}
+.edu-node{background:var(--card);border:1px solid #8493AA;border-radius:8px;padding:8px 10px;min-width:64px;max-width:100%;overflow-wrap:anywhere}
+.edu-node b{display:block;color:var(--navy);font-size:13px}.edu-node small,.edu-flow-node small,.edu-tree-node small{display:block;color:var(--muted);font-size:12px}
+.edu-badge,.edu-edge-tag{display:inline-block;font:600 10px var(--mono);background:var(--green);color:var(--lime);padding:1px 5px;border-radius:4px;margin-right:6px}
+.edu-arrow{color:var(--lime);font-weight:700}.edu-null{font:12px var(--mono);color:var(--muted)}
+.edu-edges{margin:10px 0 0;padding-left:18px;font-size:13px;color:var(--ink)}.edu-edges li{margin:4px 0;overflow-wrap:anywhere}
+.edu-flow,.edu-timeline{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.edu-flow-node{background:var(--card);border:1px solid #8493AA;border-radius:8px;padding:10px 12px;overflow-wrap:anywhere}
+.edu-shape-start,.edu-shape-end{border-radius:20px;border-color:var(--navy);background:var(--green)}
+.edu-shape-decision{border-style:dashed;border-color:var(--amber);background:var(--warning-bg)}
+.edu-flow-links{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.edu-timeline li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;border-left:2px solid var(--lime);padding-left:10px}
+.edu-tree,.edu-tree ul{list-style:none;margin:4px 0 0;padding-left:16px;border-left:1px solid #8493AA}
+.edu-tree{padding-left:0;border-left:0}.edu-tree li{margin:6px 0}
+.edu-tree-node{display:inline-block;background:var(--card);border:1px solid var(--line);border-radius:7px;padding:6px 10px;max-width:100%;overflow-wrap:anywhere}
+.edu-matrix{border-left:2px solid var(--navy);border-right:2px solid var(--navy);width:auto;background:var(--card)}
+.edu-matrix td,.edu-matrix th{text-align:center;min-width:44px}
+.edu-outputs{display:grid;gap:6px;margin-top:10px}
+.edu-out-row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:7px;padding:7px 10px;font-size:13px}
+.edu-out-row output{margin:0;font:600 13px var(--mono);color:var(--navy)}
+.edu-step-bar{display:grid;gap:6px;margin:8px 0}.edu-step-bar .sel{max-width:100%;min-width:0;flex:1 1 12rem}
+.edu-expandables{display:grid;gap:6px;margin-top:10px}
+.edu-more{border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--card)}
+.edu-more summary{cursor:pointer;font-weight:600;color:var(--navy);min-height:32px;display:list-item}
+.edu-more p{margin-top:6px}
