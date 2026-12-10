@@ -902,6 +902,7 @@ async function submit() {
         state.submitted=[...new Set([...(state.submitted||[]),saved.k])];
         save();
         message("You",makeBackup(saved.test,saved.answers),saved.id);
+        progress("Submission saved. Marking your answers…");
       }
       // A completed insert is recoverable from history. Do not start
       // inference when the learner has already requested another route.
@@ -1093,7 +1094,9 @@ document.addEventListener("change", async e => {
       render();
     }
     if (el.id === "restore-draft" && el.files.length) {
-      await restoreDraftBackup(el.files[0]);
+      const file=el.files[0];
+      el.value="";
+      await restoreDraftBackup(file);
     }
     if (el.id === "restore-frozen-submission" && el.files.length) {
       const file=el.files[0];
@@ -1102,9 +1105,11 @@ document.addEventListener("change", async e => {
       await restoreSubmissionBackup(file);
     }
     if (el.id === "import-feedback" && el.files.length) {
+      const file=el.files[0];
+      el.value="";
       const scope=sessionKey, workspace=state, a=chosenAttempt(),presentation=gradingPresentationOwner();
       if (busy || !a || a.scope!==scope) throw Error("Select a saved submission before importing feedback.");
-      const b=JSON.parse(await el.files[0].text());
+      const b=JSON.parse(await file.text());
       if (!presentation() || chosenAttempt()!==a) return;
       if (busy) throw Error("Another operation is running. Retry feedback import.");
       if (b?.schema !== "folio-feedback-v1" || a.id !== b.attemptId) throw Error(

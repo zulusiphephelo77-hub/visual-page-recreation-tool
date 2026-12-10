@@ -948,6 +948,210 @@ try{
   results.push({name:"Phase 5 assessment generation, MCQ-only theory, practical fields, mark consistency and simulation distinction",status:"passed"});
   console.log("PASS Phase 5 assessment generation across unfamiliar subject");
  }
+ {
+  // Phase 6 acceptance (Sections 17–19): independent answer persistence across
+  // lessons, page refresh and subject switching, exact whitespace/indentation,
+  // copy/TXT/JSON backups, restore confirmation (cancel + re-select same file +
+  // confirm), accurate failed-save warnings when one key fails and another saves,
+  // and immutable submission snapshots across retakes and reload.
+  let dialogDecision="accept";
+  const dialogMessages=[];
+  page.removeAllListeners("dialog");
+  page.on("dialog",d=>{
+   dialogMessages.push(d.message());
+   return dialogDecision==="dismiss"?d.dismiss():d.accept();
+  });
+  const installP6Mock=(subj,lessons)=>page.evaluate(({subj,lessons})=>{
+   window.p6TestCalls=0;
+   window.requestFolioTutor=async({data})=>{
+    const ctx=JSON.parse(data.context);
+    if(data.task==="roadmap")return {ok:true,content:JSON.stringify({subject:subj,format:"Phase 6 training",lessons:lessons.map(l=>({title:l.title,chapter:"Unit",difficulty:"Easy",topics:[l.title],refs:[l.ref]}))})};
+    if(data.task==="lesson")return {ok:true,content:JSON.stringify({sections:[{kind:"explanation",title:ctx.lesson.title,text:"Grounded notes for "+ctx.lesson.title}]})};
+    if(data.task==="test"){
+     window.p6TestCalls++;
+     const l=lessons.find(x=>x.title===ctx.lesson.title)||lessons[0];
+     return {ok:true,content:JSON.stringify({title:l.title+" check",questions:l.questions})};
+    }
+    if(data.task==="mark"){
+     return {ok:true,content:JSON.stringify({
+      rows:ctx.questions.map(q=>({key:q.key,earned:q.marks,feedback:"Verified working for "+q.key,model:"Model "+q.key})),
+      strengths:["Exact working"],weaknesses:[],priorities:["Practise next topic"],worked:"Done"
+     })};
+    }
+    return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected Phase 6 task: "+data.task};
+   };
+  },{subj,lessons});
+  const subjALessons=[
+   {title:"Algorithms & Invariants",ref:"algo.md",questions:[
+    {type:"single",prompt:"Which complexity describes binary search?",options:["O(1)","O(log n)","O(n)","O(n^2)"],correct:"O(log n)",marks:2,model:"Binary search halves the range each step."},
+    {type:"multi",prompt:"Select both prerequisites for binary search.",options:["Sorted input","Random access","Prime length","Negative keys"],correct:["Sorted input","Random access"],marks:2,model:"Requires sorted indexable sequence."},
+    {prompt:"Practical trace and coding.",marks:5,parts:[
+     {type:"calculation",prompt:"Compute mid for low=3 and high=11.",marks:2,correct:7,model:"(3+11)/2 = 7."},
+     {type:"programming",prompt:"Write Python binary_search(a, x).",marks:3}
+    ]},
+    {type:"single",prompt:"Which bound is tightest for linear scan?",options:["O(log n)","O(n)","O(n log n)","O(2^n)"],correct:"O(n)",marks:1,model:"Linear scan inspects up to n items."}
+   ]},
+   {title:"Recursion Trees",ref:"algo.md",questions:[
+    {type:"single",prompt:"What stops infinite recursion?",options:["Base case","Global variable","Syntax error","Heap overflow"],correct:"Base case",marks:2,model:"A base case terminates recursion."},
+    {type:"programming",prompt:"Write Python fact(n).",marks:3}
+   ]}
+  ];
+  const subjBLessons=[
+   {title:"Financial Ratios",ref:"fin.md",questions:[
+    {type:"single",prompt:"Current ratio compares current assets to:",options:["Current liabilities","Fixed assets","Equity","Revenue"],correct:"Current liabilities",marks:2,model:"Liquidity ratio."},
+    {type:"calculation",prompt:"Calculate current ratio for 1200 / 600.",marks:2,correct:2,model:"1200 / 600 = 2."}
+   ]}
+  ];
+  try{
+   // Create Subject A and open Lesson 0 and Lesson 1 assessments.
+   await installP6Mock("Phase 6 Algorithms",subjALessons);
+   await click('[data-library="newfolder"]');await visible("#folder-name");
+   await page.locator("#folder-name").fill("Phase 6 Algorithms");
+   await click("#folder-form button");
+   await page.getByRole("heading",{name:"Phase 6 Algorithms",exact:true}).first().waitFor();
+   const subjAId=new URLSearchParams(new URL(page.url()).hash.slice(1)).get("id");
+   await tab("documents");
+   await page.locator("#folder-upload").setInputFiles({name:"algo.md",mimeType:"text/markdown",buffer:Buffer.from("# Algorithms\nBinary search runs in O(log n) on sorted arrays. Recursion requires a base case.")});
+   await page.waitForFunction(()=>state.files.length===1&&!busy);
+   await tab("roadmap");await click('[data-action="plan"]');await visible('[data-action="openlesson"]');await idle();
+   await click('[data-action="openlesson"][data-i="0"]');await visible('[data-action="starttest"]');await idle();
+   await click('[data-action="starttest"]');await visible(".testhead");await idle();
+   const codeA="\ndef binary_search(a, x):\n    lo, hi = 0, len(a) - 1\n    return lo\n";
+   await page.locator('input[data-key="q1"][value="O(log n)"]').check();
+   await page.locator('input[data-key="q2"][value="Sorted input"]').check();
+   await page.locator('input[data-key="q2"][value="Random access"]').check();
+   await page.locator('textarea[data-key="q3.p1"]').fill("  7  ");
+   await page.locator('textarea[data-key="q3.p2"]').fill(codeA);
+   // Leave q4 intentionally unanswered to verify unanswered preservation.
+   // Navigate to Lesson 1 in the same subject, answer it, and return to Lesson 0.
+   await tab("roadmap");
+   await click('[data-action="openlesson"][data-i="1"]');await visible('[data-action="starttest"]');await idle();
+   await click('[data-action="starttest"]');await visible(".testhead");await idle();
+   const codeL2="def fact(n):\n    return 1 if n <= 1 else n * fact(n - 1)\n";
+   await page.locator('input[data-key="q1"][value="Base case"]').check();
+   await page.locator('textarea[data-key="q2"]').fill(codeL2);
+   await tab("roadmap");
+   await click('[data-action="openlesson"][data-i="0"]');await visible('[data-action="starttest"]');await idle();
+   await click('[data-action="starttest"]');await visible(".testhead");await idle();
+   assert.equal(await page.locator('textarea[data-key="q3.p1"]').inputValue(),"  7  ");
+   assert.equal(await page.locator('textarea[data-key="q3.p2"]').inputValue(),codeA);
+   assert.equal(await page.locator('input[data-key="q1"][value="O(log n)"]').isChecked(),true);
+   assert.equal(await page.locator('input[data-key="q2"][value="Sorted input"]').isChecked(),true);
+   assert.equal(await page.locator('input[data-key="q2"][value="Random access"]').isChecked(),true);
+   // Refresh page and verify every answer (including whitespace and indentation) survives verbatim.
+   await page.reload();await visible(".testhead");await page.waitForFunction(()=>historyStatus==="ready"&&!busy);
+   assert.equal(await page.locator('textarea[data-key="q3.p1"]').inputValue(),"  7  ");
+   assert.equal(await page.locator('textarea[data-key="q3.p2"]').inputValue(),codeA);
+   assert.equal(await page.locator('input[data-key="q1"][value="O(log n)"]').isChecked(),true);
+   assert.equal(await page.locator('input[data-key="q2"][value="Sorted input"]').isChecked(),true);
+   assert.equal(await page.locator('input[data-key="q2"][value="Random access"]').isChecked(),true);
+   // Switch to a second independent subject (Subject B), enter different answers, and return to Subject A.
+   await home();
+   await installP6Mock("Phase 6 Finance",subjBLessons);
+   await click('[data-library="newfolder"]');await visible("#folder-name");
+   await page.locator("#folder-name").fill("Phase 6 Finance");
+   await click("#folder-form button");
+   await page.getByRole("heading",{name:"Phase 6 Finance",exact:true}).first().waitFor();
+   await tab("documents");
+   await page.locator("#folder-upload").setInputFiles({name:"fin.md",mimeType:"text/markdown",buffer:Buffer.from("# Ratios\nCurrent ratio = current assets / current liabilities.")});
+   await page.waitForFunction(()=>state.files.length===1&&!busy);
+   await tab("roadmap");await click('[data-action="plan"]');await visible('[data-action="openlesson"]');await idle();
+   await click('[data-action="openlesson"][data-i="0"]');await visible('[data-action="starttest"]');await idle();
+   await click('[data-action="starttest"]');await visible(".testhead");await idle();
+   await page.locator('input[data-key="q1"][value="Current liabilities"]').check();
+   await page.locator('textarea[data-key="q2"]').fill("2.0");
+   await home();
+   await click('.subject-card[data-id="'+subjAId+'"]');
+   await page.getByRole("heading",{name:"Phase 6 Algorithms",exact:true}).first().waitFor();
+   await tab("assessments");await visible(".testhead");
+   assert.equal(await page.locator('textarea[data-key="q3.p1"]').inputValue(),"  7  ");
+   assert.equal(await page.locator('textarea[data-key="q3.p2"]').inputValue(),codeA);
+   assert.equal(await page.locator('input[data-key="q1"][value="O(log n)"]').isChecked(),true);
+   // Verify Lesson 1 answers in Subject A also survived refresh and subject switching.
+   await tab("roadmap");
+   await click('[data-action="openlesson"][data-i="1"]');await visible('[data-action="starttest"]');await idle();
+   await click('[data-action="starttest"]');await visible(".testhead");await idle();
+   assert.equal(await page.locator('textarea[data-key="q2"]').inputValue(),codeL2);
+   await tab("roadmap");
+   await click('[data-action="openlesson"][data-i="0"]');await visible('[data-action="starttest"]');await idle();
+   await click('[data-action="starttest"]');await visible(".testhead");await idle();
+   // Verify TXT download, JSON backup download, copy action, and restore confirmation (cancel + re-select same file + accept).
+   const [txtDl]=await Promise.all([page.waitForEvent("download"),click('[data-library="download-txt"]')]);
+   const txtContent=await readFile(await txtDl.path(),"utf8");
+   assert.ok(txtContent.includes(codeA),"TXT backup must preserve exact code indentation");
+   assert.ok(txtContent.includes("[Unanswered]"),"TXT backup must preserve unanswered marker");
+   const jsonBackup=await download('[data-library="download-draft"]');
+   assert.equal(jsonBackup.schema,"folio-draft-v1");
+   assert.equal(jsonBackup.answers["q3.p2"],codeA);
+   assert.equal(jsonBackup.answers.q4,"");
+   await click('[data-action="backup"]');
+   if(await page.locator("#drawer").isVisible()){
+    assert.ok((await page.locator("#transcript textarea").inputValue()).includes(codeA));
+    await click('[data-action="close"]');
+   }
+   await page.locator('textarea[data-key="q3.p2"]').fill("modified before restore");
+   dialogDecision="dismiss";
+   dialogMessages.length=0;
+   const restoreFile={name:"folio-answers.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(jsonBackup))};
+   await page.locator("#restore-draft").setInputFiles(restoreFile);
+   await page.waitForFunction(()=>document.querySelector("#restore-draft")?.value==="");
+   assert.ok(dialogMessages.some(m=>/Replace this assessment/.test(m)),"Restore must request confirmation");
+   assert.equal(await page.locator('textarea[data-key="q3.p2"]').inputValue(),"modified before restore","Cancelled restore must leave draft unchanged");
+   dialogDecision="accept";
+   await page.locator("#restore-draft").setInputFiles(restoreFile);
+   await page.waitForFunction(v=>document.querySelector('textarea[data-key="q3.p2"]')?.value===v,codeA);
+   // Verify failed-save warning: block one answer key, edit it (fails), edit another key (succeeds) -> header must still warn.
+   await page.evaluate(()=>{
+    const failKey=draftPrefix(currentTest())+"q3.p2";
+    window.__p6OrigSet=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(k,v){
+     if(k===failKey)throw new DOMException("Quota exceeded","QuotaExceededError");
+     return window.__p6OrigSet.call(this,k,v);
+    };
+   });
+   const unsavedCode=codeA+"    # unsaved line\n";
+   await page.locator('textarea[data-key="q3.p2"]').fill(unsavedCode);
+   await page.locator('textarea[data-key="q3.p1"]').fill("7");
+   assert.match(await page.locator("#saved").innerText(),/Save failed/);
+   await page.locator("#write-recovery [role='alert']").waitFor({state:"visible"});
+   await page.evaluate(()=>{Storage.prototype.setItem=window.__p6OrigSet;delete window.__p6OrigSet;});
+   await page.locator('textarea[data-key="q3.p2"]').fill(codeA);
+   await page.locator('textarea[data-key="q3.p1"]').fill("  7  ");
+   await page.waitForFunction(()=>/saved on this device/i.test(document.querySelector("#saved").textContent));
+   // Submit Attempt 1 -> Retake -> Submit Attempt 2 -> Verify Attempt 1 snapshot is completely immutable before and after reload.
+   await installP6Mock("Phase 6 Algorithms",subjALessons);
+   await click('[data-action="submit"]');await visible("#attempt-picker");await idle();
+   const attempt1=await download('[data-library="export-attempt"]');
+   assert.equal(attempt1.answers["q3.p2"],codeA);
+   assert.equal(attempt1.answers.q4,"");
+   assert.equal(attempt1.result.earned,9);
+   assert.equal(attempt1.result.max,10);
+   await click('[data-library="retake"]');await visible(".testhead");await idle();
+   const retakeCode="def binary_search(a, x):\n    return -1\n";
+   await page.locator('textarea[data-key="q3.p2"]').fill(retakeCode);
+   await page.locator('input[data-key="q4"][value="O(n)"]').check();
+   await click('[data-action="submit"]');await visible("#attempt-picker");await idle();
+   assert.equal(await page.locator("#attempt-picker option").count(),2);
+   const attempt2=await download('[data-library="export-attempt"]');
+   assert.notEqual(attempt2.id,attempt1.id);
+   assert.equal(attempt2.answers["q3.p2"],retakeCode);
+   assert.equal(attempt2.answers.q4,"O(n)");
+   assert.equal(attempt2.result.earned,10);
+   await page.locator("#attempt-picker").selectOption(attempt1.id);
+   assert.deepEqual(await download('[data-library="export-attempt"]'),attempt1);
+   await page.reload();await visible("#attempt-picker");await page.waitForFunction(()=>historyStatus==="ready"&&!busy);
+   await page.locator("#attempt-picker").selectOption(attempt1.id);
+   assert.deepEqual(await download('[data-library="export-attempt"]'),attempt1);
+   await page.locator("#attempt-picker").selectOption(attempt2.id);
+   assert.deepEqual(await download('[data-library="export-attempt"]'),attempt2);
+   await home();
+   results.push({name:"Phase 6 answer protection, refresh/lesson/subject recovery, TXT/JSON/copy backups, confirmation, failed-save warnings and immutable retakes",status:"passed"});
+   console.log("PASS Phase 6 answer protection and immutable snapshots across subjects");
+  }finally{
+   page.removeAllListeners("dialog");
+   page.on("dialog",d=>d.accept());
+  }
+ }
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);

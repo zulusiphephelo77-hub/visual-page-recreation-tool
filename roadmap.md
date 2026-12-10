@@ -10,7 +10,9 @@
 - [x] Verify lessons generated across three substantially different subjects using reusable safe educational components without hardcoding per-lesson pages.
 - [x] Phase 5: enforce global MCQ-only theory assessment generation (rejecting disguised theory, uniform MCQ positions, and inconsistent marks with bounded reject-and-regenerate), practical calculation/accounting/code fields preserving indentation, assessment progress (answered, remaining, completion), hidden pre-submission keys, and explicit training vs authentic simulation distinction.
 - [x] Verify generated assessment for an unfamiliar subject enforces MCQ-only theory (radios/checkboxes), practical written/code fields, consistent marks, local objective scoring, and authentic exam simulation distinction without breaking SDS600 data.
+- [x] Phase 6: verify and complete answer protection, independent stable per-leaf draft persistence across refresh, lesson navigation, and subject switching, exact whitespace/indentation preservation, immutable submission snapshots with explicit save confirmation before marking, copy/TXT/JSON backup and confirmed restoration (with file-input reset for retry after cancel), failed-save warnings that never mask unsaved answers, and immutable submission history across retakes.
+- [x] Verify answer persistence, refresh/lesson/subject-switch recovery, copy/TXT/JSON backup and restore confirmation, failed-save warnings, and immutable submission retakes across independent subjects in Chromium without breaking SDS600 data.
 
-## Active — Folio Phase 6
-- [ ] Verify and complete answer protection, immutable submission snapshots, and backup/recovery workflows across refresh, navigation, subject switching, and retakes (Sections 17–19).
-- [ ] Verify answer persistence, refresh/subject-switch recovery, JSON/TXT backup and restoration, and immutable submission retakes across subjects.
+## Active — Folio Phase 7
+- [ ] Verify and complete local objective marking, practical marking, and the results interface (Sections 20–22).
+- [ ] Verify local MCQ marking explanations, practical method/partial marking and pending-mark recovery, cumulative coverage accuracy, and historical feedback isolation across subjects.

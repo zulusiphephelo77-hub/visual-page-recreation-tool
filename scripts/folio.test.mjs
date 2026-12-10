@@ -2787,3 +2787,46 @@ test("Phase 5 assessment interface distinguishes training from authentic simulat
  run("state.answers[trainTest.id].q1='B';state.answers[trainTest.id]['q2.p1']=['X'];updateProgress();");
  assert.equal(nodes["#remaining"].textContent,"0 remaining · 100% complete");
 });
+
+test("Phase 6 submit confirms durable save before marking and file inputs reset for retry after cancel",async()=>{
+ const listeners={},stored=new Map(),writes=[],events=[];
+ const localStorage={getItem:k=>stored.get(k)??null,setItem:(k,v)=>stored.set(k,v)};
+ const run=load({
+  localStorage,
+  events,
+  confirm:()=>confirmResult,
+  document:{addEventListener(type,fn){(listeners[type]||(listeners[type]=[])).push(fn);},querySelector(){return null;}},
+  Materials:{attemptKeys:async()=>[],get:async()=>null,add:async a=>{writes.push(structuredClone(a));events.push("saved:"+a.id);}}
+ });
+ let confirmResult=false;
+ run(`var tab='assessment';
+  render=()=>{};syncLocation=()=>{};save=()=>{};message=()=>{};toast=()=>{};report=e=>{throw e;};
+  var origProgress=progress;progress=t=>{events.push("progress:"+t);origProgress(t);};
+  gradeAttempt=async a=>{events.push("grade:"+a.id);};
+  sessionKey='folio.room.folder.subjA';state=fresh();
+  state.plan={id:'course-v1',subject:'Subject A',lessons:[{title:'L1'},{title:'L2'}]};
+  state.tests['lesson-0']={id:'course-v1/lesson-0',subject:'Subject A',title:'Lesson 1',questions:[
+   {id:'q1',type:'single',prompt:'Choose',options:['A','B','C','D'],correct:'B',marks:2,model:'B'},
+   {id:'q2',type:'programming',prompt:'Code',marks:3}
+  ]};
+  state.view='test';state.current=0;
+  state.answers['course-v1/lesson-0']={q1:'B',q2:'\\n    def solve(n):\\n        return n * 2\\n'};`);
+ const backup=run("JSON.stringify(draftFile(currentTest()))");
+ run("state.answers['course-v1/lesson-0'].q2='edited'");
+ // Cancelling confirmation via #restore-draft clears input.value so the same file can be re-selected.
+ const inputEl={id:"restore-draft",value:"C:\\fakepath\\folio-answers.json",files:[{text:async()=>backup}]};
+ for(const fn of listeners.change) await fn({target:inputEl});
+ assert.equal(inputEl.value,"","File input must clear after selection so cancelling confirm permits re-selecting the same file");
+ assert.equal(run("state.answers['course-v1/lesson-0'].q2"),"edited","Declined restore must leave draft unchanged");
+ confirmResult=true;
+ inputEl.value="C:\\fakepath\\folio-answers.json";
+ for(const fn of listeners.change) await fn({target:inputEl});
+ assert.equal(inputEl.value,"");
+ assert.equal(run("state.answers['course-v1/lesson-0'].q2"),"\n    def solve(n):\n        return n * 2\n");
+ // Submit saves durably, confirms save in progress, then starts marking with the exact frozen ID.
+ await run("submit()");
+ assert.equal(writes.length,1);
+ const id=writes[0].id;
+ assert.deepEqual(events,["saved:"+id,"progress:Submission saved. Marking your answers…","grade:"+id]);
+ assert.equal(writes[0].answers.q2,"\n    def solve(n):\n        return n * 2\n");
+});
