@@ -479,10 +479,15 @@ try{
    await idle();
    assert.equal(await page.locator('[data-doc-status="'+failedId+'"]').innerText(),"Failed");
    assert.deepEqual(await page.evaluate(async id=>(await Materials.get(id)).units,failedId),[]);
-   // Edit a document role and link the marking memorandum directly inside Documents.
+   // Verify automatic classification, edit a document role and link the marking memorandum directly inside Documents.
+   const pointersId=await page.evaluate(name=>state.files.find(f=>f.name===name).id,s.pointersName);
    const paperId=await page.evaluate(name=>state.files.find(f=>f.name===name).id,s.paperName);
    const memoId=await page.evaluate(name=>state.files.find(f=>f.name===name).id,s.memoName);
    const guideId=await page.evaluate(name=>state.files.find(f=>f.name===name).id,s.guideName);
+   assert.equal(await page.evaluate(id=>catalog.files.find(f=>f.id===id).role,guideId),"Study guide");
+   assert.equal(await page.evaluate(id=>catalog.files.find(f=>f.id===id).role,pointersId),"Exam pointers");
+   assert.equal(await page.evaluate(id=>catalog.files.find(f=>f.id===id).role,paperId),"Previous examination");
+   assert.equal(await page.evaluate(id=>catalog.files.find(f=>f.id===id).role,memoId),"Marking memorandum");
    await page.locator('[data-file="'+guideId+'"]').selectOption("Textbook");
    assert.equal(await page.evaluate(id=>catalog.files.find(f=>f.id===id).role,guideId),"Textbook");
    await page.locator('[data-file="'+guideId+'"]').selectOption("Study guide");
@@ -741,7 +746,10 @@ try{
      window.p4Calls.push({task:data.task,context:ctx});
      if(data.task==="roadmap")return {ok:true,content:JSON.stringify({subject:s.name,format:"Phase 4 structured course",lessons:[{title:s.lessonTitle,chapter:"Unit 1",difficulty:"Intermediate",topics:[s.lessonTitle],refs:[s.file]}]})};
      if(data.task==="lesson")return {ok:true,content:JSON.stringify({sections:s.sections})};
-     if(data.task==="test")return {ok:true,content:JSON.stringify({title:s.lessonTitle+" assessment",questions:[{type:"single",prompt:"Check understanding of "+s.lessonTitle,options:["Correct option","Distractor 1","Distractor 2","Distractor 3"],correct:"Correct option",marks:2,model:"Verified explanation."}]})};
+     if(data.task==="test")return {ok:true,content:JSON.stringify({title:s.lessonTitle+" assessment",questions:[
+      {type:"single",prompt:"Check understanding of "+s.lessonTitle,options:["Correct option","Distractor 1","Distractor 2","Distractor 3"],correct:"Correct option",marks:2,model:"Verified explanation."},
+      ...(s.file==="stats-ci-anova.md"?[{type:"calculation",prompt:"Calculate the standard error when s = 10 and n = 25.",marks:2,correct:2,model:"SE = 10 / sqrt(25) = 2."}]:[])
+     ]})};
      return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected Phase 4 task: "+data.task};
     };
    },subj);
@@ -799,6 +807,27 @@ try{
    await visible('[data-action="starttest"]');
    for(const vType of subj.expectVisuals)
     assert.ok(await page.locator('[data-visual="'+vType+'"]').count()>=1,subj.name+" visual lost after reload: "+vType);
+   if(subj.file==="stats-ci-anova.md"){
+    // Section 30: verify non-SDS600 Statistics fixture end-to-end through backup, offline local MCQ + calculation marking, and reload recovery.
+    await click('[data-action="starttest"]');
+    await visible(".testhead");
+    await idle();
+    await page.locator('input[data-key="q1"][value="Correct option"]').check();
+    await page.locator('textarea[data-key="q2"]').fill("2");
+    const statsBackup=await download('[data-library="download-draft"]');
+    assert.deepEqual(statsBackup.answers,{q1:"Correct option",q2:"2"});
+    await click('[data-action="submit"]');
+    await visible("#attempt-picker");
+    await idle();
+    const statsAttempt=await download('[data-library="export-attempt"]');
+    assert.equal(statsAttempt.result.earned,4);
+    assert.equal(statsAttempt.result.markedMax,4);
+    assert.equal(statsAttempt.result.max,4);
+    await page.reload();
+    await visible("#attempt-picker");
+    await page.waitForFunction(()=>historyStatus==="ready"&&!busy);
+    assert.deepEqual(await download('[data-library="export-attempt"]'),statsAttempt);
+   }
    await home();
   }
   results.push({name:"Phase 4 universal AI teaching engine and adaptive structured renderer across Statistics, Programming and Cloud Computing",status:"passed"});
@@ -1432,6 +1461,9 @@ try{
   assert.ok(mockText.includes("Exam: 2026-11-20"));
   for(const mode of ["chapter_test","quick_mcq","practical","mixed_topic","difficult","weak_topic","timed_mock"])
    await visible('[data-library="prep-go"][data-mode="'+mode+'"]');
+  await page.setViewportSize({width:360,height:800});
+  assert.ok(await noOverflow(),"Phase 8 Mock Exams (.sel controls) overflow at 360px");
+  await page.setViewportSize({width:1280,height:900});
   // Quick MCQ revision: rejects written question once and retries cleanly.
   await click('[data-library="prep-go"][data-mode="quick_mcq"]');await visible(".testhead");await idle();
   assert.match(await page.locator("#main").innerText(),/Quick Cloud MCQ Drill/);
@@ -1455,6 +1487,9 @@ try{
   await page.reload();await visible("#exam-timer");await idle();
   await installP8Bridge();
   assert.equal(await page.locator('input[data-key="q1"][value="The customer"]').isChecked(),true,"Timed mock draft must survive reload");
+  await page.setViewportSize({width:360,height:800});
+  assert.ok(await noOverflow(),"Phase 8 timed mock timer overflows at 360px");
+  await page.setViewportSize({width:1280,height:900});
   // Navigate to Lesson 2 via contextual chat action button to verify non-blocking progression.
   await tab("chat");
   await click('[data-library="chat-act"][data-type="open_lesson"][data-index="1"]');
