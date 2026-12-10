@@ -238,3 +238,41 @@ it("validates and projects Phase 4 structured teaching visuals while rejecting u
   expect(await call()).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
  }
 });
+
+it("enforces Phase 5 MCQ-only theory, varied MCQ positions and mark consistency at the server",async()=>{
+ const call=(task="test")=>handler()({data:{task,context:"{}"},context:{userId:"allowed-user"}});
+ const respond=(payload:unknown)=>gateway.mockResolvedValueOnce({
+  ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify(payload)}}]})
+ });
+ const mcq=(prompt:string,idx:number)=>({
+  prompt,type:"single",marks:2,options:["Opt 0","Opt 1","Opt 2","Opt 3"],correct:"Opt "+idx,model:"Reason."
+ });
+ const bad=[
+  {questions:[{prompt:"Define standard deviation.",type:"calculation",marks:2}]},
+  {questions:[{prompt:"Explain the difference between FIFO and LIFO.",type:"calculation",marks:3}]},
+  {questions:[{prompt:"What is the output of print(2 ** 3)?",type:"programming",marks:2}]},
+  {questions:[{prompt:"Identify the syntax error in this snippet.",type:"programming",marks:2}]},
+  {questions:[mcq("Q1",0),mcq("Q2",0),mcq("Q3",0)]},
+  {questions:[{prompt:"Mixed",marks:9,parts:[mcq("Part a",1),{prompt:"Calculate variance for [2,4,6].",type:"calculation",marks:3}]}]},
+  {totalMarks:10,questions:[mcq("Q1",1),{prompt:"Write a Python function to sum positive numbers.",type:"programming",marks:3}]}
+ ];
+ for(const payload of bad){
+  respond(payload);
+  expect(await call()).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
+ }
+ respond({
+  title:"Cost Accounting Assessment",totalMarks:11,
+  questions:[
+   mcq("Which definition describes fixed cost?",1),
+   mcq("Which assumption applies to break-even analysis?",2),
+   {prompt:"Mixed task",marks:5,parts:[mcq("What does print(len([1,2])) output?",3),{prompt:"Calculate contribution margin when price is 80 and variable cost is 50.",type:"calculation",marks:3,correct:30}]},
+   {prompt:"Write a Python function computing break-even units.",type:"programming",marks:2}
+  ]
+ });
+ const ok=await call();
+ expect(ok.ok).toBe(true);
+ const parsed=JSON.parse(ok.content);
+ expect(parsed.totalMarks).toBeUndefined();
+ expect(parsed.questions[2].marks).toBeUndefined();
+ expect(parsed.questions).toHaveLength(4);
+});

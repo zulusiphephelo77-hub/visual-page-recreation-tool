@@ -804,6 +804,150 @@ try{
   results.push({name:"Phase 4 universal AI teaching engine and adaptive structured renderer across Statistics, Programming and Cloud Computing",status:"passed"});
   console.log("PASS Phase 4 universal AI teaching engine across three subjects");
  }
+ {
+  // Phase 5 acceptance: generate an assessment for an unfamiliar subject, verify
+  // reject-and-regenerate on disguised theory, MCQ-only theory (radio + checkbox),
+  // practical written calculation & indented programming fields, mark consistency,
+  // answered/remaining/completion progress, hidden keys, no mid-assessment regen,
+  // partial submission + local MCQ scoring, and training vs simulation distinction.
+  await page.evaluate(()=>{
+   window.p5Calls=[];
+   window.requestFolioTutor=async({data})=>{
+    const ctx=JSON.parse(data.context);
+    window.p5Calls.push({task:data.task,retryReason:ctx.retryReason||""});
+    if(data.task==="roadmap")return {ok:true,content:JSON.stringify({subject:"Cost Accounting & Scripting",format:"Phase 5 exam prep",lessons:[{title:"Break-Even Analysis & Cost Scripts",chapter:"Unit 1",difficulty:"Intermediate",topics:["Contribution margin","Break-even","Cost script"],refs:["cost-guide.md"]}]})};
+    if(data.task==="lesson")return {ok:true,content:JSON.stringify({sections:[{kind:"explanation",title:"Contribution margin",text:"Contribution margin equals selling price minus variable cost per unit."}]})};
+    if(data.task==="test"){
+     if(window.p5Calls.filter(c=>c.task==="test").length===1)
+      return {ok:true,content:JSON.stringify({title:"Invalid draft",questions:[{type:"calculation",prompt:"Define contribution margin.",marks:2}]})};
+     return {ok:true,content:JSON.stringify({
+      title:"Break-Even Assessment",totalMarks:14,
+      questions:[
+       {type:"single",prompt:"Which statement correctly defines contribution margin?",options:["Fixed cost minus sales","Selling price minus variable cost per unit","Total revenue plus fixed cost","Net profit divided by units"],correct:"Selling price minus variable cost per unit",marks:2,model:"P5_SECRET_Q1: Price minus variable cost contributes toward fixed costs."},
+       {type:"multi",prompt:"Select both assumptions of basic CVP break-even analysis.",options:["Selling price per unit is constant","Variable cost per unit changes randomly","Fixed cost stays constant in the relevant range","Inventory doubles every period"],correct:["Selling price per unit is constant","Fixed cost stays constant in the relevant range"],marks:2,model:"P5_SECRET_Q2: Basic CVP assumes constant unit price and fixed costs."},
+       {prompt:"Mixed scenario: unit price is 80, variable cost is 50, fixed costs are 4500.",marks:5,parts:[
+        {type:"single",prompt:"What does print(80 - 50) output in Python?",options:["80","50","30","130"],correct:"30",marks:2,model:"P5_SECRET_Q3A: 80 minus 50 prints 30."},
+        {type:"calculation",prompt:"Calculate the break-even volume in units.",marks:3,correct:150,model:"P5_SECRET_Q3B: 4500 / 30 = 150 units."}
+       ]},
+       {type:"single",prompt:"Identify the syntax error in: def cm(p, v) return p - v",options:["Parameters cannot use single letters","Subtraction requires math.sub","Division is required","Missing colon after the parameter list"],correct:"Missing colon after the parameter list",marks:1,model:"P5_SECRET_Q4: Python function headers end with a colon."},
+       {type:"programming",prompt:"Write a Python function break_even(fixed, price, var_cost) returning break-even units.",marks:4}
+      ]
+     })};
+    }
+    if(data.task==="mark"){
+     assert_mark:{
+      const q=ctx.questions[0];
+      if(ctx.questions.length!==1||q.type!=="programming")return {ok:false,code:"AI_RESPONSE_INVALID",error:"Expected only practical programming leaf"};
+      return {ok:true,content:JSON.stringify({rows:[{key:q.key,earned:4,feedback:"Clean indented Python function.",model:"def break_even(fixed, price, var_cost):\n    return fixed / (price - var_cost)"}],strengths:["Correct formula and indentation"],weaknesses:[],priorities:["Review syntax errors"],worked:"def cm(p, v):\n    return p - v"})};
+     }
+    }
+    return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected Phase 5 task: "+data.task};
+   };
+  });
+  await click('[data-library="newfolder"]');
+  await visible("#folder-name");
+  await page.locator("#folder-name").fill("Cost Accounting & Scripting");
+  await click("#folder-form button");
+  await page.getByRole("heading",{name:"Cost Accounting & Scripting",exact:true}).first().waitFor();
+  await tab("documents");
+  await page.locator("#folder-upload").setInputFiles({name:"cost-guide.md",mimeType:"text/markdown",buffer:Buffer.from("# Cost Accounting\nContribution margin = Price - Variable cost. Break-even = Fixed / Contribution margin.")});
+  await page.waitForFunction(()=>state.files.length===1&&!busy);
+  await tab("roadmap");
+  await click('[data-action="plan"]');
+  await visible('[data-action="openlesson"]');
+  await idle();
+  await click('[data-action="openlesson"][data-i="0"]');
+  await visible('[data-action="starttest"]');
+  await idle();
+  await click('[data-action="starttest"]');
+  await visible(".testhead");
+  await idle();
+  // Verify reject-and-regenerate ran automatically once with retryReason.
+  const testCalls=await page.evaluate(()=>window.p5Calls.filter(c=>c.task==="test"));
+  assert.equal(testCalls.length,2,"Expected 1 automatic regeneration after invalid assessment");
+  assert.match(testCalls[1].retryReason,/Theory must/);
+  // Verify assessment UI: title, total marks, training badge, question numbers, mark consistency, hidden keys.
+  assert.ok((await page.locator(".hero").innerText()).includes("Lesson 1 · Break-Even Analysis & Cost Scripts"));
+  assert.match(await page.locator(".testhead").innerText(),/5 questions · 14 marks/);
+  assert.equal(await page.locator('[data-assessment-mode="training"]').count(),1);
+  const mainBefore=await page.locator("#main").innerText();
+  for(const secret of ["P5_SECRET_Q1","P5_SECRET_Q2","P5_SECRET_Q3A","P5_SECRET_Q3B","P5_SECRET_Q4"])
+   assert.ok(!mainBefore.includes(secret),"Answer explanation leaked before submission: "+secret);
+  const markSum=await page.evaluate(()=>{
+   const qs=Array.from(document.querySelectorAll(".question"));
+   const topSum=qs.reduce((n,q)=>n+Number(q.querySelector(".row .marks").textContent.match(/\d+/)[0]),0);
+   const q3Sub=Array.from(qs[2].querySelectorAll(".subpart .marks")).reduce((n,m)=>n+Number(m.textContent.match(/\d+/)[0]),0);
+   const q3Top=Number(qs[2].querySelector(".row .marks").textContent.match(/\d+/)[0]);
+   return {count:qs.length,topSum,q3Sub,q3Top};
+  });
+  assert.deepEqual(markSum,{count:5,topSum:14,q3Sub:5,q3Top:5});
+  // Theory uses radios/checkboxes only; only the 2 practical leaves use textareas.
+  assert.equal(await page.locator("textarea[data-key]").count(),2);
+  assert.equal(await page.locator('input[type="radio"][data-key="q1"]').count(),4);
+  assert.equal(await page.locator('input[type="checkbox"][data-key="q2"]').count(),4);
+  assert.equal(await page.locator('input[type="radio"][data-key="q3.p1"]').count(),4);
+  assert.equal(await page.locator('input[type="radio"][data-key="q4"]').count(),4);
+  assert.equal(await page.locator('textarea[data-key="q5"]').getAttribute("spellcheck"),"false");
+  assert.match(await page.locator("#tally").innerText(),/0\s*\/\s*5 answered/);
+  assert.equal(await page.locator("#remaining").innerText(),"5 remaining · 0% complete");
+  // Enter partial answers (leave Q4 unanswered) with leading newline & 4-space indented Python code.
+  const indentedCode="\ndef break_even(fixed, price, var_cost):\n    return fixed / (price - var_cost)\n";
+  await page.locator('.option').filter({hasText:"Selling price minus variable cost per unit"}).locator("input").check();
+  await page.locator('.option').filter({hasText:"Selling price per unit is constant"}).locator("input").check();
+  await page.locator('.option').filter({hasText:"Fixed cost stays constant in the relevant range"}).locator("input").check();
+  await page.locator('input[data-key="q3.p1"][value="30"]').check();
+  await page.locator('textarea[data-key="q3.p2"]').fill("150");
+  await page.locator('textarea[data-key="q5"]').fill(indentedCode);
+  assert.match(await page.locator("#tally").innerText(),/4\s*\/\s*5 answered/);
+  assert.equal(await page.locator("#remaining").innerText(),"1 remaining · 83% complete");
+  // Mobile 360px check on Phase 5 assessment.
+  await page.setViewportSize({width:360,height:800});
+  assert.ok(await noOverflow(),"Phase 5 assessment overflows at 360px");
+  await page.screenshot({path:resolve(report,"phase5-assessment-360.png"),fullPage:true});
+  await page.setViewportSize({width:1280,height:900});
+  // Reload while in progress must NOT regenerate questions and must preserve exact indentation & leading newline.
+  await page.reload();
+  await visible(".testhead");
+  await page.waitForFunction(()=>historyStatus==="ready"&&!busy);
+  assert.equal(await page.locator('textarea[data-key="q5"]').inputValue(),indentedCode);
+  assert.equal(await page.locator("#remaining").innerText(),"1 remaining · 83% complete");
+  // Reinstall mock bridge only for marking (no test call permitted).
+  await page.evaluate(()=>{
+   window.p5PostReloadCalls=[];
+   window.requestFolioTutor=async({data})=>{
+    const ctx=JSON.parse(data.context);
+    window.p5PostReloadCalls.push({task:data.task,keys:ctx.questions?.map(q=>q.key)||[]});
+    if(data.task==="mark")return {ok:true,content:JSON.stringify({rows:[{key:ctx.questions[0].key,earned:4,feedback:"Indented Python function verified.",model:"def break_even(fixed, price, var_cost):\n    return fixed / (price - var_cost)"}],strengths:["Accurate break-even logic"],weaknesses:["Q4 unanswered"],priorities:["Review Python function syntax"],worked:"def cm(p, v):\n    return p - v"})};
+    return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected post-reload task: "+data.task};
+   };
+  });
+  await click('[data-action="submit"]');
+  await visible("#attempt-picker");
+  await idle();
+  const postCalls=await page.evaluate(()=>window.p5PostReloadCalls);
+  assert.equal(postCalls.some(c=>c.task==="test"),false,"Published assessment must never regenerate");
+  assert.deepEqual(postCalls.filter(c=>c.task==="mark"),[{task:"mark",keys:["q5"]}],"Only practical non-objective leaf should go to AI marking");
+  const p5Attempt=await download('[data-library="export-attempt"]');
+  assert.equal(p5Attempt.answers.q5,indentedCode);
+  assert.equal(p5Attempt.result.earned,13);
+  assert.equal(p5Attempt.result.max,14);
+  assert.equal(p5Attempt.result.markedMax,14);
+  await home();
+  // Verify authentic examination simulation badge on an imported non-training exam pack.
+  const simPack={schema:"folio-pack-v1",subject:"Authentic Law Simulation",format:"Full written past paper",sources:[["Past paper","Exam"]],lessons:[{id:"l1",title:"Contracts",sections:[{title:"Overview",text:"Offer and acceptance."}],questions:[{id:"q1",type:"theory",prompt:"Discuss offer and acceptance.",marks:5}]}],mocks:[{id:"m1",title:"2025 Authentic Exam Paper",questions:[{id:"mq1",type:"theory",prompt:"Analyse consideration in contract law.",marks:10}]}]};
+  await page.locator("#import-pack").setInputFiles({name:"authentic-law.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(simPack))});
+  await page.waitForFunction(()=>document.body.dataset.surface==="teach"&&!busy);
+  await tab("mock-exams");
+  assert.ok((await page.locator("#main").innerText()).includes("Authentic examination simulation"));
+  await click('[data-library="mock-paper"][data-index="0"]');
+  await visible(".testhead");
+  await idle();
+  assert.equal(await page.locator('[data-assessment-mode="simulation"]').count(),1);
+  assert.ok((await page.locator(".testmode").innerText()).includes("Authentic examination simulation"));
+  await home();
+  results.push({name:"Phase 5 assessment generation, MCQ-only theory, practical fields, mark consistency and simulation distinction",status:"passed"});
+  console.log("PASS Phase 5 assessment generation across unfamiliar subject");
+ }
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);

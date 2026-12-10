@@ -8,7 +8,9 @@
 - [x] Verify roadmap generation, lesson progression, and assessment continuation from an unfamiliar study guide without subject hardcoding.
 - [x] Phase 4: complete universal AI teaching sequence (13 subject-relevant structured sections, Start Lesson Assessment CTA) and safe structured educational renderer with subject-adapted visualisations.
 - [x] Verify lessons generated across three substantially different subjects using reusable safe educational components without hardcoding per-lesson pages.
+- [x] Phase 5: enforce global MCQ-only theory assessment generation (rejecting disguised theory, uniform MCQ positions, and inconsistent marks with bounded reject-and-regenerate), practical calculation/accounting/code fields preserving indentation, assessment progress (answered, remaining, completion), hidden pre-submission keys, and explicit training vs authentic simulation distinction.
+- [x] Verify generated assessment for an unfamiliar subject enforces MCQ-only theory (radios/checkboxes), practical written/code fields, consistent marks, local objective scoring, and authentic exam simulation distinction without breaking SDS600 data.
 
-## Active — Folio Phase 5
-- [ ] Enforce global MCQ-only theory assessment generation, practical written questions, and realistic examination formats across subjects.
-- [ ] Verify generated training assessments enforce MCQ-only theory, practical calculation/programming leaves, and local objective scoring without breaking authentic exam simulations.
+## Active — Folio Phase 6
+- [ ] Verify and complete answer protection, immutable submission snapshots, and backup/recovery workflows across refresh, navigation, subject switching, and retakes (Sections 17–19).
+- [ ] Verify answer persistence, refresh/subject-switch recovery, JSON/TXT backup and restoration, and immutable submission retakes across subjects.

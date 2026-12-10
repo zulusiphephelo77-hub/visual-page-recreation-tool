@@ -595,7 +595,7 @@ function renderTeaching() {
 }
 
 function progressCard(test) {
-  return '<section class="panel"><div class="folio-no">This assessment</div><h2>Answer progress</h2><div class="tally" id="tally"></div><div class="progress" id="meter" role="progressbar" aria-label="Answered questions"><span></span></div><details class="question-navigation"><summary>Jump to a question</summary><nav id="questionlinks" aria-label="Assessment questions"></nav></details></section>';
+  return '<section class="panel"><div class="folio-no">This assessment</div><h2>Answer progress</h2><div class="tally" id="tally"></div><p class="caption" id="remaining"></p><div class="progress" id="meter" role="progressbar" aria-label="Answered questions"><span></span></div><details class="question-navigation"><summary>Jump to a question</summary><nav id="questionlinks" aria-label="Assessment questions"></nav></details></section>';
 }
 
 function updateProgress() {
@@ -612,12 +612,14 @@ function updateProgress() {
     if(all)count++;
     return {i,all,some};
   });
-  const tally=$("#tally"),m=$("#meter"),links=$("#questionlinks");
+  const tally=$("#tally"),rem=$("#remaining"),m=$("#meter"),links=$("#questionlinks");
   const summary=count+" / "+groups.length;
   if(tally.dataset.progress!==summary){
     tally.innerHTML=count+'<small> / '+groups.length+' answered</small>';
     tally.dataset.progress=summary;
   }
+  const remText=(groups.length-count)+" remaining · "+(partCount?Math.round(100*filled/partCount):0)+"% complete";
+  if(rem&&rem.textContent!==remText)rem.textContent=remText;
   const setAttribute=(node,key,value)=>{
     const text=String(value);
     if(node.getAttribute(key)!==text)node.setAttribute(key,text);
@@ -652,25 +654,34 @@ function field(p, k, test) {
     programming: 12,
     scenario: 10
   } [p.type] || 5;
-  return '<textarea class="answer ' + (p.type === "programming" ? "code" : "") + '" data-key="' + k + '" id="' +
-    id + '" aria-labelledby="label-' + k + '" rows="' + rows + '" placeholder="' + esc(p.placeholder || (p.type ===
-      "programming" ? "Write your code here…" : p.type === "calculation" ? "Enter your calculation or answer…" :
-      "Your answer…")) + '">' + esc(v) + '</textarea>';
+  const code=p.type==="programming",tv=v==null?"":String(v);
+  return '<textarea class="answer '+(code?"code":"")+'" data-key="'+k+'" id="'+id+'" aria-labelledby="label-'+k+
+    '" rows="'+rows+'"'+(code?' spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"':"")+
+    ' placeholder="'+esc(p.placeholder||(code?"Write your code here…":p.type==="calculation"?
+    "Show your calculation, working, or accounting entry…":"Your answer…"))+'">'+(tv.startsWith("\n")?"\n":"")+esc(tv)+'</textarea>';
 }
+const isTrainingAssessment=(t,p=state.plan,k=activeKey())=>t?.training===true||(p?.training===true&&!k.startsWith("mock"));
+const partHint=p=>p.type==="single"?"Single-choice MCQ":p.type==="multi"?"Multiple-choice MCQ (select all that apply)":
+  p.type==="calculation"?"Written calculation / working":p.type==="programming"?"Code response":"Written response";
 
 function assessment(test) {
+  const mode=test.id==="setup"?"":isTrainingAssessment(test)
+    ?'<div class="testmode" data-assessment-mode="training"><span class="tag">MCQ-adapted training</span> Theory uses multiple-choice controls; practical tasks use written fields.</div>'
+    :'<div class="testmode" data-assessment-mode="simulation"><span class="tag">Authentic examination simulation</span> Preserves the original examination format.</div>';
   return '<section class="panel test"><header class="testhead"><h2 class="label">' + icon("list") + (test.id ===
       "setup" ? "Interactive check" : "Assessment questions") + '</h2><span class="meta">' + test.questions.length +
-    ' questions · ' + total(test) + ' marks</span></header>' +
+    ' questions · ' + total(test) + ' marks</span></header>' + mode +
     test.questions.map((q, i) => {
       const pts = q.parts ? q.parts.reduce((n, p) => n + p.marks, 0) : q.marks;
       return '<section id="question-' + i + '" class="question"><div class="row"><span class="qnum">QUESTION ' +
-        String(i + 1).padStart(2, "0") + '</span><span class="marks">' + pts + ' mark' + (pts === 1 ? "" : "s") +
-        '</span></div><h3 id="label-' + q.id + '">' + esc(q.prompt) + '</h3>' +
+        String(i + 1).padStart(2, "0") + '</span><span class="metas">' + (!q.parts && test.id !== "setup" ?
+        '<span class="tag">' + partHint(q) + '</span>' : "") + '<span class="marks">' + pts + ' mark' +
+        (pts === 1 ? "" : "s") + '</span></span></div><h3 id="label-' + q.id + '">' + esc(q.prompt) + '</h3>' +
         (q.parts ? q.parts.map((p, j) => {
           const k = q.id + "." + p.id;
           return '<div class="subpart"><div class="row"><span class="qnum">(' + String.fromCharCode(97 + j) +
-            ')</span><span class="marks">' + p.marks + ' marks</span></div><h4 id="label-' + k + '">' + esc(p
+            ')</span><span class="metas"><span class="tag">' + partHint(p) + '</span><span class="marks">' +
+            p.marks + ' mark' + (p.marks === 1 ? "" : "s") + '</span></span></div><h4 id="label-' + k + '">' + esc(p
               .prompt) + '</h4>' + field(p, k, test) + '</div>';
         }).join("") : field(q, q.id, test)) +
         (test.id === "setup" ? "" : '<div class="partorigin">' + esc(q.origin || "Tutor-created practice") + (q
@@ -848,9 +859,10 @@ function mockExamKey(index) {return index?"mock-"+index:"mock";}
 function mockExamCards(workspace,progress) {
   return availableMocks(workspace.plan).map((descriptor,i)=>{
     const k=mockExamKey(i),test=workspace.tests[k],paper=test||descriptor;
+    const mode=paper.training||(!workspace.plan.offline&&!workspace.plan.sample)?"MCQ-adapted training":"Authentic examination simulation";
     return '<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+
       esc(paper.title||("Mock exam "+(i+1)))+'</b><p>'+
-      (paper.questions?total(paper)+" marks":"Full course scope")+
+      (paper.questions?total(paper)+" marks":"Full course scope")+' · '+mode+
       '</p><p data-assessment-status="'+k+'">'+esc(progressLabels[progress.rows.get(k).status])+'</p></div>'+
       localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>';
   }).join("");
@@ -930,24 +942,33 @@ async function contextFor(index=state.current,markingTest=null) {
   };
 }
 
+const outputPredictRe=/\b(?:predict\s+(?:the\s+)?output|what\s+(?:is|will\s+be)\s+the\s+output|what\s+does\s+(?:this|the\s+following)\s+(?:code|program|snippet)\s+(?:output|print|return))\b/i;
+const theoryLeadRe=/^\s*(?:define|state\s+the\s+definition|explain|describe|compare|contrast|distinguish|differentiate|discuss|summari[sz]e|outline|list\s+the\s+assumptions|state\s+(?:the\s+)?assumptions?|interpret\s+the\s+(?:result|p-value|confidence|output)|identify\s+(?:the\s+)?(?:formula|syntax|error|bug|assumption|concept|correct)|what\s+is\s+(?:a|an|the)\s+(?:definition|difference|purpose|meaning|syntax|error|assumption)|which\s+(?:formula|syntax|statement|option|error))\b/i;
+const practicalTaskRe=/\b(?:calculate|compute|solve|derive|evaluate|find\s+the\s+(?:value|mean|variance|sum|total|balance|probability|residual|slope|intercept)|journal|ledger|balance\s+sheet|trial\s+balance|write|implement|complete|fix|correct\s+(?:the\s+)?(?:code|program|function)|debug|refactor|construct|create|store|print)\b/i;
+const disguisedTheory=(type,prompt)=>(type==="calculation"||type==="programming")&&typeof prompt==="string"&&
+  (outputPredictRe.test(prompt)||(theoryLeadRe.test(prompt)&&!practicalTaskRe.test(prompt)));
 // Training-only policy. Legacy packs and authentic simulations keep their original format.
 function validateTrainingPart(p) {
-  if (!["single","multi","calculation","programming"].includes(p?.type)) throw Error("Theory must use MCQ controls. Retry assessment generation.");
+  const fail=msg=>{const e=Error(msg);e.code="AI_RESPONSE_INVALID";throw e;};
+  if (!["single","multi","calculation","programming"].includes(p?.type)) fail("Theory must use MCQ controls. Retry assessment generation.");
+  if (disguisedTheory(p.type,p.prompt)) fail("Theory must use MCQ controls; do not disguise theory as a practical question.");
   if (["single","multi"].includes(p.type)) {
     const options=p.options;
     if (!Array.isArray(options) || options.length<4 || options.some(v=>typeof v!=="string" || !v.trim()) ||
-        new Set(options.map(v=>v.trim().toLowerCase())).size!==options.length) throw Error("Training MCQs need at least four distinct options.");
+        new Set(options.map(v=>v.trim().toLowerCase())).size!==options.length) fail("Training MCQs need at least four distinct options.");
     const key=p.correct;
     if (p.type==="single" ? typeof key!=="string" || !options.includes(key) :
-        !Array.isArray(key) || !key.length || key.length>=options.length || new Set(key).size!==key.length || key.some(v=>!options.includes(v))) throw Error("Training MCQ answer key is invalid.");
-    if (typeof p.model!=="string" || !p.model.trim()) throw Error("Training MCQs need a post-submission explanation.");
+        !Array.isArray(key) || !key.length || key.length>=options.length || new Set(key).size!==key.length || key.some(v=>!options.includes(v))) fail("Training MCQ answer key is invalid.");
+    if (typeof p.model!=="string" || !p.model.trim()) fail("Training MCQs need a post-submission explanation.");
   }
   return p;
 }
 function validateGeneratedAssessment(raw) {
   if (!responseRecord(raw) || !Array.isArray(raw.questions) || !raw.questions.length ||
-      (raw.title!==undefined && !responseText(raw.title))) invalidTutorResponse("assessment");
-  let allocation=0;
+      (raw.title!==undefined && !responseText(raw.title)) ||
+      (raw.totalMarks!==undefined && (!Number.isSafeInteger(raw.totalMarks) || raw.totalMarks<1))) invalidTutorResponse("assessment");
+  let allocation=0,singleCount=0;
+  const singlePos=new Set();
   function metadata(q) {
     if (!responseRecord(q) || !responseText(q.prompt)) invalidTutorResponse("question prompt");
     const clean={prompt:q.prompt};
@@ -968,6 +989,7 @@ function validateGeneratedAssessment(raw) {
     if (p.type==="single" || p.type==="multi") {
       clean.options=p.options.slice();
       clean.correct=Array.isArray(p.correct)?p.correct.slice():p.correct;
+      if (p.type==="single") {singleCount++;singlePos.add(clean.options.indexOf(clean.correct));}
     } else {
       if(p.options!==undefined) invalidTutorResponse("practical question options");
       if(p.correct!==undefined) {
@@ -983,10 +1005,14 @@ function validateGeneratedAssessment(raw) {
     const origin=q.origin==="Original exam question" && responseText(q.source)?"Original exam question":"Tutor-created practice";
     if(q.parts!==undefined) {
       if(!Array.isArray(q.parts) || !q.parts.length) invalidTutorResponse("subquestions");
-      return {...clean,id:"q"+(i+1),origin,parts:q.parts.map((p,j)=>({...part(p),id:"p"+(j+1)}))};
+      const parts=q.parts.map((p,j)=>({...part(p),id:"p"+(j+1)}));
+      if(q.marks!==undefined && q.marks!==parts.reduce((n,p)=>n+p.marks,0)) invalidTutorResponse("question marks");
+      return {...clean,id:"q"+(i+1),origin,parts};
     }
     return {...part(q),id:"q"+(i+1),origin};
   });
+  if ((raw.totalMarks!==undefined && raw.totalMarks!==allocation) || (singleCount>=3 && singlePos.size<=1))
+    invalidTutorResponse(singleCount>=3 && singlePos.size<=1 ? "MCQ answer positions" : "assessment total marks");
   return {title:raw.title,questions};
 }
 function normalizeTest(raw,id,title) {
@@ -1087,19 +1113,39 @@ async function ensureTest(r=studyRequest(state.current)) {
     if (r.workspace.tests[r.k]) return;
     const {course,k,mock,index,mockIndex}=r, info=course.lessons[index];
     const local=course.offline||course.sample;
-    let raw;
-    if (local) raw=mock ? availableMocks(course)[mockIndex] : info;
-    else {
+    let test;
+    if (local) {
+      const raw=mock ? availableMocks(course)[mockIndex] : info;
+      requireStudyOwner(r);
+      if (!raw || !Array.isArray(raw.questions) || !raw.questions.length)
+        throw Error("The tutor returned an empty assessment. Retry generation.");
+      const title=mock?(raw.title||"Final mock examination"):"Lesson "+(index+1)+" · "+info.title;
+      test={id:course.id+"/"+k,subject:course.subject,title,questions:structuredClone(raw.questions)};
+    } else {
       const context=await contextFor(index);
       requireStudyOwner(r);
-      raw=await ask(mock?"mock":"test",{...context,papers:r.workspace.files.filter(f=>["Previous examination","Practice test","Question bank","Calculation test","Programming test","Past paper"].includes(f.role)).map(f=>({id:f.id,name:f.name})),lesson:mock?"Full course":r.workspace.lessons[k]});
+      const papers=r.workspace.files.filter(f=>["Previous examination","Practice test","Question bank","Calculation test","Programming test","Past paper"].includes(f.role)).map(f=>({id:f.id,name:f.name}));
+      const lessonPayload=mock?"Full course":r.workspace.lessons[k];
+      let retryReason="";
+      for (let attempt=0; attempt<2; attempt++) {
+        try {
+          const raw=await ask(mock?"mock":"test",{...context,papers,lesson:lessonPayload,...(retryReason?{retryReason}:{})});
+          requireStudyOwner(r);
+          if (!raw || !Array.isArray(raw.questions) || !raw.questions.length) invalidTutorResponse("assessment");
+          const title=mock?(raw.title||"Final mock examination"):"Lesson "+(index+1)+" · "+info.title;
+          test=normalizeTest(raw,course.id+"/"+k,title);
+          break;
+        } catch (err) {
+          requireStudyOwner(r);
+          if (err?.code==="AI_RESPONSE_INVALID" && attempt===0) {
+            retryReason=errorText(err);
+            progress("Regenerating invalid assessment questions…");
+            continue;
+          }
+          throw err;
+        }
+      }
     }
-    requireStudyOwner(r);
-    if (!raw || !Array.isArray(raw.questions) || !raw.questions.length)
-      throw Error("The tutor returned an empty assessment. Retry generation.");
-    const title=mock?(raw.title||"Final mock examination"):"Lesson "+(index+1)+" · "+info.title;
-    const test=local?{id:course.id+"/"+k,subject:course.subject,title,questions:structuredClone(raw.questions)}:
-      normalizeTest(raw,course.id+"/"+k,title);
     if (!r.workspace.tests[k]) {r.workspace.tests[k]=test;save();}
   });
 }

@@ -2684,3 +2684,106 @@ test("Phase 4 teaching validation and safe structured renderer cover all 15 comp
  assert.throws(()=>run("schemaPack({schema:'folio-pack-v1',subject:'S',lessons:[{id:'l1',title:'L',sections:[{title:'T',text:'X',visual:{type:'slider',title:'Bad',controls:[{id:'x',label:'X',min:0,max:10,step:1,value:5}],outputs:[{label:'O',expr:'alert(1)'}]}}],questions:[{id:'q1',type:'single',prompt:'P',options:['A','B'],correct:'A',marks:1}]}],mocks:"+JSON.stringify(mockPaper)+"})"),/invalid/);
  assert.equal(run("schemaPack({schema:'folio-pack-v1',subject:'S',lessons:[{id:'l1',title:'L',sections:[{title:'T',text:'X',visual:{type:'timeline',title:'Steps',events:[{marker:'1',title:'Start',detail:'Go'}]}}],questions:[{id:'q1',type:'single',prompt:'P',options:['A','B'],correct:'A',marks:1}]}],mocks:"+JSON.stringify(mockPaper)+"}).subject"),"S");
 });
+
+test("Phase 5 training validation rejects disguised theory, uniform MCQ positions and inconsistent marks",()=>{
+ const run=load();
+ const mcq=(prompt,idx)=>({prompt,type:"single",marks:2,options:["A","B","C","D"],correct:["A","B","C","D"][idx],model:"Detailed explanation."});
+ for(const bad of [
+  {type:"calculation",prompt:"Define marginal cost.",marks:2},
+  {type:"calculation",prompt:"Compare LIFO and FIFO inventory valuation.",marks:2},
+  {type:"calculation",prompt:"State the assumptions of ordinary least squares.",marks:2},
+  {type:"calculation",prompt:"Interpret the p-value of 0.02 in context.",marks:2},
+  {type:"programming",prompt:"What is the output of print(3 * 4)?",marks:2},
+  {type:"programming",prompt:"Predict the output of the loop below.",marks:2},
+  {type:"programming",prompt:"Identify the syntax error in def f(x) return x.",marks:2}
+ ]){
+  assert.throws(()=>run("validateTrainingPart("+JSON.stringify(bad)+")"),e=>e.code==="AI_RESPONSE_INVALID"&&/Theory must/.test(e.message));
+ }
+ for(const ok of [
+  {type:"calculation",prompt:"Calculate total contribution for 40 units at R15 each.",marks:3,correct:600},
+  {type:"calculation",prompt:"Prepare the journal entry for cash sales of R500.",marks:4},
+  {type:"programming",prompt:"Write a Python function to compute net profit.",marks:4},
+  {type:"programming",prompt:"Debug the loop so it handles an empty list.",marks:3}
+ ]) assert.equal(run("validateTrainingPart("+JSON.stringify(ok)+").type"),ok.type);
+ assert.throws(()=>run("validateGeneratedAssessment("+JSON.stringify({questions:[mcq("Q1",0),mcq("Q2",0),mcq("Q3",0)]})+")"),e=>e.code==="AI_RESPONSE_INVALID"&&/positions/.test(e.message));
+ assert.throws(()=>run("validateGeneratedAssessment("+JSON.stringify({questions:[{prompt:"Group",marks:10,parts:[mcq("a",1),{type:"calculation",prompt:"Calculate 2+2.",marks:3}]}]})+")"),e=>e.code==="AI_RESPONSE_INVALID"&&/marks/.test(e.message));
+ assert.throws(()=>run("validateGeneratedAssessment("+JSON.stringify({totalMarks:9,questions:[mcq("Q1",1),{type:"calculation",prompt:"Calculate 2+2.",marks:3}]})+")"),e=>e.code==="AI_RESPONSE_INVALID"&&/total marks/.test(e.message));
+ const valid=run("validateGeneratedAssessment("+JSON.stringify({totalMarks:11,questions:[mcq("Q1",1),mcq("Q2",2),{prompt:"Mixed",marks:5,parts:[mcq("Part a",3),{type:"calculation",prompt:"Calculate 6*7.",marks:3,correct:42}]},{type:"programming",prompt:"Write a Python helper.",marks:2}]})+")");
+ assert.equal(valid.questions.length,4);
+ assert.equal(run("total({questions:"+JSON.stringify(valid.questions)+"})"),11);
+});
+
+test("Phase 5 ensureTest rejects and regenerates invalid assessments once, respects ownership and never regenerates published tests",async()=>{
+ const run=load({Materials:{get:async()=>({digest:"source digest"})}});
+ run(`save=()=>{};progress=t=>statuses.push(t);var statuses=[],calls=[];
+  state=fresh();sessionKey='room';state.plan={id:'c1',subject:'Cost Accounting',lessons:[{title:'Break-even',topics:['CM'],refs:['guide.md']}]};
+  state.lessons['lesson-0']={title:'Break-even',sections:[{title:'Intro',text:'Text'}]};
+  contextFor=async()=>({subject:'Cost Accounting',sources:'guide text'});
+  ask=async(task,ctx)=>{
+   calls.push({task,retryReason:ctx.retryReason||''});
+   if(calls.length===1)return {title:'Bad',questions:[{type:'calculation',prompt:'Define fixed cost.',marks:2}]};
+   return {title:'Break-even check',questions:[
+    {type:'single',prompt:'Which defines fixed cost?',options:['Constant in range','Varies per unit','Equals profit','Zero at rest'],correct:'Constant in range',marks:2,model:'Fixed costs stay constant within the relevant range.'},
+    {type:'calculation',prompt:'Calculate break-even units for fixed cost 1000 and margin 25.',marks:3,correct:40}
+   ]};
+  };`);
+ await run("ensureTest()");
+ assert.equal(run("calls.length"),2);
+ assert.match(run("calls[1].retryReason"),/Theory must/);
+ assert.ok(run("statuses").some(s=>/Regenerating/.test(s)));
+ assert.equal(run("state.tests['lesson-0'].questions.length"),2);
+ assert.equal(run("total(state.tests['lesson-0'])"),5);
+ // Already published assessment must not regenerate while in progress.
+ await run("ensureTest()");
+ assert.equal(run("calls.length"),2);
+ // Non-validation errors (e.g. AI_SERVICE_UNAVAILABLE) must NOT trigger auto-regeneration.
+ run("delete state.tests['lesson-0'];calls=[];ask=async()=>{calls.push('unavail');throw tutorServiceError('AI_SERVICE_UNAVAILABLE','Down');}");
+ await assert.rejects(run("ensureTest()"),e=>e.code==="AI_SERVICE_UNAVAILABLE");
+ assert.equal(run("calls.length"),1);
+ // Bounded to 2 attempts if still invalid.
+ run("calls=[];ask=async()=>{calls.push('bad');return {questions:[{type:'calculation',prompt:'Define variable cost.',marks:2}]};}");
+ await assert.rejects(run("ensureTest()"),e=>e.code==="AI_RESPONSE_INVALID");
+ assert.equal(run("calls.length"),2);
+ // Ownership change aborts before regeneration.
+ run("calls=[];ask=async()=>{calls.push('stale');sessionKey='other-room';return {questions:[{type:'calculation',prompt:'Define variable cost.',marks:2}]};}");
+ await assert.rejects(run("ensureTest()"),/no longer active/);
+ assert.equal(run("calls.length"),1);
+});
+
+test("Phase 5 assessment interface distinguishes training from authentic simulations, hides keys, preserves code whitespace and shows remaining count",()=>{
+ const nodes={
+  "#tally":{dataset:{},innerHTML:""},
+  "#remaining":{textContent:""},
+  "#meter":{attrs:{},getAttribute(k){return this.attrs[k]||null;},setAttribute(k,v){this.attrs[k]=String(v);},firstElementChild:{style:{width:""}}},
+  "#questionlinks":{dataset:{},innerHTML:""}
+ };
+ const run=load({document:{addEventListener(){},body:{dataset:{}},querySelector:s=>nodes[s]||null}},true);
+ run(`state=fresh();state.plan={id:'c1',subject:'Demo',lessons:[{title:'L1'}]};
+  var trainTest={id:'c1/lesson-0',subject:'Demo',title:'Lesson 1',training:true,questions:[
+   {id:'q1',type:'single',prompt:'Pick definition',options:['A','B','C','D'],correct:'B',model:'SECRET_EXPLANATION',marks:2},
+   {id:'q2',prompt:'Mixed question',parts:[
+    {id:'p1',type:'multi',prompt:'Select all true',options:['X','Y','Z','W'],correct:['X','Z'],model:'SECRET_MULTI',marks:1},
+    {id:'p2',type:'programming',prompt:'Write indented Python',marks:3}
+   ]}
+  ]};
+  state.answers[trainTest.id]={'q2.p2':'\\n    def f(x):\\n        return x + 1'};`);
+ const trainHtml=run("assessment(trainTest)");
+ assert.ok(trainHtml.includes('data-assessment-mode="training"'));
+ assert.ok(trainHtml.includes("MCQ-adapted training"));
+ assert.ok(trainHtml.includes("1 mark</span>"));
+ assert.ok(!trainHtml.includes("SECRET_EXPLANATION"));
+ assert.ok(!trainHtml.includes("SECRET_MULTI"));
+ assert.ok(trainHtml.includes('spellcheck="false"'));
+ assert.ok(trainHtml.includes(">\n\n    def f(x):\n        return x + 1</textarea>"));
+ // Authentic simulation (e.g., SDS600 mock) is clearly distinguished without altering unsignedTest.
+ run("var simTest={id:'pack-sds600-v2/mock',subject:'SDS600',title:'Paper 1',questions:SDS600Expanded.mocks[0].questions};");
+ const simHtml=run("assessment(simTest)");
+ assert.ok(simHtml.includes('data-assessment-mode="simulation"'));
+ assert.ok(simHtml.includes("Authentic examination simulation"));
+ assert.equal(run("unsignedTest(simTest).training"),undefined);
+ // Remaining count and completion percentage update accurately.
+ run("state.tests['lesson-0']=trainTest;state.view='test';state.current=0;updateProgress();");
+ assert.equal(nodes["#remaining"].textContent,"2 remaining · 33% complete");
+ run("state.answers[trainTest.id].q1='B';state.answers[trainTest.id]['q2.p1']=['X'];updateProgress();");
+ assert.equal(nodes["#remaining"].textContent,"0 remaining · 100% complete");
+});

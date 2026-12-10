@@ -393,6 +393,21 @@ h1 {
   color: var(--muted);
   text-align: right
 }
+.testmode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 21px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border-bottom: 1px solid var(--line)
+}
+.testmode[data-assessment-mode=simulation] {
+  background: var(--warning-bg);
+  color: var(--ink)
+}
 
 .question {
   padding: 20px 22px 22px
@@ -461,7 +476,8 @@ h1 {
 }
 
 .answer.code {
-  font-family: var(--mono)
+  font-family: var(--mono);
+  tab-size: 4
 }
 
 .choices {
@@ -790,7 +806,8 @@ h1 {
 .feedback,
 .submission {
   white-space: pre-wrap;
-  overflow-wrap: anywhere
+  overflow-wrap: anywhere;
+  tab-size: 4
 }
 
 .prose p {
@@ -1151,6 +1168,10 @@ button[aria-current=page] {
   .side .tally {
     float: right;
     font: 14px var(--mono)
+  }
+  .side #remaining {
+    clear: both;
+    margin-top: 4px
   }
 
   .side .progress {

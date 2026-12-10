@@ -9,11 +9,11 @@ const input = z.object({
 });
 
 const assessment = `Return {title,questions:[{id,prompt,topic,origin,source,type,marks,options?,correct?,model?}]}.
-Questions may have parts:[{id,prompt,type,marks,options?,correct?,model?}] instead of marks/type. Each leaf has its own positive integer marks, unique id and prompt.
-Training types are ONLY single, multi, calculation and programming. ALL definitions, theory, conceptual explanations, comparisons, formula identification, result interpretation, hypothesis decisions and code-output prediction MUST be single or multi MCQs. Never disguise a theory prompt as a practical type. Calculation is for numerical working; programming is for actual code completion, debugging or writing. Split mixed tasks into appropriate leaves.
-For every MCQ include at least four distinct plausible options, vary correct positions, provide correct as the exact option string or nonempty array of correct strings for multi, and model as a detailed explanation for post-submission feedback. Never put hints or the answer in the prompt. The client marks choices locally and hides keys and explanations in the assessment UI; local keys are technically inspectable.
-Use origin "Original exam question" only when the exact question appears in the supplied past paper and include the actual source location. For original questions include paperId from the supplied papers list only when the source is unambiguous; otherwise omit paperId. Otherwise use "Tutor-created practice". Authentic imported or bundled examination simulations retain their original format; generated assessments are adapted training.
-Test all relevant taught concepts from easiest to hardest, using supplied paper marks and pointers. For practical written tasks, omit correct and model unless providing an exact numeric answer; do not invent marks for subjective work.`;
+Questions may have parts:[{id,prompt,type,marks,options?,correct?,model?}] instead of marks/type. Each leaf has its own positive integer marks, unique id and prompt; total marks equal the sum of all leaf marks.
+Training types are ONLY single, multi, calculation and programming. ALL definitions, explanations, comparisons, conceptual understanding, formula identification, assumptions, result interpretation, hypothesis decisions, scenario-based theory, programming theory, code-output prediction, syntax identification and error identification MUST be single or multi MCQs. Never disguise theory as calculation or programming. Calculation is for mathematical, statistical or accounting calculations and entries; programming is for writing, completing, correcting or debugging actual code. Split mixed theory and practical tasks into independently marked subquestions (parts).
+For every MCQ include at least four distinct realistic options, vary correct answer positions across questions, provide correct as the exact option string or nonempty array of correct strings for multi, and model as a detailed post-submission explanation. Never put hints or the answer in the prompt. The client marks choices locally and hides keys and explanations before submission; local keys are technically inspectable.
+Use origin "Original exam question" only when the exact question appears in the supplied past paper and include the actual source location. For original questions include paperId from the supplied papers list only when the source is unambiguous; otherwise omit paperId. Otherwise use "Tutor-created practice". Authentic imported or bundled examination simulations retain their original format; generated assessments are MCQ-adapted training.
+Test all relevant taught concepts from easiest to hardest using supplied paper marks and pointers. If retryReason is supplied, fix every issue it names. For practical written tasks, omit correct and model unless providing an exact numeric answer; do not invent marks for subjective work.`;
 
 const instructions = {
   chat: `Answer the learner's current request about the selected document or folder. Use only its supplied source material. Cite actual filenames and available page, slide, sheet or section labels in the answer. Support follow-up questions using the supplied conversation. Distinguish your examples from source facts. If the sources do not contain an answer, explain what is missing. For a structured course, direct the learner to the Teach tab. For an assessment already in progress do not give its solutions before submission. Return {answer:string} in readable plain text.`,
@@ -178,6 +178,13 @@ const teachingSection = z.object({
   expandables: z.array(z.object({ title: nonEmpty, body: nonEmpty })).min(1).max(12).optional(),
   visual: teachingVisual.optional(),
 });
+const outputPredictRe = /\b(?:predict\s+(?:the\s+)?output|what\s+(?:is|will\s+be)\s+the\s+output|what\s+does\s+(?:this|the\s+following)\s+(?:code|program|snippet)\s+(?:output|print|return))\b/i;
+const theoryLeadRe = /^\s*(?:define|state\s+the\s+definition|explain|describe|compare|contrast|distinguish|differentiate|discuss|summari[sz]e|outline|list\s+the\s+assumptions|state\s+(?:the\s+)?assumptions?|interpret\s+the\s+(?:result|p-value|confidence|output)|identify\s+(?:the\s+)?(?:formula|syntax|error|bug|assumption|concept|correct)|what\s+is\s+(?:a|an|the)\s+(?:definition|difference|purpose|meaning|syntax|error|assumption)|which\s+(?:formula|syntax|statement|option|error))\b/i;
+const practicalTaskRe = /\b(?:calculate|compute|solve|derive|evaluate|find\s+the\s+(?:value|mean|variance|sum|total|balance|probability|residual|slope|intercept)|journal|ledger|balance\s+sheet|trial\s+balance|write|implement|complete|fix|correct\s+(?:the\s+)?(?:code|program|function)|debug|refactor|construct|create|store|print)\b/i;
+function disguisedTheory(type: string, prompt: string): boolean {
+  if (type !== "calculation" && type !== "programming") return false;
+  return outputPredictRe.test(prompt) || (theoryLeadRe.test(prompt) && !practicalTaskRe.test(prompt));
+}
 const questionFields = z.object({
   prompt: nonEmpty, topic:z.string().optional(), source:z.string().optional(),
   model:z.string().optional(), rubric:z.string().optional(), origin:z.string().optional(),
@@ -200,20 +207,35 @@ const leaf = questionFields.extend({
       : Array.isArray(key) && key.length>0 && key.length<options.length &&
         new Set(key).size===key.length && key.every(v=>options.includes(v));
   }
-  return p.options===undefined && (p.correct===undefined ||
+  return !disguisedTheory(p.type, p.prompt) && p.options===undefined && (p.correct===undefined ||
     (p.type==="calculation" && typeof p.correct==="number" && Number.isFinite(p.correct)));
 });
-const assessmentEnvelope = z.object({title:nonEmpty.optional(),questions:z.array(z.union([
-  questionFields.extend({parts:z.array(leaf).min(1)}),leaf
-])).min(1)}).refine(({questions})=>{
-  let total=0;
+const groupQuestion = questionFields.extend({
+  parts:z.array(leaf).min(1),
+  marks:z.number().int().positive().safe().optional(),
+}).refine(q=>q.marks===undefined || q.marks===q.parts.reduce((n,p)=>n+p.marks,0))
+  .transform(({marks:_m,...rest})=>rest);
+const assessmentEnvelope = z.object({
+  title:nonEmpty.optional(),
+  totalMarks:z.number().int().positive().safe().optional(),
+  questions:z.array(z.union([groupQuestion,leaf])).min(1),
+}).refine(({questions,totalMarks})=>{
+  let total=0,singleCount=0;
+  const singlePos=new Set<number>();
   for(const q of questions){
-    if(q.parts) for(const p of q.parts) total+=p.marks;
-    else if("marks" in q) total+=q.marks;
-    if(!Number.isSafeInteger(total))return false;
+    const ps="parts" in q ? q.parts : [q];
+    for(const p of ps){
+      total+=p.marks;
+      if(!Number.isSafeInteger(total))return false;
+      if(p.type==="single" && p.options && typeof p.correct==="string"){
+        singleCount++;
+        singlePos.add(p.options.indexOf(p.correct));
+      }
+    }
   }
-  return total>0;
-});
+  if(total<=0 || (totalMarks!==undefined && totalMarks!==total))return false;
+  return singleCount<3 || singlePos.size>1;
+}).transform(({totalMarks:_t,...rest})=>rest);
 const markRequest = z.object({
   questions:z.array(z.object({key:nonEmpty,marks:z.number().int().positive().safe()})).min(1),
   answers:z.record(z.union([z.string(),z.array(z.string())])),
