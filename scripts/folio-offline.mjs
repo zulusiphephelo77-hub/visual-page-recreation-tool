@@ -7,9 +7,9 @@ import {minifySync} from "vite";
 const base=new URL("../public/exam-tutor/",import.meta.url);
 const read=name=>readFileSync(new URL(name,base),"utf8").replace(/\r\n/g,"\n");
 const compactCss=css=>css.replace(/\/\*[\s\S]*?\*\//g,"").replace(/\s*\n\s*/g,"").replace(/\s*([{};,])\s*/g,"$1").replace(/:\s+/g,":").replace(/;}/g,"}");
-// Strip comments and redundant whitespace on classic scripts without mangling or altering semantics.
+// Compact non-legacy classic scripts (local-only mangle, no cross-file constant folding, archives untouched).
 const compactJs=(js,name)=>{
- const {code,errors}=minifySync(name,js,{mangle:false,compress:false});
+ const {code,errors}=minifySync(name,js,{module:false,compress:false,mangle:{toplevel:false}});
  assert.deepEqual(errors||[],[],"Failed to compact "+name);
  new Script(code,{filename:name});
  return code;

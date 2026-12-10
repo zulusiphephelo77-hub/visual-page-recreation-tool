@@ -10,7 +10,7 @@ source-revision: 92b732fbdcd6c4cd2630b5055ac5e1ec12f28c1d
 The original file and extracted units must be associated with the owning subject without treating an upload button as successful durable storage.
 
 ## Source of truth
-[IndexedDB open and storage transaction](../../../public/exam-tutor/materials.js#L12), [transaction completion](../../../public/exam-tutor/materials.js#L43), [upload registration](../../../public/exam-tutor/library.js#L802), [relevant source retrieval](../../../public/exam-tutor/library.js#L1786).
+[IndexedDB open and storage transaction](../../../public/exam-tutor/materials.js#L12), [transaction completion](../../../public/exam-tutor/materials.js#L43), [upload registration](../../../public/exam-tutor/library.js#L802), [relevant source retrieval](../../../public/exam-tutor/library.js#L1792).
 
 ## Connected to
 [Subject workspace](subject-workspace.md), [document import](../processes/document-import.md), and [authorised AI request](../processes/ai-request.md) for online extraction when needed.

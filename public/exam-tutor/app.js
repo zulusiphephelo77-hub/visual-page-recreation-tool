@@ -162,7 +162,7 @@ function updateSaved() {
   const node=$("#saved");
   if(node) {
     const status=savedStatus();
-    node.textContent=status.text;
+    if(node.textContent!==status.text)node.textContent=status.text;
     node.parentElement.classList.toggle("warn",!status.ok);
   }
   if (typeof refreshWriteRecovery==="function") refreshWriteRecovery();
@@ -939,7 +939,7 @@ function renderRoadmap(){
  let ch="";
  const rows=plan.lessons.map((l,i)=>{
   const k="lesson-"+i,r=p.rows.get(k),h=l.chapter&&l.chapter!==ch?'<h3 class="chapter-title">'+esc(l.chapter)+'</h3>':"";ch=l.chapter;
-  return h+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+(list(l.refs).length?' · '+sourceText(l.refs):"")+'</p>'+(list(l.prerequisites).length?'<p>Prerequisites: '+esc(list(l.prerequisites).join(", "))+'</p>':"")+'<div class="metas">'+tg(lessonStateLabels[r.stage],' data-lesson-state="'+k+'"')+modeTag(!ed||Boolean(state.lessons[k]))+(r.skipped?tg("Skipped"):"")+(l.supplementary?tg("Supplementary"):"")+(rec===i?tg("Recommended"):"")+'</div><p data-assessment-status="'+k+'">'+esc(progressLabels[r.status])+'</p></div><div class="actions"><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(r.submitted?"Review":r.stage==="studying"||r.stage==="assessmentInProgress"?"Continue":"Study")+'</button>'+rb("skip",i,r.skipped?"Include":"Skip")+'</div></div>';
+  return h+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+(list(l.refs).length?' · '+sourceText(l.refs):"")+'</p>'+(list(l.prerequisites).length?'<p>Prerequisites: '+esc(list(l.prerequisites).join(", "))+'</p>':"")+'<div class="metas">'+tg(lessonStateLabels[r.stage],' data-lesson-state="'+k+'" data-stage="'+r.stage+'"')+modeTag(!ed||Boolean(state.lessons[k]))+(r.skipped?tg("Skipped"):"")+(l.supplementary?tg("Supplementary"):"")+(rec===i?tg("Recommended"):"")+'</div><p data-assessment-status="'+k+'">'+esc(progressLabels[r.status])+'</p></div><div class="actions"><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(r.submitted?"Review":r.stage==="studying"||r.stage==="assessmentInProgress"?"Continue":"Study")+'</button>'+rb("skip",i,r.skipped?"Include":"Skip")+'</div></div>';
  }).join("");
  const adj=ed?'<details class="panel" id="roadmap-adjust"><summary>Review and adjust roadmap</summary><p class="caption">'+(st?"Reorder, mark supplementary, remove, or add lessons before study begins.":"Order locks after study begins to protect saved answers.")+'</p>'+plan.lessons.map((l,i)=>'<div class="fileline"><span class="filename">'+String(i+1).padStart(2,"0")+' · '+esc(l.title)+'</span><div class="actions">'+(st&&i?rb("up",i,"Up"):"")+(st&&i<plan.lessons.length-1?rb("down",i,"Down"):"")+rb("supp",i,l.supplementary?"Core":"Supplementary")+(st&&plan.lessons.length>1?rb("del",i,"Remove"):"")+'</div></div>').join("")+'<form id="add-lesson-form" class="compact-form"><label class="formlabel">Add lesson<input id="new-lesson-title" maxlength="140" required placeholder="Lesson title"></label><label class="formlabel">Topics<input id="new-lesson-topics" maxlength="240" placeholder="Comma-separated subtopics"></label><label class="option"><input type="checkbox" id="new-lesson-supp">Supplementary</label><button class="btn alt">Add to roadmap</button></form></details>':"";
  const mocks=mockExamCards(state,p),sources=plan.sources||state.files.map(f=>[f.name,f.role]);

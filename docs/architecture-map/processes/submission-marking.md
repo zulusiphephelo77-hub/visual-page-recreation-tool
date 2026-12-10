@@ -10,7 +10,7 @@ source-revision: 92b732fbdcd6c4cd2630b5055ac5e1ec12f28c1d
 Current assessment draft scoped to a [subject workspace](../objects/subject-workspace.md).
 
 ## Movement
-1. [Submit](../../../public/exam-tutor/attempts.js#L858) freezes original questions and exact answers.
+1. [Submit](../../../public/exam-tutor/attempts.js#L859) freezes original questions and exact answers.
 2. [Persist the immutable attempt](../../../public/exam-tutor/attempts.js#L227) with a same-assessment history guard.
 3. Check the write completed (not merely the IndexedDB request); recover the same attempt ID on retry.
 4. [Grade only the saved attempt](../../../public/exam-tutor/attempts.js#L746), retaining prior valid marks.

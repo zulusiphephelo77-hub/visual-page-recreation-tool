@@ -849,7 +849,8 @@ async function finishGrade(a, rows, insights, expected=a.result, presentation=gr
   change("results");
   if (current && a.k.startsWith("lesson-") && state.plan && !isOff()) {
     const index = nextLessonIndex(state, Number(a.k.slice(7)));
-    if (index < state.plan.lessons.length) ensureLesson(index).then(() => {
+    if (index < state.plan.lessons.length && !state.lessons["lesson-" + index] &&
+        (typeof navigator === "undefined" || navigator.onLine !== false)) ensureLesson(index).then(() => {
       if (tab === "results" && state.results[a.k] === result) render();
     }).catch(() => {
       /* The Continue button retries preparation on demand. */ });

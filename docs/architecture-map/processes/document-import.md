@@ -13,7 +13,7 @@ Selected learner file and existing [subject workspace](../objects/subject-worksp
 1. [Queue and verify upload ownership](../../../public/exam-tutor/library.js#L739) before accepting a file.
 2. [Extract supported document units](../../../public/exam-tutor/materials.js#L67); preserve original bytes and processing failures.
 3. [Register document and durable source](../../../public/exam-tutor/library.js#L802); [add files](../../../public/exam-tutor/library.js#L906) with owner checks and recovery.
-4. Retrieve only [relevant excerpts](../../../public/exam-tutor/library.js#L1786) for subsequent teaching.
+4. Retrieve only [relevant excerpts](../../../public/exam-tutor/library.js#L1792) for subsequent teaching.
 
 ## Output
 A discoverable [study source](../objects/study-source.md) in its original subject, or a recoverable error; never an invented successful upload.

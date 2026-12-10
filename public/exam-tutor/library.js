@@ -1139,18 +1139,23 @@ async function generateExamPrep(mode,opts={}) {
     change("test");
   },{operationGuard:req.owns});
 }
-async function generateRevisionGuide() {
+async function generateRevisionGuide(force=false) {
   if (busy||catalogRestoreError||workspaceRecoveryActive()||!state.plan) return;
   if (isOff()) throw Error("Generating new explanations requires live AI. Review saved lessons and feedback offline.");
   const rev=weakTopicsFromResults();
   if (!rev.weakTopics.length) throw Error("No weak topics from marked results yet.");
-  const course=state.plan,sig=weakSig(rev),req=ownedSourceRequest(()=>weakSig(weakTopicsFromResults())===sig);
+  const course=state.plan,sig=weakSig(rev);
+  if (!force&&state.revisionGuide?.courseId===course.id&&state.revisionGuide.sig===sig&&state.revisionGuide.sections?.length) {
+    toast("Revision explanations are already up to date for these weak topics.");
+    return;
+  }
+  const req=ownedSourceRequest(()=>weakSig(weakTopicsFromResults())===sig);
   return run("Building adaptive revision explanations…",async()=>{
     req.check();const ctx=await contextFor(state.current);req.check();
     const tps=rev.weakTopics.map(w=>w.topic);
     const p=validateTeachingResponse(await req.ask("lesson",{...ctx,revisionMode:true,weakTopics:weakSummary(rev),lesson:{title:"Adaptive revision: "+tps.slice(0,3).join(", "),topics:tps,refs:[]}}));
     req.check();
-    state.revisionGuide={courseId:course.id,topics:tps,sections:p.sections,time:Date.now()};
+    state.revisionGuide={courseId:course.id,sig,topics:tps,sections:p.sections,time:Date.now()};
     save();render();
   },{operationGuard:req.owns});
 }
@@ -1313,6 +1318,7 @@ function render() {
   else if (tab === "revision") body = renderRevision();
   else body = renderOverview();
   $("#main").innerHTML = (room ? roomNavigation() : "") + status + '<div id="write-recovery"></div>' + body;
+  $("#main").setAttribute?.("aria-busy", busy ? "true" : "false");
   if (busy) $("#main").querySelectorAll("button,input,select,textarea").forEach(el => el.disabled = true);
   updateProgress();
   paintExamTimer();
@@ -1574,9 +1580,9 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("change", e => {
   const el = e.target;
-  if (el.id === "library-upload") addFiles(el.files, $("#destination").value).catch(report);
-  if (el.id === "sds-upload") addFiles(el.files, sdsFolderId).catch(report);
-  if (el.id === "folder-upload") addFiles(el.files, workspaceFolderId()).catch(report);
+  if (el.id === "library-upload") { const fs=Array.from(el.files||[]); el.value=""; addFiles(fs, $("#destination").value).catch(report); }
+  if (el.id === "sds-upload") { const fs=Array.from(el.files||[]); el.value=""; addFiles(fs, sdsFolderId).catch(report); }
+  if (el.id === "folder-upload") { const fs=Array.from(el.files||[]); el.value=""; addFiles(fs, workspaceFolderId()).catch(report); }
   if (el.dataset.move) {
     try {
       if (moveDocumentFolder(el.dataset.move, el.value)) {
@@ -1602,7 +1608,7 @@ document.addEventListener("change", e => {
     readerIndex = Number(el.value);
     loadReader(visibleFiles()[readerIndex]);
   }
-  if (el.id === "import-pack") importPack(el.files[0]).catch(report);
+  if (el.id === "import-pack") { const f=el.files?.[0]; el.value=""; if(f) importPack(f).catch(report); }
 });
 document.addEventListener("submit", e => {
   const f = e.target;

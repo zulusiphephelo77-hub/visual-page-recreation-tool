@@ -3114,3 +3114,88 @@ test("Phase 9 distinguishes Live AI vs Offline ready features, surfaces memorand
  assert.match(res,/data-library="open-memo"[^>]*data-id="m1"/);
  assert.match(res,/Retry pending marks \(Live AI\)/);
 });
+
+test("Phase 10 deduplicates unchanged revision guides, skips offline/cached prefetch, resets upload inputs and exposes accessible status states",async()=>{
+ const listeners={},savedWrites=[];
+ let savedText="Saved on this device",mainBusy=null;
+ const savedNode={
+  parentElement:{classList:{toggle(){}}},
+  get textContent(){return savedText;},
+  set textContent(v){savedWrites.push(v);savedText=v;}
+ };
+ const mainNode={
+  innerHTML:"",
+  setAttribute(k,v){if(k==="aria-busy")mainBusy=v;},
+  querySelectorAll(){return [];}
+ };
+ const run=load({
+  URLSearchParams,
+  navigator:{onLine:true},
+  localStorage:{getItem(){return null;},setItem(){}},
+  location:{hash:"#kind=folder&id=f1&tab=revision"},
+  document:{
+   body:{dataset:{}},
+   addEventListener(type,fn){(listeners[type]||(listeners[type]=[])).push(fn);},
+   querySelector(s){
+    if(s==="#saved")return savedNode;
+    if(s==="#main")return mainNode;
+    if(s==="#destination")return {value:"f1"};
+    return null;
+   },
+   querySelectorAll(){return [];}
+  },
+  Materials:{get:async()=>null,put:async()=>{}}
+ },true);
+ run(`room={kind:'folder',id:'f1',name:'Systems'};sessionKey='folio.room.folder.f1';tab='revision';
+  catalog=freshCatalog();catalog.folders.push({id:'f1',name:'Systems'});
+  catalogChecked=true;storageOK=true;state=fresh();
+  state.plan={id:'c1',subject:'Systems',format:'Exam',lessons:[
+   {title:'Processes',difficulty:'Easy',topics:['Processes'],refs:[]},
+   {title:'Threads',difficulty:'Medium',topics:['Threads'],refs:[]}
+  ]};
+  state.tests['lesson-0']={id:'c1/lesson-0',subject:'Systems',title:'Lesson 1',training:true,questions:[
+   {id:'q1',type:'single',prompt:'Pick true.',options:['A','B','C','D'],correct:'A',marks:2,model:'A.'}
+  ]};
+  state.results['lesson-0']={k:'lesson-0',time:10,answers:{q1:'B'},earned:0,max:2,markedMax:2,rows:[{key:'q1',earned:0,feedback:'Wrong.',model:'A.',topic:'Processes'}],strengths:[],weaknesses:['Q1'],priorities:['Revise'],worked:''};
+  var aiCalls=0,prefetches=0;
+  contextFor=async()=>({sources:'Processes text'});
+  ask=async()=>{aiCalls++;return {sections:[{title:'Processes recap',text:'Alternative worked example.'}]};};
+  updateOutlier=()=>{};paintReader=()=>{};`);
+ // Roadmap exposes semantic stage attributes for clear status styling.
+ assert.match(run("renderRoadmap()"),/data-lesson-state="lesson-0" data-stage="marked"/);
+ // updateSaved avoids redundant DOM textContent writes when status is unchanged.
+ run("updateSaved();updateSaved();");
+ assert.equal(savedWrites.length,0);
+ // Real render() reflects aria-busy on #main during busy operations.
+ run("busy='Working…';render();");
+ assert.equal(mainBusy,"true");
+ run("busy='';render();");
+ assert.equal(mainBusy,"false");
+ // generateRevisionGuide reuses cached guide for unchanged weak topics without duplicate AI calls.
+ await run("generateRevisionGuide()");
+ assert.equal(run("aiCalls"),1);
+ await run("generateRevisionGuide()");
+ assert.equal(run("aiCalls"),1);
+ // Changing weak-topic results triggers regeneration for the updated weaknesses.
+ run("state.results['lesson-0'].rows[0].topic='Scheduling';");
+ await run("generateRevisionGuide()");
+ assert.equal(run("aiCalls"),2);
+ // finishGrade skips background prefetch when offline or when next lesson is already cached.
+ run(`ensureLesson=async()=>{prefetches++;};change=()=>{};message=()=>{};save=()=>{};
+  state.lessons['lesson-1']={title:'Threads',sections:[{title:'T',text:'Cached.'}]};
+  var att={id:'attempt/folio.room.folder.f1/a1',scope:sessionKey,k:'lesson-0',time:20,test:unsignedTest(state.tests['lesson-0']),answers:{q1:'A'}};
+  var rows=[{key:'q1',earned:2,feedback:'Correct.',model:'A.'}];
+  var ins={strengths:[],weaknesses:[],priorities:[],worked:''};`);
+ await run("finishGrade(att,rows,ins)");
+ assert.equal(run("prefetches"),0);
+ run("delete state.lessons['lesson-1'];navigator.onLine=false;");
+ await run("finishGrade(att,rows,ins,att.result)");
+ assert.equal(run("prefetches"),0);
+ // Upload and pack-import file inputs clear their value so re-selecting a fixed file fires change.
+ run("addFiles=async()=>{};importPack=async()=>{};");
+ for(const id of ["library-upload","sds-upload","folder-upload","import-pack"]){
+  const el={id,dataset:{},value:"C:\\fakepath\\retry.txt",files:[{name:"retry.txt"}]};
+  for(const fn of listeners.change||[])fn({target:el});
+  assert.equal(el.value,"",id+" must clear value for retry");
+ }
+});

@@ -651,7 +651,7 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
 .folio-header .btn { background:white; color:var(--navy); }
 .folio-header .save-state.warn { color:#FFF6DD; }
 .folio-header .save-state.warn .dot { background:#FFF6DD; }
-.chapter-title { color:var(--lime); }
+.chapter-title { color:var(--navy); }
 .room-tabs [aria-current=page],.pill-tabs [aria-pressed=true] { background:var(--navy); color:white; }
 .pending-card { background:var(--warning-bg); color:var(--warning-ink); }
 
@@ -688,8 +688,9 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
 .fileline label {display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
 .fileline .sel {min-width:0;max-width:100%;width:min(100%,15rem)}
 .doc-row .filename {display:inline-flex;align-items:center;gap:6px;text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%;padding:4px 0}
-.doc-status[data-status="ready"] {border-color:#2E7D32;color:#1B5E20;background:#EDF7ED}
-.doc-status[data-status="failed"] {border-color:#B26A00;color:#8A6A12;background:#FFF6DD}
+.doc-status[data-status="ready"],.tag[data-stage="marked"] {border-color:#2E7D32;color:#1B5E20;background:#EDF7ED}
+.doc-status[data-status="failed"],.tag[data-stage="submitted"],.tag[data-stage="markingPending"] {border-color:#B26A00;color:#8A6A12;background:#FFF6DD}
+.doc-status[data-status="processing"],.tag[data-stage="studying"],.tag[data-stage="assessmentInProgress"] {border-color:#BFD5EE;color:var(--navy);background:var(--green)}
 .goal-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));margin:10px 0}
 .goal-grid input{display:block;width:100%;margin-top:4px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
 .road .actions,.rec-bar{flex-wrap:wrap;gap:6px;min-width:0}

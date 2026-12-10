@@ -7,6 +7,7 @@ This is a **navigation catalog**, not a second specification. Read only the bran
 - [Study source](objects/study-source.md) — document storage and extraction.
 - [Frozen submission](objects/frozen-submission.md) — immutable learner answers.
 - [Grade record](objects/grade-record.md) — marking separately from answers.
+- [Educational content](objects/educational-content.md) — validated lessons, visuals, packs and storage identifiers.
 - [Document import](processes/document-import.md) — file to subject source.
 - [Submission and marking](processes/submission-marking.md) — durable snapshot to grade.
 - [Authorised AI request](processes/ai-request.md) — browser-to-server trust boundary.

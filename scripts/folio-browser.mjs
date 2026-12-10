@@ -233,12 +233,16 @@ try{
  await step("Academic theme at desktop and mobile widths",async()=>{
  const header=await page.locator(".folio-header").evaluate(e=>getComputedStyle(e).backgroundColor);assert.equal(header,"rgb(31, 56, 100)");
  const bg=await page.locator("body").evaluate(e=>getComputedStyle(e).backgroundColor);assert.equal(bg,"rgb(255, 255, 255)");
+ const ink=await page.locator("body").evaluate(e=>getComputedStyle(e).color);assert.equal(ink,"rgb(22, 27, 51)");
+ const h1=await page.locator(".hero h1").first().evaluate(e=>getComputedStyle(e).color);assert.equal(h1,"rgb(31, 56, 100)");
+ const primary=await page.locator(".btn.primary").first().evaluate(e=>getComputedStyle(e).backgroundColor);assert.equal(primary,"rgb(19, 113, 190)");
  await page.screenshot({path:resolve(report,"desktop-lesson.png"),fullPage:true});
  await page.setViewportSize({width:390,height:844});
  await page.screenshot({path:resolve(report,"mobile-lesson.png"),fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Mobile overflow");
  await click('[data-action="starttest"]');await visible("textarea[data-key]");await page.screenshot({path:resolve(report,"mobile-assessment.png"),fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Mobile assessment overflow");
+ const meterFill=await page.locator("#meter span").evaluate(e=>getComputedStyle(e).backgroundColor);assert.equal(meterFill,"rgb(27, 127, 75)");
  });
  await step("Narrow screen question navigation, skip link and drawer keyboard recovery",async()=>{
   const before=await page.evaluate(()=>({hash:location.hash,scope:sessionKey}));

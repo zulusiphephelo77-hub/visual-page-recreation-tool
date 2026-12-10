@@ -733,7 +733,9 @@ h1 {
   border: 1px solid var(--line);
   padding: 8px;
   border-radius: 6px;
-  font-size: 12px
+  font-size: 12px;
+  max-width: 100%;
+  min-width: 0
 }
 
 .square {
@@ -1173,6 +1175,13 @@ button[aria-current=page] {
     clear: both;
     margin-top: 4px
   }
+  #exam-timer .folio-no {
+    display: block
+  }
+  #exam-timer .actions {
+    clear: both;
+    margin-top: 8px
+  }
 
   .side .progress {
     margin: 8px 0 0;
@@ -1276,7 +1285,7 @@ button[aria-current=page] {
 
 /* SDS600 academic light theme. Legacy variable names are retained for compatibility. */
 :root { --navy:#1F3864; --success:#1B7F4B; --success-bg:#E5F5EC; --warning-bg:#FFF6DD; --warning-ink:#8A6A12; --error-ink:#A12626; }
-h1,h2,h3.chapter-title { color:var(--lime); }
+h1,h2,h3.chapter-title { color:var(--navy); }
 .top { color:white; }
 .top .brandtag { color:white; }
 .top .chatbtn { color:var(--ink); }
