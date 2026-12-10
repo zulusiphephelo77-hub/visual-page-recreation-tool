@@ -67,9 +67,9 @@ function validateWorkspaceRecord(record) {
   if (!isRecord(record)) invalid();
   // Old workspace versions may omit fields. Reject incompatible shapes,
   // but keep unknown fields and existing IDs intact.
-  for (const key of ["lessons","tests","answers","results","pendingByTest","retakeFromByTest"])
+  for (const key of ["lessons","tests","answers","results","pendingByTest","retakeFromByTest","goal"])
     if (Object.hasOwn(record,key) && !isRecord(record[key])) invalid();
-  for (const key of ["files","chats"])
+  for (const key of ["files","chats","opened","skipped"])
     if (Object.hasOwn(record,key) && !Array.isArray(record[key])) invalid();
   if (Object.hasOwn(record,"current") && (!Number.isSafeInteger(record.current) || record.current<0)) invalid();
   if (record.plan != null && (!isRecord(record.plan) || !Array.isArray(record.plan.lessons))) invalid();
@@ -296,8 +296,11 @@ function validateRoadmap(raw) {
   const lessons=raw.lessons.map(l=>{
     if (!responseRecord(l) || !responseText(l.title) || !responseStrings(l.topics) ||
         !responseStrings(l.refs) || (l.chapter!==undefined && typeof l.chapter!=="string") ||
-        (l.difficulty!==undefined && typeof l.difficulty!=="string")) invalidTutorResponse("roadmap lesson");
-    return {title:l.title,topics:l.topics,refs:l.refs,chapter:l.chapter||"",difficulty:l.difficulty||""};
+        (l.difficulty!==undefined && typeof l.difficulty!=="string") ||
+        (l.prerequisites!==undefined && !responseStrings(l.prerequisites)) ||
+        (l.supplementary!==undefined && typeof l.supplementary!=="boolean")) invalidTutorResponse("roadmap lesson");
+    return {title:l.title,topics:l.topics,refs:l.refs,chapter:l.chapter||"",difficulty:l.difficulty||"",
+      ...(l.prerequisites?.length?{prerequisites:l.prerequisites}:{}),...(l.supplementary?{supplementary:true}:{})};
   });
   // AI may describe content, not set workspace flags, identities or stored results.
   return {subject:raw.subject,format:raw.format||"",lessons};
@@ -532,12 +535,15 @@ function submission(test) {
 function renderMaterials() {
   if (room.kind === "sample") return hero("Course setup", "Linear regression") + panel("Sample course",
     '<p>Two lessons, worked examples and a mock exam.</p><div class="actionrow">' + action("sample","Open sample course","primary","arrow") + '</div>');
-  const rows = state.files.map(f => '<div class="fileline">' + icon("files") + '<span class="filename">' + esc(f.name) +
+  const g=state.goal||{}, rows = state.files.map(f => '<div class="fileline">' + icon("files") + '<span class="filename">' + esc(f.name) +
     '</span><select class="sel" aria-label="Role for ' + esc(f.name) + '" data-file="' + esc(f.id) + '">' +
     roles.map(r => '<option' + (f.role === r ? " selected" : "") + '>' + r + '</option>').join("") + '</select>'+memoSelect(f)+'</div>').join("");
-  return hero("Course setup", "Choose your study scope") + panel("Course sources", rows +
-    '<label class="formlabel" for="notes">Exam pointers and topics to skip</label><textarea class="answer" id="notes" rows="4" placeholder="Which topics should your tutor cover or skip?">' + esc(state.notes) +
-    '</textarea>'+preferenceFields()+'<div class="actionrow">' + action("plan", "Build study roadmap","primary","arrow") + '</div>');
+  const flds=[["examDate","Examination date","date",""],["studyTime","Available study time","text","e.g. 2h/day"],["targetResult","Target result","text","e.g. 75%+"]]
+    .map(([k,l,t,p])=>'<label class="formlabel">'+l+'<input id="goal-'+k+'" type="'+t+'" data-goal="'+k+'" value="'+esc(g[k]||"")+'"'+(p?' placeholder="'+p+'"':"")+'></label>').join("");
+  return hero("Course setup","Choose your study scope")+panel("Course sources",rows+'<div class="goal-grid">'+flds+'</div>'+
+    '<label class="formlabel" for="notes">Exam pointers</label><textarea class="answer" id="notes" rows="3" placeholder="Examinable scope or lecturer pointers">'+esc(state.notes)+
+    '</textarea><label class="formlabel" for="goal-completedTopics">Topics already completed</label><textarea class="answer" id="goal-completedTopics" data-goal="completedTopics" rows="2" placeholder="Topics to skip">'+esc(g.completedTopics||"")+
+    '</textarea>'+preferenceFields()+'<div class="actionrow">'+action("plan","Generate Study Roadmap","primary","arrow")+'</div>');
 }
 async function sourceBundle(request=sourceRequest(),{query=""}={}) {
   request.check();
@@ -628,6 +634,8 @@ async function installPlan(plan, source, request=null) {
   state.tests = {};
   state.results = {};
   state.submitted = [];
+  state.opened = [];
+  state.skipped = [];
   state.pending = null;
   state.pendingByTest = {};
   state.retakeFromByTest = {};
@@ -647,8 +655,9 @@ async function createPlan(sample) {
   if (state.plan && !window.confirm(
       "Start a new course? This replaces the current roadmap and score history. Your submitted answers remain in Conversation."
       )) return;
-  const pointers=state.notes,preferences=structuredClone(state.preferences||answersFor("setup"));
+  const pointers=state.notes,goal=structuredClone(state.goal||{}),preferences=structuredClone(state.preferences||answersFor("setup"));
   const request=ownedSourceRequest(()=>state.notes===pointers &&
+    JSON.stringify(state.goal||{})===JSON.stringify(goal) &&
     JSON.stringify(state.preferences||answersFor("setup"))===JSON.stringify(preferences));
   return run(sample ? "Opening the sample course…" : "Building your study roadmap…", async () => {
     request.check();
@@ -659,11 +668,12 @@ async function createPlan(sample) {
     },null,request);
     else {
       const sources = await sourceBundle(request);
-      const plan = await request.ask("roadmap", {sources,pointers,preferences});
+      const plan = await request.ask("roadmap", {sources,pointers,preferences,...goal});
       await installPlan({
         ...validateRoadmap(plan),
         id: uid(),
-        scope: pointers
+        scope: pointers,
+        ...(Object.values(goal).some(v=>typeof v==="string"&&v.trim())?{goal}:{})
       }, sources,request);
     }
   },{operationGuard:request.owns});
@@ -689,20 +699,43 @@ function mockExamCards(workspace,progress) {
       localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>';
   }).join("");
 }
-function renderRoadmap() {
-  const plan=state.plan;
-  if(!plan)return renderMaterials();
-  const progress=courseProgress();
-  let chapter="";
-  const rows=plan.lessons.map((l,i)=>{
-    const heading=l.chapter && l.chapter!==chapter ? '<h3 class="chapter-title">'+esc(l.chapter)+'</h3>' : "";
-    chapter=l.chapter;
-    return heading+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+' · '+sourceText(l.refs)+'</p><p data-assessment-status="lesson-'+i+'">'+esc(progressLabels[progress.rows.get("lesson-"+i).status])+'</p></div><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(progress.rows.get("lesson-"+i).submitted?"Review":"Study")+'</button></div>';
-  }).join("");
-  const mocks=mockExamCards(state,progress);
-  const sources = plan.sources || state.files.map(f=>[f.name,f.role]);
-  const sourcePanel = sources.length ? panel("Study sources",'<div class="prose">'+table([["Document","Purpose"],...sources])+'</div>') : "";
-  return hero("Study roadmap",plan.subject,plan.format)+panel("Lesson assessment progress",progressSummary(progress.lessons,"Lesson")+rows)+panel("Mock exam progress",progressSummary(progress.mocks,"Mock exam")+mocks)+sourcePanel;
+const roadEditable=(ws=state)=>Boolean(ws.plan&&!ws.plan.offline&&!ws.plan.sample&&!Object.keys(ws.lessons||{}).length&&!Object.keys(ws.tests||{}).length&&!currentHistory().some(a=>belongsToCurrentAssessment(ws,a)));
+function adjustRoadmap(op,i,extra){
+ if(busy||catalogRestoreError||workspaceRecoveryActive()||!state.plan)return false;
+ const ls=state.plan.lessons,ed=!state.plan.offline&&!state.plan.sample,open=typeof document!=="undefined"&&Boolean($("#roadmap-adjust")?.open);
+ const done=()=>{save();render();if(open&&$("#roadmap-adjust"))$("#roadmap-adjust").open=true;return true;};
+ if(op==="add"){
+  const t=String(i||"").trim();if(!ed||!t)return false;
+  const ts=String(extra?.topics||"").split(",").map(s=>s.trim()).filter(Boolean);
+  ls.push({title:t,chapter:"",difficulty:"Intermediate",topics:ts.length?ts:[t],refs:[],...(extra?.supp?{supplementary:true}:{})});
+  return done();
+ }
+ if(!Number.isInteger(i)||i<0||i>=ls.length)return false;
+ if(op==="skip"){const k="lesson-"+i,sk=[...(state.skipped||[])],at=sk.indexOf(k);at>=0?sk.splice(at,1):sk.push(k);state.skipped=sk;return done();}
+ if(!ed)return false;
+ if(op==="supp"){ls[i].supplementary?delete ls[i].supplementary:ls[i].supplementary=true;return done();}
+ if(!roadEditable())return false;
+ const sk=new Set((state.skipped||[]).map(k=>ls[+k.slice(7)]).filter(Boolean)),d=op==="up"?-1:op==="down"?1:0;
+ if(d){if(i+d<0||i+d>=ls.length)return false;[ls[i],ls[i+d]]=[ls[i+d],ls[i]];}
+ else if(op==="del"&&ls.length>1)ls.splice(i,1);else return false;
+ state.skipped=ls.map((l,n)=>sk.has(l)?"lesson-"+n:0).filter(Boolean);
+ if(state.current>=ls.length)state.current=ls.length-1;
+ return done();
+}
+function renderRoadmap(){
+ const plan=state.plan;if(!plan)return renderMaterials();
+ const p=courseProgress(),rec=recommendedLesson(state,currentHistory()),ed=!plan.offline&&!plan.sample,st=roadEditable(),g=plan.goal||{};
+ const tg=(t,x="")=>'<span class="tag"'+x+'>'+esc(t)+'</span>',rb=(op,i,l)=>'<button class="btn alt" data-action="road" data-op="'+op+'" data-i="'+i+'">'+l+'</button>';
+ const gTxt=[plan.format,g.examDate&&"Exam: "+g.examDate,g.studyTime&&"Time: "+g.studyTime,g.targetResult&&"Target: "+g.targetResult].filter(Boolean).join(" · ");
+ const recBar=rec>=0&&rec<plan.lessons.length?'<div class="actions rec-bar">'+tg("Recommended next")+'<b>Lesson '+(rec+1)+' · '+esc(plan.lessons[rec].title)+'</b>'+action("openrecommended",p.rows.get("lesson-"+rec).stage==="notStarted"?"Start lesson":"Continue lesson","primary","arrow")+'</div>':rec===plan.lessons.length?'<div class="actions rec-bar">'+tg("Recommended next")+localButton("tab","Open mock exams","primary",'data-id="mock-exams"')+'</div>':"";
+ let ch="";
+ const rows=plan.lessons.map((l,i)=>{
+  const k="lesson-"+i,r=p.rows.get(k),h=l.chapter&&l.chapter!==ch?'<h3 class="chapter-title">'+esc(l.chapter)+'</h3>':"";ch=l.chapter;
+  return h+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+(list(l.refs).length?' · '+sourceText(l.refs):"")+'</p>'+(list(l.prerequisites).length?'<p>Prerequisites: '+esc(list(l.prerequisites).join(", "))+'</p>':"")+'<div class="metas">'+tg(lessonStateLabels[r.stage],' data-lesson-state="'+k+'"')+(r.skipped?tg("Skipped"):"")+(l.supplementary?tg("Supplementary"):"")+(rec===i?tg("Recommended"):"")+'</div><p data-assessment-status="'+k+'">'+esc(progressLabels[r.status])+'</p></div><div class="actions"><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(r.submitted?"Review":r.stage==="studying"||r.stage==="assessmentInProgress"?"Continue":"Study")+'</button>'+rb("skip",i,r.skipped?"Include":"Skip")+'</div></div>';
+ }).join("");
+ const adj=ed?'<details class="panel" id="roadmap-adjust"><summary>Review and adjust roadmap</summary><p class="caption">'+(st?"Reorder, mark supplementary, remove, or add lessons before study begins.":"Order locks after study begins to protect saved answers.")+'</p>'+plan.lessons.map((l,i)=>'<div class="fileline"><span class="filename">'+String(i+1).padStart(2,"0")+' · '+esc(l.title)+'</span><div class="actions">'+(st&&i?rb("up",i,"Up"):"")+(st&&i<plan.lessons.length-1?rb("down",i,"Down"):"")+rb("supp",i,l.supplementary?"Core":"Supplementary")+(st&&plan.lessons.length>1?rb("del",i,"Remove"):"")+'</div></div>').join("")+'<form id="add-lesson-form" class="compact-form"><label class="formlabel">Add lesson<input id="new-lesson-title" maxlength="140" required placeholder="Lesson title"></label><label class="formlabel">Topics<input id="new-lesson-topics" maxlength="240" placeholder="Comma-separated subtopics"></label><label class="option"><input type="checkbox" id="new-lesson-supp">Supplementary</label><button class="btn alt">Add to roadmap</button></form></details>':"";
+ const mocks=mockExamCards(state,p),sources=plan.sources||state.files.map(f=>[f.name,f.role]);
+ return hero("Study roadmap",plan.subject,gTxt)+panel("Lesson assessment progress",progressSummary(p.lessons,"Lesson")+recBar+rows)+adj+panel("Mock exam progress",progressSummary(p.mocks,"Mock exam")+mocks)+(sources.length?panel("Study sources",'<div class="prose">'+table([["Document","Purpose"],...sources])+'</div>'):"");
 }
 function markingSources(files,test) {
   const ids=new Set(test.questions.map(q=>q.paperId||""));
@@ -932,6 +965,8 @@ function openLesson(i) {
     await ensureLesson(i,request);
     requireSelection(guard);
     commitStudySelection(request);
+    if (!Array.isArray(state.opened)) state.opened=[];
+    if (!state.opened.includes(request.k)) state.opened.push(request.k);
     change("lesson");
   },{selectionGuard:guard});
 }
@@ -985,10 +1020,11 @@ function renderLesson() {
   const lesson = state.lessons[activeKey()];
   if (!lesson) return renderRoadmap();
   return hero("Stage A · Lesson " + (state.current + 1), lesson.title, sourceTextPlain(lesson.refs)) + combo(panel(
-    "", '<div class="prose">' + sections(lesson) + '</div>') + panel("", '<div class="actions">' + action(
+    "", '<div class="prose">' + sections(lesson) + '</div>') + panel("", '<div class="actions">' +
+    (state.current>0?action("prevlesson","Previous lesson","alt"):"") + action("toroad","Roadmap","alt") + action(
     "starttest", "Start Lesson Assessment",
     "primary", "arrow") + '</div>'), panel("Lesson scope", '<div class="metas"><span class="tag">' + esc(lesson
-    .difficulty) + '</span></div>' + simpleList(lesson.topics), "simple-side"));
+    .difficulty) + '</span>' + (lesson.supplementary?'<span class="tag">Supplementary</span>':"") + '</div>' + simpleList(lesson.topics), "simple-side"));
 }
 
 function sourceTextPlain(a) {
@@ -1009,7 +1045,7 @@ function selectedResult() {
 
 function nextPreview(result) {
   if (result.k.startsWith("mock")) return "";
-  const index = Number(result.k.slice(7)) + 1;
+  const index = nextLessonIndex(state, Number(result.k.slice(7)));
   const lesson = state.lessons["lesson-" + index];
   if (!lesson) return "";
   const opening = lesson.sections[0];
@@ -1036,8 +1072,8 @@ function renderResults() {
       "[Unanswered]"
     ].flat().join(" | ") || "[Unanswered]") + '</p><p class="feedback"><b>Model answer</b>\n' + esc(row.model) +
     '</p></details>').join("");
-  const next = r.k.startsWith("mock") ? action("toroad", "View roadmap") : action("continue", "Continue to " + (Number(r.k
-    .split("-")[1]) + 1 === state.plan.lessons.length ? "mock exam" : "next lesson"), "primary", "arrow");
+  const nextIndex=r.k.startsWith("mock")?-1:nextLessonIndex(state,Number(r.k.slice(7)));
+  const next = r.k.startsWith("mock") ? action("toroad", "View roadmap") : action("continue", "Continue to " + (nextIndex >= state.plan.lessons.length ? "mock exam" : "next lesson"), "primary", "arrow");
   return hero("Exam feedback", "Your results", test.title) + combo(panel("",
       '<div class="row"><div><span class="tiny">Reviewed marks</span><div class="score">'+r.earned+' / '+reviewed+
       '</div></div><span class="marks">'+(reviewed?Math.round(r.earned/reviewed*100)+'%'+(reviewed<r.max?' provisional':''):'Awaiting marking')+

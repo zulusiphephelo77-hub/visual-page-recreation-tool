@@ -500,6 +500,7 @@ function reviewedMarks(result,test) {
 }
 const progressLabels={notStarted:"Not started",ready:"Ready to start",draft:"Draft in progress",
   pending:"Awaiting marking",partial:"Partially marked",full:"Fully marked"};
+const lessonStateLabels={notStarted:"Not started",studying:"Studying",assessmentInProgress:"Assessment in progress",submitted:"Submitted",markingPending:"Marking pending",marked:"Marked"};
 function courseAssessmentKeys(workspace) {
   if (!workspace.plan) return {lessons:[],mocks:[]};
   return {lessons:(workspace.plan.lessons||[]).map((_,i)=>"lesson-"+i),
@@ -527,7 +528,9 @@ function courseProgress(workspace=state,history=currentHistory()) {
     const hasDraft=answers && Object.values(answers).some(v=>Array.isArray(v)?v.length>0:typeof v==="string" && v.trim().length>0);
     const status=submitted?(grade && reviewed>0?(reviewed===grade.max?"full":"partial"):"pending"):
       hasDraft?"draft":test||workspace.lessons[k]?"ready":"notStarted";
-    rows.set(k,{key:k,status,submitted,reviewed});
+    const skipped=Array.isArray(workspace.skipped)&&workspace.skipped.includes(k),opened=Array.isArray(workspace.opened)?workspace.opened.includes(k):Boolean(workspace.lessons[k]);
+    const stage=test&&attempt&&workspace.retakeFromByTest?.[test.id]===attempt.id?"assessmentInProgress":submitted?(grade?(grade.max>0&&reviewed===grade.max?"marked":"markingPending"):"submitted"):test||hasDraft?"assessmentInProgress":opened?"studying":"notStarted";
+    rows.set(k,{key:k,status,stage,skipped,submitted,reviewed});
   }
   const summarize=group=>{
     const counts={total:group.length,submitted:0,full:0,partial:0,pending:0,draft:0,ready:0,notStarted:0};
@@ -538,6 +541,14 @@ function courseProgress(workspace=state,history=currentHistory()) {
 }
 function submittedKeys() {
   return new Set([...courseProgress().rows.values()].filter(r=>r.submitted).map(r=>r.key));
+}
+const lessonState=(i,ws=state,h=currentHistory())=>{const r=courseProgress(ws,h).rows.get("lesson-"+i);return r?{stage:r.stage,label:lessonStateLabels[r.stage],skipped:r.skipped}:null;};
+const nextLessonIndex=(ws=state,from=-1)=>{const ls=ws.plan?.lessons||[],sk=new Set(ws.skipped||[]);for(let i=from+1;i<ls.length;i++)if(!sk.has("lesson-"+i))return i;return ls.length;};
+function recommendedLesson(ws=state,h=currentHistory()){
+ const ls=ws.plan?.lessons;if(!ls?.length)return -1;
+ const rows=courseProgress(ws,h).rows,pick=fn=>ls.findIndex((l,i)=>{const r=rows.get("lesson-"+i);return r&&!r.skipped&&fn(l,r);});
+ for(const fn of [(_,r)=>r.stage==="assessmentInProgress",(_,r)=>r.stage==="studying",(l,r)=>!l.supplementary&&r.stage==="notStarted",(l,r)=>l.supplementary&&r.stage==="notStarted",(_,r)=>r.stage==="submitted"||r.stage==="markingPending"]){const i=pick(fn);if(i>=0)return i;}
+ return availableMocks(ws.plan).length?ls.length:-1;
 }
 function progressSummary(counts,label) {
   const percent=counts.total?100*counts.submitted/counts.total:0;
@@ -794,7 +805,7 @@ async function finishGrade(a, rows, insights, expected=a.result, presentation=gr
   }
   change("results");
   if (current && a.k.startsWith("lesson-") && state.plan && !state.plan.offline && !state.plan.sample) {
-    const index = Number(a.k.slice(7)) + 1;
+    const index = nextLessonIndex(state, Number(a.k.slice(7)));
     if (index < state.plan.lessons.length) ensureLesson(index).then(() => {
       if (tab === "results" && state.results[a.k] === result) render();
     }).catch(() => {
@@ -953,11 +964,11 @@ function historyView() {
   }).join("");
   const current=belongsToCurrentAssessment(state,a);
   const canRetryPartial=current && r && r.markedMax<r.max && !state.plan?.offline && !state.plan?.sample;
-  const next = current && a.k.startsWith("lesson-") ? Number(a.k.slice(7)) + 1 : null;
+  const next = current && a.k.startsWith("lesson-") ? nextLessonIndex(state, Number(a.k.slice(7))) : null;
   return hero("Submission feedback", a.test.title) + panel("", score + picker +
       '<p class="caption">Cumulative marked points (latest graded submission per assessment): ' + sum[0] + ' / ' +
       sum[1] + ' marked points; '+sum[1]+' of '+sum[2]+' possible marks reviewed.</p>') +
-    (current && a.k.startsWith("lesson-") && state.lessons["lesson-" + (Number(a.k.slice(7)) + 1)] ? nextPreview(r || {
+    (current && a.k.startsWith("lesson-") && next!==null && state.lessons["lesson-" + next] ? nextPreview(r || {
       k: a.k
     }) : "") + panel("Question by question", '<div class="review">' + details + '</div>') +
     panel("Current course progress",progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"))+

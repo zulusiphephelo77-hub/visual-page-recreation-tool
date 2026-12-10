@@ -690,3 +690,8 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
 .doc-row .filename {display:inline-flex;align-items:center;gap:6px;text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%;padding:4px 0}
 .doc-status[data-status="ready"] {border-color:#2E7D32;color:#1B5E20;background:#EDF7ED}
 .doc-status[data-status="failed"] {border-color:#B26A00;color:#8A6A12;background:#FFF6DD}
+.goal-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));margin:10px 0}
+.goal-grid input{display:block;width:100%;margin-top:4px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.road .actions,.rec-bar{flex-wrap:wrap;gap:6px;min-width:0}
+.rec-bar{margin:10px 0}.rec-bar b,.fileline .filename{overflow-wrap:anywhere;min-width:0}
+@media(max-width:750px){.road .actions{grid-column:2;justify-self:start}}

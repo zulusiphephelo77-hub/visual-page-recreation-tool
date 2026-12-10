@@ -171,3 +171,27 @@ it("keeps uploaded document directives outside the system prompt",async()=>{
  expect(messages[0].content).not.toContain(directive);
  expect(messages[1]).toEqual({role:"user",content:context});
 });
+
+it("validates and projects roadmap prerequisites and supplementary flags at the server",async()=>{
+ const call=()=>handler()({data:{task:"roadmap",context:"{}"},context:{userId:"allowed-user"}});
+ const respond=(payload:unknown)=>gateway.mockResolvedValueOnce({
+  ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify(payload)}}]})
+ });
+ respond({subject:"Networks",format:"Exam prep",offline:true,lessons:[
+  {title:"OSI layers",chapter:"Unit 1",difficulty:"Easy",topics:["Layers"],refs:["guide.md · Unit 1"],prerequisites:["Binary basics"],supplementary:false,injected:1},
+  {title:"BGP history",topics:["Routing"],refs:["extra.md"],supplementary:true}
+ ]});
+ const ok=await call();
+ expect(ok.ok).toBe(true);
+ expect(JSON.parse(ok.content)).toEqual({subject:"Networks",format:"Exam prep",lessons:[
+  {title:"OSI layers",chapter:"Unit 1",difficulty:"Easy",topics:["Layers"],refs:["guide.md · Unit 1"],prerequisites:["Binary basics"],supplementary:false},
+  {title:"BGP history",topics:["Routing"],refs:["extra.md"],supplementary:true}
+ ]});
+ for(const bad of [
+  {subject:"Networks",lessons:[{title:"L1",topics:[],refs:[],prerequisites:[123]}]},
+  {subject:"Networks",lessons:[{title:"L1",topics:[],refs:[],supplementary:"yes"}]}
+ ]){
+  respond(bad);
+  expect(await call()).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
+ }
+});

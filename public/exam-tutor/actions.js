@@ -54,9 +54,8 @@ function localInsights(test, rows) {
 function handleNav(v) {
   if (!canOpen(v)) return;
   if (v === "lesson") {
-    const submitted=submittedKeys();
-    const first = state.plan.lessons.findIndex((_, i) => !submitted.has("lesson-" + i));
-    return openLesson(first < 0 ? state.plan.lessons.length : first);
+    const next = recommendedLesson();
+    return openLesson(next < 0 ? 0 : next);
   }
   change(v);
 }
@@ -99,12 +98,15 @@ async function handleAction(el) {
     case "openlesson":
       await openLesson(Number(el.dataset.i));
       break;
+    case "openrecommended":{const i=recommendedLesson();if(i>=state.plan.lessons.length)navigate(room.kind,room.id,"mock-exams");else if(i>=0)await openLesson(i);break;}
+    case "prevlesson":if(state.current>0)await openLesson(state.current-1);break;
+    case "road":adjustRoadmap(el.dataset.op,+el.dataset.i);break;
     case "openmock":
       await openLesson(state.plan.lessons.length);
       break;
     case "continue": {
       const r = selectedResult();
-      const next=Number(r.k.slice(7))+1;
+      const next = nextLessonIndex(state, Number(r.k.slice(7)));
       if(next>=state.plan.lessons.length)navigate(room.kind,room.id,"mock-exams");
       else await openLesson(next);
       break;
@@ -133,14 +135,14 @@ document.addEventListener("click", e => {
 document.addEventListener("input", e => {
   const el = e.target;
   if (el.matches("textarea[data-key]")) putAnswer(el);
-  else if (el.id === "notes") {
-    state.notes = el.value;
-    save();
-  } else if (el.id.startsWith("sim-")) updateSim();
+  else if (el.id === "notes") {state.notes = el.value;save();}
+  else if (el.dataset.goal) {state.goal={...(state.goal||{}),[el.dataset.goal]:el.value};save();}
+  else if (el.id.startsWith("sim-")) updateSim();
 });
 document.addEventListener("change", e => {
   const el = e.target;
   if (el.matches("input[data-key]")) putAnswer(el);
+  else if (el.dataset.goal) {state.goal={...(state.goal||{}),[el.dataset.goal]:el.value};save();}
   else if (el.dataset.file) {
     try {
       if (updateDocumentRole(el.dataset.file, el.value)) {
@@ -177,5 +179,10 @@ $("#drawer").addEventListener("close",()=>{
 });
 $("#drawer").addEventListener("click", e => {
   if (e.target === $("#drawer") && e.clientX < $("#drawer").getBoundingClientRect().left) $("#drawer").close();
+});
+document.addEventListener("submit",e=>{
+ if(e.target.id!=="add-lesson-form")return;
+ e.preventDefault();
+ if(adjustRoadmap("add",$("#new-lesson-title").value,{topics:$("#new-lesson-topics").value,supp:$("#new-lesson-supp").checked}))toast("Lesson added.");
 });
 startLibrary();

@@ -3,7 +3,7 @@ import {resolve} from "node:path";
 import {gzipSync,gunzipSync} from "node:zlib";
 import assert from "node:assert/strict";
 const base=new URL("../public/exam-tutor/",import.meta.url);
-const read=name=>readFileSync(new URL(name,base),"utf8");
+const read=name=>readFileSync(new URL(name,base),"utf8").replace(/\r\n/g,"\n");
 let html=read("index.html");
 html=html.replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,name)=>"<style>"+read(name)+"</style>");
 // The scripts are embedded below in their original order; no placeholder nodes are needed.

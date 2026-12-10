@@ -1040,11 +1040,12 @@ function roomNavigation() {
 
 function renderOverview() {
   const files = visibleFiles();
-  const progress=courseProgress();
+  const progress=courseProgress(), rec=state.plan?recommendedLesson(state,currentHistory()):-1;
   const summary='<div class="tally">'+files.length+'<small> documents</small></div>'+
-    (state.plan?progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"):"");
+    (state.plan?progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam")+
+      (rec>=0&&rec<state.plan.lessons.length?'<p class="caption">Recommended next: Lesson '+(rec+1)+' · '+esc(state.plan.lessons[rec].title)+'</p>':""):"");
   const next = state.plan ? localButton("tab", "Continue studying", "primary", 'data-id="teach"', "arrow") :
-    localButton("tab", "Build a study roadmap", "primary", 'data-id="roadmap"', "map");
+    localButton("tab", "Generate Study Roadmap", "primary", 'data-id="roadmap"', "map");
   return '<div class="library-page"><div class="library-intro"><p class="section-label">Subject workspace</p><h2>' +
     esc(scopeTitle()) + '</h2><p>' + (state.plan ? 'Your lessons, assessments, documents, and results stay together here.' :
       'Add course materials, then build a roadmap for this subject.') + '</p><div class="actions">' + next +

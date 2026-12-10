@@ -2515,3 +2515,112 @@ test("loadDocumentStatuses discards stale async IndexedDB reads after switching 
  await pending;
  assert.equal(run("sourceStatuses.has('source')"),false);
 });
+
+test("Phase 3 roadmap validation and generation forward all six inputs and reject stale goal changes",async()=>{
+ const run=finalRequestHarness({add:async()=>{}});
+ run(`var raw={subject:'Networks',format:'Exam plan',lessons:[
+   {title:'Basics',topics:['IP'],refs:['guide.md'],prerequisites:['Binary'],supplementary:false},
+   {title:'Bonus',topics:['History'],refs:['extra.md'],supplementary:true}
+ ]}`);
+ assert.equal(run("JSON.stringify(validateRoadmap(raw).lessons[0].prerequisites)"),'["Binary"]');
+ assert.equal(run("validateRoadmap(raw).lessons[0].supplementary"),undefined);
+ assert.equal(run("validateRoadmap(raw).lessons[1].supplementary"),true);
+ assert.throws(()=>run("validateRoadmap({...raw,lessons:[{title:'X',topics:[],refs:[],prerequisites:[1]}]})"),/invalid roadmap lesson/);
+ assert.throws(()=>run("validateRoadmap({...raw,lessons:[{title:'X',topics:[],refs:[],supplementary:'yes'}]})"),/invalid roadmap lesson/);
+ const run2=finalRequestHarness({add:async()=>{}});
+ run2(`var seen=[],finish;state.notes='Ch 1-3';state.preferences=['Worked examples'];
+   state.goal={examDate:'2026-11-20',completedTopics:'Intro',studyTime:'2h/day',targetResult:'80%'};
+   ask=(task,ctx)=>{seen.push({task,ctx});return new Promise(r=>finish=r);};`);
+ const p1=run2("createPlan(false)");
+ await Promise.resolve();await Promise.resolve();
+ run2("state.goal.targetResult='90%';finish({subject:'Stale',lessons:[{title:'A',topics:[],refs:[]}]})");
+ await p1;
+ assert.equal(run2("state.plan"),null);
+ assert.equal(run2("seen[0].ctx.examDate"),"2026-11-20");
+ assert.equal(run2("seen[0].ctx.completedTopics"),"Intro");
+ assert.equal(run2("seen[0].ctx.studyTime"),"2h/day");
+ assert.equal(run2("seen[0].ctx.targetResult"),"80%");
+ assert.equal(run2("seen[0].ctx.pointers"),"Ch 1-3");
+ assert.equal(run2("seen[0].ctx.preferences[0]"),"Worked examples");
+ run2("ask=async()=>({subject:'Networks',format:'Exam plan',lessons:[{title:'Packets',topics:['TCP'],refs:['guide.md'],prerequisites:['Binary']}]})");
+ await run2("createPlan(false)");
+ assert.equal(run2("state.plan.subject"),"Networks");
+ assert.equal(run2("state.plan.goal.targetResult"),"90%");
+ assert.equal(run2("state.opened.length"),0);
+ assert.equal(run2("state.skipped.length"),0);
+});
+
+test("Phase 3 roadmap adjustment guards order once study starts and preserves skipped identities",()=>{
+ const run=load();
+ run(`render=()=>{};save=()=>{};state=fresh();state.plan={id:'c1',subject:'Econ',format:'F',lessons:[
+   {title:'Supply',topics:['S'],refs:[]},
+   {title:'Demand',topics:['D'],refs:[]},
+   {title:'Bonus',topics:['B'],refs:[],supplementary:true}
+ ]};`);
+ assert.equal(run("roadEditable()"),true);
+ assert.equal(run("adjustRoadmap('skip',1)"),true);
+ assert.equal(run("JSON.stringify(state.skipped)"),'["lesson-1"]');
+ assert.equal(run("adjustRoadmap('up',1)"),true);
+ assert.equal(run("state.plan.lessons[0].title"),"Demand");
+ assert.equal(run("JSON.stringify(state.skipped)"),'["lesson-0"]');
+ assert.equal(run("adjustRoadmap('supp',2)"),true);
+ assert.equal(run("state.plan.lessons[2].supplementary"),undefined);
+ assert.equal(run("adjustRoadmap('del',2)"),true);
+ assert.equal(run("state.plan.lessons.length"),2);
+ assert.equal(run("adjustRoadmap('add','Elasticity',{topics:'PED, YED',supp:true})"),true);
+ assert.equal(run("state.plan.lessons[2].title"),"Elasticity");
+ assert.equal(run("state.plan.lessons[2].supplementary"),true);
+ // Once a lesson is studied or assessed, reorder/remove lock while skip/supp/add stay safe.
+ run("state.lessons['lesson-0']={title:'Demand',sections:[{title:'T',text:'X'}]}");
+ assert.equal(run("roadEditable()"),false);
+ assert.equal(run("adjustRoadmap('down',0)"),false);
+ assert.equal(run("adjustRoadmap('del',0)"),false);
+ assert.equal(run("adjustRoadmap('skip',0)"),true);
+ assert.equal(run("adjustRoadmap('supp',0)"),true);
+ assert.equal(run("adjustRoadmap('add','Market Failure',{})"),true);
+ assert.equal(run("state.plan.lessons.length"),4);
+ // Recovery mode blocks adjustments.
+ run("catalogRestoreError={key:'k',raw:null,message:'broken'}");
+ assert.equal(run("adjustRoadmap('skip',0)"),false);
+ assert.equal(run("adjustRoadmap('add','Blocked',{})"),false);
+});
+
+test("Phase 3 lesson progression distinguishes all six states, skipping, retakes and recommendations",()=>{
+ const run=load();
+ run(`state=fresh();sessionKey='S';historyOwner={scope:'S',workspace:state};
+   state.plan={id:'c',lessons:[
+     {title:'L0'},{title:'L1'},{title:'L2'},{title:'L3'},{title:'L4'},{title:'L5'},{title:'L6',supplementary:true}
+   ],mocks:[{title:'Mock'}]};
+   state.opened=['lesson-1'];
+   state.lessons['lesson-1']={title:'L1'};
+   state.lessons['lesson-0']={title:'Prefetched only'};
+   state.tests['lesson-2']={id:'t2',questions:[]};
+   state.tests['lesson-3']={id:'t3',questions:[]};
+   state.tests['lesson-4']={id:'t4',questions:[]};
+   state.tests['lesson-5']={id:'t5',questions:[]};
+   var history=[
+     {id:'a3',time:1,k:'lesson-3',test:{id:'t3'}},
+     {id:'a4',time:2,k:'lesson-4',test:{id:'t4'},result:{earned:2,max:5,markedMax:2}},
+     {id:'a5',time:3,k:'lesson-5',test:{id:'t5'},result:{earned:5,max:5,markedMax:5}}
+   ];`);
+ assert.equal(run("lessonState(0,state,history).label"),"Not started");
+ assert.equal(run("lessonState(1,state,history).label"),"Studying");
+ assert.equal(run("lessonState(2,state,history).label"),"Assessment in progress");
+ assert.equal(run("lessonState(3,state,history).label"),"Submitted");
+ assert.equal(run("lessonState(4,state,history).label"),"Marking pending");
+ assert.equal(run("lessonState(5,state,history).label"),"Marked");
+ // Recommendation prioritizes in-progress assessment, then studying, then core not-started, then supplementary, then mock.
+ assert.equal(run("recommendedLesson(state,history)"),2);
+ run("state.skipped=['lesson-2']");
+ assert.equal(run("recommendedLesson(state,history)"),1);
+ run("state.skipped=['lesson-1','lesson-2']");
+ assert.equal(run("recommendedLesson(state,history)"),0);
+ assert.equal(run("nextLessonIndex(state,0)"),3);
+ // Explicit retake switches a marked lesson back to Assessment in progress without losing history.
+ run("state.retakeFromByTest={t5:'a5'}");
+ assert.equal(run("lessonState(5,state,history).label"),"Assessment in progress");
+ run("delete state.retakeFromByTest.t5;state.skipped=['lesson-0','lesson-1','lesson-2','lesson-3','lesson-4']");
+ assert.equal(run("recommendedLesson(state,history)"),6);
+ run("state.skipped.push('lesson-6')");
+ assert.equal(run("recommendedLesson(state,history)"),7);
+});

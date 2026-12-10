@@ -524,6 +524,149 @@ try{
   results.push({name:"Phase 2 multi-document status, roles, memo links and bounded priority retrieval across two subjects",status:"passed"});
   console.log("PASS Phase 2 universal document understanding across two subjects");
  }
+ {
+  // Phase 3: unfamiliar study guide -> 6 course inputs -> review/adjust saved roadmap -> reload without regeneration -> 6 lesson states + skip + continuation.
+  await page.evaluate(()=>{
+   window.p3Calls=[];
+   window.p3FailMark=true;
+   window.requestFolioTutor=async ({data})=>{
+    const ctx=JSON.parse(data.context);
+    window.p3Calls.push({task:data.task,context:ctx});
+    if(data.task==="roadmap")return {ok:true,content:JSON.stringify({
+     subject:"Microeconomics Fixture",format:"Exam-focused course",
+     lessons:[
+      {title:"Demand and Supply",chapter:"Part 1",difficulty:"Easy",topics:["Demand curve","Equilibrium"],refs:["micro-guide.md · Unit 1"]},
+      {title:"Consumer Surplus",chapter:"Part 1",difficulty:"Intermediate",topics:["Willingness to pay"],refs:["micro-guide.md · Unit 2"],prerequisites:["Demand and Supply"]},
+      {title:"Price Elasticity",chapter:"Part 2",difficulty:"Hard",topics:["PED formula","Revenue"],refs:["micro-guide.md · Unit 3"],prerequisites:["Demand and Supply"]},
+      {title:"Historical Mercantilism",chapter:"Extra",difficulty:"Easy",topics:["History"],refs:["micro-guide.md · Appendix"],supplementary:true}
+     ]
+    })};
+    if(data.task==="lesson")return {ok:true,content:JSON.stringify({sections:[{title:"Overview",text:"Study material for "+ctx.lesson.title+" from micro-guide.md."}]})};
+    if(data.task==="test")return {ok:true,content:JSON.stringify({title:ctx.lesson.title+" test",questions:[
+     {type:"single",prompt:"What happens to quantity demanded when price rises (ceteris paribus)?",options:["Falls","Rises","Doubles","Becomes negative"],correct:"Falls",marks:2,model:"Law of demand: higher price reduces quantity demanded."},
+     {type:"calculation",prompt:"Compute equilibrium revenue when P=5 and Q=10.",marks:3,model:"5 * 10 = 50."}
+    ]})};
+    if(data.task==="mark"){
+     if(window.p3FailMark){window.p3FailMark=false;return {ok:false,code:"AI_SERVICE_UNAVAILABLE",error:"Injected Phase 3 marking failure"};}
+     return {ok:true,content:JSON.stringify({rows:[{key:ctx.questions[0].key,earned:3,feedback:"Exact revenue.",model:"5 * 10 = 50."}],strengths:["Correct demand law"],weaknesses:[],priorities:["Practise elasticity"],worked:"5 * 10 = 50"})};
+    }
+    return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected Phase 3 task"};
+   };
+  });
+  await click('[data-library="newfolder"]');
+  await visible("#folder-name");
+  await page.locator("#folder-name").fill("Microeconomics Phase 3");
+  await click("#folder-form button");
+  await page.getByRole("heading",{name:"Microeconomics Phase 3",exact:true}).first().waitFor();
+  await tab("documents");
+  await page.locator("#folder-upload").setInputFiles({name:"micro-guide.md",mimeType:"text/markdown",buffer:Buffer.from("# Unit 1\nDemand and Supply\n# Unit 2\nConsumer Surplus\n# Unit 3\nPrice Elasticity\n# Appendix\nHistorical Mercantilism")});
+  await page.waitForFunction(()=>state.files.length===1&&!busy);
+  await tab("roadmap");
+  await page.locator("#goal-examDate").fill("2026-11-30");
+  await page.locator("#goal-studyTime").fill("2 hours/day");
+  await page.locator("#goal-targetResult").fill("Distinction (80%+)");
+  await page.locator("#notes").fill("Focus on Units 1-3; Appendix is supplementary only");
+  await page.locator("#goal-completedTopics").fill("Basic graphing");
+  await page.locator(".preferences summary").click();
+  await page.locator('[data-preference="Worked examples"]').check();
+  await click('[data-action="plan"]');
+  await visible('[data-action="openlesson"]');
+  await idle();
+  const roadCall=await page.evaluate(()=>window.p3Calls.find(c=>c.task==="roadmap"));
+  assert.equal(roadCall.context.examDate,"2026-11-30");
+  assert.equal(roadCall.context.studyTime,"2 hours/day");
+  assert.equal(roadCall.context.targetResult,"Distinction (80%+)");
+  assert.equal(roadCall.context.pointers,"Focus on Units 1-3; Appendix is supplementary only");
+  assert.equal(roadCall.context.completedTopics,"Basic graphing");
+  assert.ok(roadCall.context.preferences.includes("Worked examples"));
+  assert.ok((await page.locator("#main").innerText()).includes("Prerequisites: Demand and Supply"));
+  assert.ok((await page.locator("#main").innerText()).includes("Supplementary"));
+  assert.equal(await page.locator('[data-lesson-state="lesson-0"]').innerText(),"Not started");
+  // Review and adjust generated roadmap before study begins.
+  await page.locator("#roadmap-adjust summary").click();
+  await page.locator('#roadmap-adjust [data-op="up"][data-i="2"]').click();
+  assert.equal(await page.evaluate(()=>state.plan.lessons[1].title),"Price Elasticity");
+  await page.locator("#new-lesson-title").fill("Market Failure");
+  await page.locator("#new-lesson-topics").fill("Externalities, Public goods");
+  await page.locator("#add-lesson-form button").click();
+  assert.equal(await page.evaluate(()=>state.plan.lessons.length),5);
+  await page.setViewportSize({width:360,height:800});
+  assert.ok(await noOverflow(),"Phase 3 roadmap overflows at 360px");
+  await page.setViewportSize({width:1280,height:900});
+  // Reload must preserve the adjusted saved roadmap without regenerating.
+  await page.reload();
+  await visible('[data-action="openlesson"]');
+  await page.waitForFunction(()=>historyStatus==="ready"&&!busy);
+  assert.equal(await page.evaluate(()=>state.plan.lessons[1].title),"Price Elasticity");
+  assert.equal(await page.evaluate(()=>state.plan.lessons.length),5);
+  // Skip lesson 1 (Price Elasticity) so continuation advances to lesson 2 (Consumer Surplus).
+  await page.locator('[data-action="road"][data-op="skip"][data-i="1"]').click();
+  assert.equal(await page.evaluate(()=>state.skipped.includes("lesson-1")),true);
+  // Reinstall mock bridge after reload (no roadmap call allowed now).
+  await page.evaluate(()=>{
+   window.p3Calls=[];
+   window.p3FailMark=true;
+   window.requestFolioTutor=async ({data})=>{
+    const ctx=JSON.parse(data.context);
+    window.p3Calls.push({task:data.task,context:ctx});
+    if(data.task==="lesson")return {ok:true,content:JSON.stringify({sections:[{title:"Overview",text:"Study material for "+ctx.lesson.title+" from micro-guide.md."}]})};
+    if(data.task==="test")return {ok:true,content:JSON.stringify({title:ctx.lesson.title+" test",questions:[
+     {type:"single",prompt:"What happens to quantity demanded when price rises (ceteris paribus)?",options:["Falls","Rises","Doubles","Becomes negative"],correct:"Falls",marks:2,model:"Law of demand."},
+     {type:"calculation",prompt:"Compute equilibrium revenue when P=5 and Q=10.",marks:3,model:"5 * 10 = 50."}
+    ]})};
+    if(data.task==="mark"){
+     if(window.p3FailMark){window.p3FailMark=false;return {ok:false,code:"AI_SERVICE_UNAVAILABLE",error:"Injected Phase 3 marking failure"};}
+     return {ok:true,content:JSON.stringify({rows:[{key:ctx.questions[0].key,earned:3,feedback:"Exact revenue.",model:"5 * 10 = 50."}],strengths:["Correct"],weaknesses:[],priorities:["Review"],worked:"5 * 10 = 50"})};
+    }
+    return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected task after reload: "+data.task};
+   };
+  });
+  // Open Lesson 0 -> Studying.
+  await click('[data-action="openrecommended"]');
+  await visible('[data-action="starttest"]');
+  await idle();
+  await tab("roadmap");
+  assert.equal(await page.locator('[data-lesson-state="lesson-0"]').innerText(),"Studying");
+  // Start assessment -> Assessment in progress.
+  await click('[data-action="openlesson"][data-i="0"]');
+  await visible('[data-action="starttest"]');
+  await click('[data-action="starttest"]');
+  await visible(".testhead");
+  await idle();
+  await tab("roadmap");
+  assert.equal(await page.locator('[data-lesson-state="lesson-0"]').innerText(),"Assessment in progress");
+  // Return to assessment, answer, submit -> Marking pending (distinguishable from Marked).
+  await tab("assessments");
+  await page.locator(".option").filter({hasText:"Falls"}).first().locator("input").check();
+  await page.locator("textarea[data-key]").fill("50");
+  await click('[data-action="submit"]');
+  await visible("#attempt-picker");
+  await idle();
+  await tab("roadmap");
+  assert.equal(await page.locator('[data-lesson-state="lesson-0"]').innerText(),"Marking pending");
+  // Retry pending mark -> Marked.
+  await tab("results");
+  await click('[data-library="retry-mark"]');
+  await idle();
+  await tab("roadmap");
+  assert.equal(await page.locator('[data-lesson-state="lesson-0"]').innerText(),"Marked");
+  // Continue from Results skips skipped lesson-1 and opens lesson-2 (Consumer Surplus).
+  await tab("results");
+  await click('[data-library="next-lesson"]');
+  await visible('[data-action="starttest"]');
+  await idle();
+  assert.match(await page.locator("#main").innerText(),/Consumer Surplus/);
+  // Revisit earlier lesson (lesson-0) directly from roadmap.
+  await tab("roadmap");
+  await click('[data-action="openlesson"][data-i="0"]');
+  await visible('[data-action="starttest"]');
+  await idle();
+  assert.match(await page.locator("#main").innerText(),/Demand and Supply/);
+  assert.equal(await page.evaluate(()=>window.p3Calls.some(c=>c.task==="roadmap")),false);
+  await home();
+  results.push({name:"Phase 3 automatic course generation, roadmap adjustment, six lesson states, skip and continuation",status:"passed"});
+  console.log("PASS Phase 3 automatic course generation and lesson progression");
+ }
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);
