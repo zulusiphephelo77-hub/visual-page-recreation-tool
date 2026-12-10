@@ -1287,6 +1287,182 @@ try{
   results.push({name:"Phase 7 offline MCQ marking with distractor explanations, practical pending-mark retry + linked memo, model solutions/external fallback, full results breakdown, coverage and historical feedback isolation",status:"passed"});
   console.log("PASS Phase 7 marking, feedback, coverage and historical isolation");
  }
+ {
+  // Phase 8 acceptance: contextual per-subject tutor chat (subject/lesson/results/weaknesses/preferences + structured content + navigation actions),
+  // adaptive revision strictly from real marked results without invented stats, and non-statistics subject-matched exam preparation modes.
+  const installP8Bridge=()=>page.evaluate(()=>{
+   window.p8Calls=window.p8Calls||[];
+   if(window.p8BadQuickOnce===undefined)window.p8BadQuickOnce=true;
+   window.requestFolioTutor=async({data})=>{
+    const ctx=JSON.parse(data.context);
+    window.p8Calls.push({task:data.task,ctx});
+    if(data.task==="roadmap")return {ok:true,content:JSON.stringify({
+     subject:"AWS Cloud Practitioner",format:"65-question MCQ certification exam, 90 minutes (pass 700/1000)",
+     lessons:[
+      {chapter:"Domain 1: Security",title:"IAM & Shared Responsibility",difficulty:"Foundation",topics:["IAM Least Privilege","Shared Responsibility"],refs:["aws-guide.txt · §1"]},
+      {chapter:"Domain 2: Technology",title:"Compute & Storage Services",difficulty:"Intermediate",topics:["EC2","S3 Storage"],refs:["aws-guide.txt · §2"]}
+     ]
+    })};
+    if(data.task==="lesson"){
+     if(ctx.revisionMode)return {ok:true,content:JSON.stringify({sections:[
+      {title:"Understanding IAM Least Privilege",text:"Grant only the exact actions needed for a role, never wildcard admin rights.",kind:"explanation"},
+      {title:"Alternative Worked Example: S3 Read-Only Role",text:"A reporting Lambda only needs s3:GetObject on one bucket instead of s3:*.",kind:"worked_example",table:[["Policy","Scope","Risk"],["s3:* on *","All buckets","Over-privileged"],["s3:GetObject on logs","Single bucket","Least privilege"]]}
+     ]})};
+     return {ok:true,content:JSON.stringify({sections:[
+      {title:ctx.lesson?.title||"Cloud Lesson",text:"Core cloud concepts grounded in uploaded AWS material.",kind:"explanation"}
+     ]})};
+    }
+    if(data.task==="chat")return {ok:true,content:JSON.stringify({
+     answer:"In "+ctx.subject+" (Lesson "+ctx.currentLesson?.number+": "+ctx.currentLesson?.title+"), your marked result showed a deduction on IAM Least Privilege (0/2).",
+     sections:[{title:"Least Privilege Rule",text:"Start from deny-all and allow only required IAM actions.",kind:"definition",definition:{term:"Least Privilege",meaning:"Granting only the minimum permissions required to perform a task."}}],
+     actions:[{type:"open_revision",label:"Open Adaptive Revision"},{type:"open_lesson",label:"Continue to Lesson 2",lessonIndex:1}]
+    })};
+    if(data.task==="test"||data.task==="mock"){
+     if(ctx.prepMode==="quick_mcq"&&window.p8BadQuickOnce){
+      window.p8BadQuickOnce=false;
+      return {ok:true,content:JSON.stringify({title:"Invalid Quick",questions:[{prompt:"Calculate 2+2.",type:"calculation",marks:1,correct:4}]})};
+     }
+     if(ctx.prepMode==="weak_topic")return {ok:true,content:JSON.stringify({
+      title:"Weak-Topic Practice: IAM Least Privilege",
+      questions:[{topic:"IAM Least Privilege",prompt:"Which IAM policy best follows least privilege for a read-only auditor?",type:"single",marks:2,options:["Allow s3:GetObject on audit-bucket only","Allow *:* on all resources","Share the root account password","Attach AdministratorAccess to every user"],correct:"Allow s3:GetObject on audit-bucket only",model:"Restricting actions and resources enforces least privilege."}]
+     })};
+     if(ctx.prepMode==="chapter_test")return {ok:true,content:JSON.stringify({
+      title:"Domain 2 Chapter Test",
+      questions:[{topic:"S3 Storage",prompt:"Which AWS service provides durable object storage?",type:"single",marks:1,options:["Amazon S3","Amazon EC2","AWS IAM","Amazon Route 53"],correct:"Amazon S3",model:"Amazon S3 stores objects in buckets."}]
+     })};
+     if(ctx.prepMode==="timed_mock")return {ok:true,content:JSON.stringify({
+      title:"AWS Cloud Practitioner Certification Timed Mock",timeLimitMinutes:90,
+      questions:[
+       {topic:"IAM Least Privilege",prompt:"Who is responsible for configuring IAM user permissions under the Shared Responsibility Model?",type:"single",marks:1,options:["The customer","AWS physical security","The local ISP","Hardware vendors"],correct:"The customer",model:"Customers manage security IN the cloud, including IAM."},
+       {topic:"S3 Storage",prompt:"Which storage class is designed for long-term archival at lowest storage cost?",type:"single",marks:1,options:["Amazon S3 Glacier Deep Archive","Amazon EBS gp3","Amazon S3 Standard","Instance Store"],correct:"Amazon S3 Glacier Deep Archive",model:"Glacier Deep Archive targets long-term archival."}
+      ]
+     })};
+     if(ctx.prepMode==="quick_mcq")return {ok:true,content:JSON.stringify({
+      title:"Quick Cloud MCQ Drill",
+      questions:[{topic:"EC2",prompt:"Which pricing model offers the steepest discount for fault-tolerant workloads?",type:"single",marks:1,options:["Spot Instances","On-Demand","Dedicated Hosts","Standard Support"],correct:"Spot Instances",model:"Spot uses spare EC2 capacity at up to 90% discount."}]
+     })};
+     return {ok:true,content:JSON.stringify({
+      title:"Lesson 1 · IAM & Shared Responsibility",
+      questions:[
+       {topic:"IAM Least Privilege",prompt:"Which practice enforces least privilege in IAM?",type:"single",marks:2,options:["Grant only required actions on specific resources","Assign AdministratorAccess by default","Reuse root keys across teams","Disable MFA for automation"],correct:"Grant only required actions on specific resources",model:"Least privilege scopes both actions and resources.",distractors:{"Assign AdministratorAccess by default":"Grants unrestricted access beyond what is needed."}},
+       {topic:"Shared Responsibility",prompt:"Which layer is AWS directly responsible for securing?",type:"single",marks:2,options:["Physical data-centre facilities","Customer S3 bucket policies","Guest OS firewall rules","Application passwords"],correct:"Physical data-centre facilities",model:"AWS secures the underlying cloud infrastructure."}
+      ]
+     })};
+    }
+    throw Error("Unexpected Phase 8 task: "+data.task);
+   };
+  });
+  await installP8Bridge();
+  await click('[data-library="newfolder"]');
+  await page.locator("#folder-name").fill("Phase 8 Cloud Practitioner");
+  await click("#folder-form button");
+  await page.getByRole("heading",{name:"Phase 8 Cloud Practitioner",exact:true}).first().waitFor();
+  await tab("documents");
+  await page.locator("#folder-upload").setInputFiles([
+   {name:"aws-guide.txt",mimeType:"text/plain",buffer:Buffer.from("P8_AWS_GUIDE: Domain 1 Security (IAM Least Privilege, Shared Responsibility). Domain 2 Technology (EC2 Spot, S3 Glacier Deep Archive).")},
+   {name:"aws-past-paper.txt",mimeType:"text/plain",buffer:Buffer.from("Previous examination: 65 MCQ certification exam, 90 minutes, pass 700/1000. No Python or calculus.")}
+  ]);
+  await page.waitForFunction(()=>state.files.length===2&&!busy);
+  await tab("roadmap");
+  await page.locator("#goal-examDate").fill("2026-11-20");
+  await page.locator("#notes").fill("Focus on IAM and S3 certification domains");
+  await click("details.preferences summary");
+  await page.locator('input[data-preference="Exam practice"]').check();
+  await click('[data-action="plan"]');await visible('[data-action="openlesson"]');await idle();
+  // Before any assessment is marked, Revision must show honest empty state with zero invented stats.
+  await tab("revision");
+  await page.getByRole("heading",{name:"Revision priorities",exact:true}).waitFor();
+  assert.match(await page.locator("#main").innerText(),/No evaluated marks yet/);
+  await tab("mock-exams");
+  assert.equal(await page.locator('[data-library="prep-go"][data-mode="weak_topic"]').isDisabled(),true,"Weak-topic revision must stay disabled until real marked deductions exist");
+  // Complete Lesson 1 with one real wrong answer (IAM Least Privilege 0/2) and one right answer (Shared Responsibility 2/2).
+  await tab("roadmap");
+  await click('[data-action="openlesson"][data-i="0"]');await visible('[data-action="starttest"]');await idle();
+  await click('[data-action="starttest"]');await visible(".testhead");await idle();
+  await page.locator('input[data-key="q1"][value="Assign AdministratorAccess by default"]').check();
+  await page.locator('input[data-key="q2"][value="Physical data-centre facilities"]').check();
+  await click('[data-action="submit"]');await visible("#attempt-picker");await idle();
+  await page.waitForFunction(()=>document.querySelector(".score")?.textContent.includes("2 / 4"));
+  // Contextual Chat: verify subject/lesson/weakness badges, full 8-item AI context, structured rendering, and navigation action.
+  await tab("chat");
+  const ctxStrip=await page.locator("[data-chat-context]").innerText();
+  assert.ok(ctxStrip.includes("Phase 8 Cloud Practitioner"));
+  assert.ok(ctxStrip.includes("Lesson 1: IAM & Shared Responsibility"));
+  assert.ok(ctxStrip.includes("1 weak topic"));
+  await click('[data-library="suggest"][data-prompt="Explain my mistakes"]');
+  await click('#chat-form button[type="submit"], #chat-form button.primary');
+  await page.waitForFunction(()=>document.querySelectorAll(".bubble").length>=2&&!busy);
+  const chatCall=await page.evaluate(()=>window.p8Calls.find(c=>c.task==="chat"));
+  assert.equal(chatCall.ctx.subject,"AWS Cloud Practitioner");
+  assert.equal(chatCall.ctx.currentLesson.title,"IAM & Shared Responsibility");
+  assert.equal(chatCall.ctx.nextLesson.title,"Compute & Storage Services");
+  assert.equal(chatCall.ctx.documents.length,2);
+  assert.equal(chatCall.ctx.scope.goal.examDate,"2026-11-20");
+  assert.equal(chatCall.ctx.results[0].earned,2);
+  assert.equal(chatCall.ctx.weaknesses[0].topic,"IAM Least Privilege");
+  assert.deepEqual(chatCall.ctx.preferences,["Exam practice"]);
+  assert.ok(chatCall.ctx.sources.includes("P8_AWS_GUIDE"));
+  const chatText=await page.locator(".chat-panel").innerText();
+  assert.ok(chatText.includes("Least Privilege Rule"),"Chat must render structured educational sections");
+  await visible('[data-library="chat-act"][data-type="open_revision"]');
+  await visible('[data-library="chat-act"][data-type="open_lesson"][data-index="1"]');
+  // Navigate directly to Adaptive Revision via the contextual chat action button.
+  await click('[data-library="chat-act"][data-type="open_revision"]');
+  await page.waitForFunction(()=>document.body.dataset.surface==="revision");
+  const revInitial=await page.locator("#main").innerText();
+  assert.match(revInitial,/IAM Least Privilege/);
+  assert.match(revInitial,/Marked score: 0 \/ 2/);
+  assert.ok(!revInitial.includes("Shared Responsibility · Marked score"),"Strong topic must not be flagged as weak");
+  assert.match(revInitial,/Lesson 2 · Compute & Storage Services/,"Next lesson must remain recommended without blocking progression");
+  // Generate weak-concept explanation & alternative worked example, verify persistence across reload.
+  await click('[data-library="rev-explain"]');
+  await page.waitForFunction(()=>document.querySelector("#main")?.textContent.includes("Alternative Worked Example: S3 Read-Only Role")&&!busy);
+  await page.reload();await page.waitForFunction(()=>document.querySelector("#main")?.textContent.includes("Alternative Worked Example: S3 Read-Only Role")&&!busy);
+  await installP8Bridge();
+  // Generate targeted weak-topic practice inside the same subject folder, complete it, and verify Lesson 1 attempt stays intact.
+  await click('[data-library="prep-go"][data-mode="weak_topic"]');await visible(".testhead");await idle();
+  assert.match(await page.locator("#main").innerText(),/Weak-Topic Practice: IAM Least Privilege/);
+  await page.locator('input[data-key="q1"][value="Allow s3:GetObject on audit-bucket only"]').check();
+  await click('[data-action="submit"]');await visible("#attempt-picker");await idle();
+  assert.equal(await page.locator("#attempt-picker option").count(),2);
+  // Examination preparation modes: verify subject format (65-question MCQ, 90 min — NOT 100-mark math/Python), quick-MCQ retry, chapter test, timed mock with non-destructive timer.
+  await tab("mock-exams");
+  const mockText=await page.locator("#main").innerText();
+  assert.ok(mockText.includes("65-question MCQ certification exam, 90 minutes"));
+  assert.ok(mockText.includes("Exam: 2026-11-20"));
+  for(const mode of ["chapter_test","quick_mcq","practical","mixed_topic","difficult","weak_topic","timed_mock"])
+   await visible('[data-library="prep-go"][data-mode="'+mode+'"]');
+  // Quick MCQ revision: rejects written question once and retries cleanly.
+  await click('[data-library="prep-go"][data-mode="quick_mcq"]');await visible(".testhead");await idle();
+  assert.match(await page.locator("#main").innerText(),/Quick Cloud MCQ Drill/);
+  // Chapter test on Domain 2.
+  await tab("mock-exams");
+  await page.locator("#prep-chapter").selectOption("1");
+  await click('[data-library="prep-go"][data-mode="chapter_test"]');await visible(".testhead");await idle();
+  assert.match(await page.locator("#main").innerText(),/Domain 2 Chapter Test/);
+  // Timed mock examination (90 min) matching AWS certification format + non-destructive timer controls.
+  await tab("mock-exams");
+  await page.locator("#prep-mins").selectOption("90");
+  await click('[data-library="prep-go"][data-mode="timed_mock"]');await visible("#exam-timer");await idle();
+  assert.match(await page.locator("#exam-timer-clock").innerText(),/^(?:90:00|89:5\d)$/);
+  await page.locator('input[data-key="q1"][value="The customer"]').check();
+  await click('[data-library="timer-toggle"]');
+  assert.match(await page.locator("#exam-timer-status").innerText(),/Timer paused/);
+  assert.equal(await page.locator('input[data-key="q1"][value="The customer"]').isChecked(),true,"Pausing timer must preserve answers");
+  await click('[data-library="timer-reset"]');
+  assert.equal(await page.locator("#exam-timer-clock").innerText(),"90:00");
+  assert.equal(await page.locator('input[data-key="q1"][value="The customer"]').isChecked(),true,"Resetting timer must preserve answers");
+  await page.reload();await visible("#exam-timer");await idle();
+  await installP8Bridge();
+  assert.equal(await page.locator('input[data-key="q1"][value="The customer"]').isChecked(),true,"Timed mock draft must survive reload");
+  // Navigate to Lesson 2 via contextual chat action button to verify non-blocking progression.
+  await tab("chat");
+  await click('[data-library="chat-act"][data-type="open_lesson"][data-index="1"]');
+  await page.waitForFunction(()=>document.querySelector(".hero h1")?.textContent.includes("Compute & Storage Services")&&!busy);
+  await home();
+  results.push({name:"Phase 8 contextual chat with lesson/subject/results awareness and actions, real-results adaptive revision without invented stats, and non-statistics exam-prep modes",status:"passed"});
+  console.log("PASS Phase 8 adaptive personal tutor, contextual chat and subject-matched exam prep");
+ }
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);

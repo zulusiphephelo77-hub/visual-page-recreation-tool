@@ -14,7 +14,8 @@
 - [x] Verify answer persistence, refresh/lesson/subject-switch recovery, copy/TXT/JSON backup and restore confirmation, failed-save warnings, and immutable submission retakes across independent subjects in Chromium without breaking SDS600 data.
 - [x] Phase 7: verify and complete local objective MCQ marking with per-option incorrect explanations (stripping distractors pre-submission), practical marking with linked marking memoranda (`paperId` preserved across validation), pending-mark preservation and retry without duplicates, available model solutions and external marking fallback, full 11-item Results breakdown with merged local/AI insights, accurate pending vs evaluated cumulative coverage, and historical feedback isolation.
 - [x] Verify offline MCQ marking with distractor explanations, practical pending-marking + linked-memorandum retry without duplicates, model solutions/external fallback, full results breakdown, pending vs evaluated coverage, and rejecting old-attempt feedback overwriting newer attempts in Chromium without breaking SDS600 data.
+- [x] Phase 8: verify and complete adaptive personal tutor — contextual per-subject chat (subject/documents/current lesson/scope/results/weaknesses/preferences, structured educational sections, and allowlisted navigation actions), adaptive revision strictly from real marked results without invented stats (weak topics, weak-concept explanations & alternative worked examples, targeted practice, reassessment, and non-blocking next-lesson recommendation), and all seven subject-matched examination preparation modes with a non-destructive mock exam timer.
+- [x] Verify contextual subject/lesson/results chat with structured rendering and navigation actions, weak-topic adaptive revision without invented stats, and non-statistics exam-prep formats (Cloud Practitioner 90-min MCQ certification) in Chromium without breaking SDS600 data or resource budgets.
 
-## Active — Folio Phase 8
-- [ ] Verify and complete adaptive personal tutor: contextual conversation, adaptive revision, and examination preparation (Sections 23–25).
-- [ ] Verify contextual subject/lesson/results chat, weak-topic revision, and subject-matched exam preparation across subjects.
+## Active — Folio Phase 9
+- [ ] Verify and complete online and offline learning (Sections 26–27).

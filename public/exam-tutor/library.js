@@ -408,6 +408,7 @@ function syncLocation(options={}) {
   if (reloading && !replacement) return;
   const changed = nextKey !== sessionKey || recovering || reloading;
   if (changed) {
+    stopExamTimer();
     clearPreview();
     pack = null;
     packLoad = null;
@@ -1080,32 +1081,88 @@ function renderDocuments() {
   return upload + readerPanel();
 }
 
-function renderMockExams() {
-  if (!state.plan) return hero("Mock Exams", "Prepare for an exam") + panel("Start with a roadmap",
-    '<p>Add this subject’s learning materials and generate a roadmap before opening a mock exam.</p>' +
-    localButton("tab", "Open roadmap", "primary", 'data-id="roadmap"', "map"));
-  const mocks = availableMocks(state.plan);
-  if (!mocks.length) return hero("Mock Exams", "No mock exams yet") + panel("Course materials",
-    '<p>Generate a course plan from this subject’s documents to see its mock examinations here.</p>' +
-    localButton("tab", "Open roadmap", "primary", 'data-id="roadmap"', "map"));
-  const progress=courseProgress();
-  return hero("Mock Exams", state.plan.subject || scopeTitle(), "Choose an examination for this course. New papers are generated when requested.") +
-    panel("Available exams",progressSummary(progress.mocks,"Mock exam")+mockExamCards(state,progress));
+function prepChapters() {
+  const out=[],seen=new Set();
+  (state.plan?.lessons||[]).forEach((l,i)=>{const n=(l.chapter||l.title||"").trim();if(n&&!seen.has(n)){seen.add(n);out.push({n,i});}});
+  return out;
 }
-
+const weakSig=w=>JSON.stringify(w.weakTopics.map(x=>[x.topic,x.earned,x.max]));
+const weakSummary=w=>w.weakTopics.map(x=>({topic:x.topic,earned:x.earned,max:x.max,missed:x.missed.slice(0,3).map(m=>({prompt:m.prompt,feedback:m.feedback}))}));
+function renderMockExams() {
+  if (!state.plan) return hero("Mock Exams","Prepare for an exam")+panel("Start with a roadmap",'<p>Add materials and generate a roadmap before opening a mock exam.</p>'+localButton("tab","Open roadmap","primary",'data-id="roadmap"',"map"));
+  const mocks=availableMocks(state.plan);
+  if (!mocks.length) return hero("Mock Exams","No mock exams yet")+panel("Course materials",'<p>Generate a roadmap from this subject’s documents to see mock exams here.</p>'+localButton("tab","Open roadmap","primary",'data-id="roadmap"',"map"));
+  const progress=courseProgress(),live=!state.plan.offline&&!state.plan.sample,dt=state.goal?.examDate||state.plan.goal?.examDate||"",ps=paperFiles(state.files),wk=weakTopicsFromResults(),chs=prepChapters();
+  const lead=[state.plan.format,dt&&"Exam: "+dt,ps.length&&ps.length+" paper(s)"].filter(Boolean).join(" · ")||"Choose an exam for this course.";
+  const prep=live?panel("Examination preparation",
+    '<p class="caption">Matches this subject’s actual exam format, pointers and papers.</p>'+
+    (chs.length?'<div class="actions"><label class="formlabel">Chapter <select id="prep-chapter" class="sel">'+chs.map(c=>'<option value="'+c.i+'">'+esc(c.n)+'</option>').join("")+'</select></label>'+localButton("prep-go","Chapter test","alt",'data-mode="chapter_test"')+'</div>':"")+
+    '<div class="actions">'+["quick_mcq","practical","mixed_topic","difficult","weak_topic"].map(m=>localButton("prep-go",prepModes[m]+(m==="weak_topic"&&wk.weakTopics.length?" ("+wk.weakTopics.length+")":""),"alt",'data-mode="'+m+'"'+(m==="weak_topic"&&!wk.weakTopics.length?" disabled":""))).join("")+'</div>'+
+    '<div class="actions"><label class="formlabel">Duration <select id="prep-mins" class="sel">'+[30,45,60,90,120].map(m=>'<option value="'+m+'"'+(m===60?" selected":"")+'>'+m+' min</option>').join("")+'</select></label>'+localButton("prep-go","Timed mock examination","primary",'data-mode="timed_mock"')+'</div>'+
+    (wk.weakTopics.length?"":'<p class="caption">Weak-topic revision unlocks once marked results show deductions.</p>')):
+    panel("Examination preparation",'<p class="caption">Custom exam generation requires live AI. Saved and bundled papers below work offline, including timed mode.</p>');
+  return hero("Mock Exams",state.plan.subject||scopeTitle(),lead)+prep+panel("Available exams",progressSummary(progress.mocks,"Mock exam")+mockExamCards(state,progress));
+}
+async function generateExamPrep(mode,opts={}) {
+  if (busy||catalogRestoreError||workspaceRecoveryActive()||!state.plan||!Object.hasOwn(prepModes,mode)) return;
+  if (state.plan.offline||state.plan.sample) throw Error("Custom exam-prep generation requires live AI. Open a saved or bundled paper offline.");
+  const wk=weakTopicsFromResults();
+  if (mode==="weak_topic"&&!wk.weakTopics.length) throw Error("No weak topics from marked results yet. Complete and mark an assessment first.");
+  const ls=state.plan.lessons,ci=mode==="chapter_test"&&Number.isInteger(opts.chapterIndex)&&opts.chapterIndex>=0&&opts.chapterIndex<ls.length?opts.chapterIndex:Math.min(state.current,Math.max(0,ls.length-1));
+  const ch=mode==="chapter_test"?(ls[ci]?.chapter||ls[ci]?.title||""):"",mins=mode==="timed_mock"?(Number.isSafeInteger(opts.minutes)&&opts.minutes>=5&&opts.minutes<=360?opts.minutes:60):undefined;
+  const sig=JSON.stringify([mode,ch,mins,weakSig(wk)]),course=state.plan;
+  const req=ownedSourceRequest(()=>JSON.stringify([mode,ch,mins,weakSig(weakTopicsFromResults())])===sig);
+  return run("Generating "+prepModes[mode].toLowerCase()+"…",async()=>{
+    req.check();
+    const ctx=await contextFor(mode==="chapter_test"?ci:state.current);req.check();
+    const papers=paperFiles(state.files).map(f=>({id:f.id,name:f.name})),dt=state.goal?.examDate||course.goal?.examDate||"";
+    const payload={...ctx,papers,prepMode:mode,lesson:mode==="chapter_test"?{chapter:ch,lessons:ls.filter(l=>(l.chapter||l.title)===ch)}:"Full course",
+      ...(dt?{examDate:dt}:{}),...(state.notes||course.scope?{examPointers:state.notes||course.scope}:{}),
+      ...(wk.weakTopics.length?{weakTopics:weakSummary(wk)}:{}),...(mins?{timeLimitMinutes:mins}:{})};
+    const {raw,valid}=await askAssessment(mode==="timed_mock"||mode==="mixed_topic"?"mock":"test",payload,req.check,
+      mode==="quick_mcq"?v=>{if(leaves(v).some(p=>!choiceTypes.includes(p.type)))invalidTutorResponse("Quick MCQ revision must use only single or multi MCQs");}:null);
+    req.check();
+    if (!Array.isArray(course.mocks)) course.mocks=availableMocks(course).slice();
+    const idx=course.mocks.length,k=mockExamKey(idx);
+    const fb=prepModes[mode]+(ch?": "+ch:mode==="weak_topic"?": "+wk.weakTopics.slice(0,2).map(w=>w.topic).join(", "):"");
+    const test=normalizeTest(raw,course.id+"/"+k,valid.title||fb);
+    test.prepMode=mode;
+    if (valid.timeLimitMinutes||mins) test.timeLimitMinutes=valid.timeLimitMinutes||mins;
+    course.mocks.push({title:test.title,prepMode:mode,...(test.timeLimitMinutes?{timeLimitMinutes:test.timeLimitMinutes}:{})});
+    state.tests[k]=test;state.current=course.lessons.length;state.mockIndex=idx;
+    restoreDraft(test);
+    if (test.timeLimitMinutes) setExamTimer(test.id,test.timeLimitMinutes,"start");
+    change("test");
+  },{operationGuard:req.owns});
+}
+async function generateRevisionGuide() {
+  if (busy||catalogRestoreError||workspaceRecoveryActive()||!state.plan) return;
+  if (state.plan.offline||state.plan.sample) throw Error("Generating new explanations requires live AI. Review saved lessons and feedback offline.");
+  const rev=weakTopicsFromResults();
+  if (!rev.weakTopics.length) throw Error("No weak topics from marked results yet.");
+  const course=state.plan,sig=weakSig(rev),req=ownedSourceRequest(()=>weakSig(weakTopicsFromResults())===sig);
+  return run("Building adaptive revision explanations…",async()=>{
+    req.check();const ctx=await contextFor(state.current);req.check();
+    const tps=rev.weakTopics.map(w=>w.topic);
+    const p=validateTeachingResponse(await req.ask("lesson",{...ctx,revisionMode:true,weakTopics:weakSummary(rev),lesson:{title:"Adaptive revision: "+tps.slice(0,3).join(", "),topics:tps,refs:[]}}));
+    req.check();
+    state.revisionGuide={courseId:course.id,topics:tps,sections:p.sections,time:Date.now()};
+    save();render();
+  },{operationGuard:req.owns});
+}
 function renderRevision() {
-  const priorities = [...new Set(resultList().flatMap(result => [...(result.priorities || []), ...(result.weaknesses || [])]))];
-  const lessons = Object.entries(state.lessons || {}).filter(([key, lesson]) => /^lesson-\d+$/.test(key) && lesson);
-  const priorityList = priorities.length ? '<ul class="list">' + priorities.map(item => '<li>' + esc(item) + '</li>').join("") + '</ul>' :
-    '<p class="caption">Complete an assessment to build a revision list from your results.</p>';
-  const lessonRows = lessons.map(([key, lesson]) => {
-    const index = Number(key.slice("lesson-".length));
-    return '<div class="road"><span class="number">' + String(index + 1).padStart(2, "0") +
-      '</span><div><b>' + esc(lesson.title) + '</b><p>Saved lesson</p></div><button class="btn alt" data-action="openlesson" data-i="' + index + '">Review lesson</button></div>';
-  }).join("");
-  return hero("Revision", "Review what you’ve learned", "Use your saved results and lessons to focus your next study session.") +
-    panel("Revision priorities", priorityList) + (lessonRows ? panel("Saved lessons", lessonRows) : "") +
-    localButton("tab", "View results", "alt", 'data-id="results"', "chart");
+  const rev=weakTopicsFromResults(),live=state.plan&&!state.plan.offline&&!state.plan.sample;
+  const lessons=Object.entries(state.lessons||{}).filter(([k,l])=>/^lesson-\d+$/.test(k)&&l);
+  const wRows=rev.weakTopics.map(w=>'<div class="road"><span class="number">'+w.earned+'/'+w.max+'</span><div><b>'+esc(w.topic)+'</b><p>Marked score: '+w.earned+' / '+w.max+' ('+w.missed.length+' missed)</p>'+w.missed.slice(0,2).map(m=>'<p class="caption">'+esc(m.title+' · Q'+m.label+': '+m.feedback)+'</p>'+(m.model?'<details><summary>Worked explanation</summary><p class="feedback">'+esc(m.model)+'</p></details>':"")).join("")+'</div></div>').join("");
+  const wAct=rev.weakTopics.length?(live?'<div class="actions">'+localButton("rev-explain","Explain weak concepts & alternative examples","primary")+localButton("prep-go","Generate targeted practice","alt",'data-mode="weak_topic"')+'</div>':'<p class="caption">Review saved feedback offline; live AI is required for new explanations or practice.</p>'):"";
+  const body=(!rev.evaluated?'<p class="caption">No evaluated marks yet. Complete and mark an assessment to identify weak topics.'+(rev.pending?' ('+rev.pending+' pending)':"")+'</p>':rev.weakTopics.length?wRows+wAct:'<p class="caption">All '+rev.evaluated+' evaluated part(s) earned full marks — no weak topics found.</p>')+(rev.priorities.length?simpleList(rev.priorities):"")+rev.worked.map(w=>'<p class="feedback"><b>Worked follow-up · '+esc(w.title)+'</b>\n'+esc(w.text)+'</p>').join("");
+  const guide=state.revisionGuide?.courseId===state.plan?.id&&state.revisionGuide.sections?.length?panel("Weak-concept explanations & alternative worked examples",'<div class="prose">'+sections(state.revisionGuide,"rev-")+'</div>'):"";
+  const reass=[...rev.weakAssessments.map(a=>'<div class="road"><span class="number">'+a.earned+'/'+a.reviewed+'</span><div><b>'+esc(a.title)+'</b><p>Reassess without overwriting prior attempts.</p></div>'+localButton("reassess","Reassess","alt",'data-k="'+esc(a.k)+'"')+'</div>'),
+    ...availableMocks(state.plan).map((m,i)=>({m,i})).filter(x=>x.m.prepMode==="weak_topic").map(x=>'<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+esc(x.m.title)+'</b><p>Targeted weak-topic practice</p></div>'+localButton("mock-paper","Open practice","alt",'data-index="'+x.i+'"')+'</div>')].join("");
+  const rec=state.plan?recommendedLesson(state,currentHistory()):-1;
+  const next=rec>=0?panel("Recommended next step",rec<state.plan.lessons.length?'<div class="actions"><span class="tag">Next lesson</span><b>Lesson '+(rec+1)+' · '+esc(state.plan.lessons[rec].title)+'</b>'+action("openrecommended","Continue to next lesson","primary","arrow")+'</div>':'<div class="actions"><span class="tag">Exam ready</span>'+localButton("tab","Open mock exams","primary",'data-id="mock-exams"')+'</div>'):"";
+  const lRows=lessons.map(([k,l])=>{const i=+k.slice(7);return '<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>Saved lesson</p></div><button class="btn alt" data-action="openlesson" data-i="'+i+'">Review lesson</button></div>';}).join("");
+  return hero("Revision","Adaptive revision","Driven strictly by your actual marked results in this subject.")+panel("Revision priorities",body)+guide+(reass?panel("Reassessment & targeted practice",reass):"")+next+(lRows?panel("Saved lessons",lRows):"")+localButton("tab","View results","alt",'data-id="results"',"chart");
 }
 
 function readerPanel() {
@@ -1142,51 +1199,55 @@ function paintReader() {
     '<details><summary>Text transcript</summary>' + transcript + '</details>' : transcript);
 }
 
+const chatPrompts=["Explain this again","Make it easier","Give me another example","Explain this formula","Explain each line of this code","Give me harder questions","Test me on this chapter","Explain my mistakes","Continue to the next lesson"];
+function chatContext() {
+  const p=state.plan,ls=p?.lessons||[],cur=ls[state.current]||null,ni=p?nextLessonIndex(state,state.current):-1,nl=ni>=0&&ni<ls.length?ls[ni]:null,rev=weakTopicsFromResults();
+  const results=currentResultEntries().map(([k,r])=>{
+    const t=state.tests[k],rv=reviewedMarks(r,t);
+    return {key:k,title:t.title,earned:r.earned,reviewed:rv,max:r.max,pending:r.max-rv,
+      missed:(r.rows||[]).map((row,i)=>({row,p:leaves(t)[i]})).filter(x=>x.p&&x.row.earned!==null&&x.row.earned<x.p.marks).slice(0,4).map(x=>({label:x.p.label,topic:x.row.topic||x.p.topic,earned:x.row.earned,max:x.p.marks,feedback:x.row.feedback}))};
+  });
+  return {subject:p?.subject||scopeTitle(),documents:(state.files||[]).map(f=>({name:f.name,role:f.role})),
+    ...(cur?{currentLesson:{index:state.current,number:state.current+1,title:cur.title,chapter:cur.chapter||"",difficulty:cur.difficulty||"",topics:cur.topics||[],refs:cur.refs||[],stage:lessonState(state.current)?.label||""}}:{}),
+    ...(nl?{nextLesson:{index:ni,number:ni+1,title:nl.title}}:{}),...(ls.length?{roadmap:ls.map((l,i)=>({index:i,title:l.title,chapter:l.chapter||""}))}:{}),
+    scope:{pointers:state.notes||p?.scope||"",format:p?.format||"",goal:state.goal||p?.goal||null},
+    results,weaknesses:rev.weakTopics.map(w=>({topic:w.topic,earned:w.earned,max:w.max})),preferences:state.preferences||[]};
+}
+function chatFallbackActions(q) {
+  if (!state.plan) return [];
+  const s=String(q||"").toLowerCase(),a=[],ls=state.plan.lessons||[],ni=nextLessonIndex(state,state.current);
+  if (/next lesson|continue/.test(s)) a.push(ni<ls.length?{type:"next_lesson",label:"Continue to Lesson "+(ni+1)}:{type:"open_mock",label:"Open Mock Exams"});
+  if (/test me|quiz|chapter|assess/.test(s)) a.push({type:"start_assessment",label:"Start Lesson Assessment"});
+  if (/harder/.test(s)) a.push({type:"exam_prep",mode:"difficult",label:"Difficult-question practice"});
+  if (/mistake|weak|result|wrong/.test(s)) a.push({type:"open_revision",label:"Open Adaptive Revision"});
+  return a.slice(0,3);
+}
+const chatActBtn=a=>localButton("chat-act",a.label,"alt",'data-type="'+esc(a.type)+'"'+(a.lessonIndex!==undefined?' data-index="'+a.lessonIndex+'"':"")+(a.mode?' data-mode="'+esc(a.mode)+'"':""));
 function renderChat() {
-  const history = state.chats.map(c => '<article class="bubble"><b>' + esc(c.who) + '</b><div class="submission">' +
-    esc(c.text) + '</div></article>').join("");
-  return '<div class="room-columns"><section class="chat-panel panel"><h2>Document chat</h2><div class="chat-scroll"><div class="opening"><span class="chat-symbol">' +
-    icon("chat") + '</span><h3>What would you like to do with ' + (room.kind === "folder" ? "these documents" : room
-      .kind === "pack" ? "this study pack" : "this document") + '?</h3><div class="suggestions">' + [
-      "Explain a concept", "Make revision notes", "Study for my exam"
-    ].map(t => localButton("suggest", t, "alt", 'data-prompt="' + t + '"')).join("") + '</div></div>' + history +
-    '</div><form id="chat-form"><label class="sr" for="chat-input">Ask about your document</label><textarea id="chat-input" rows="2" maxlength="5000" placeholder="Ask a question about your document…">' +
-    esc(state.chatDraft || "") + '</textarea><button class="btn primary" aria-label="Send message">' + icon(
-    "send") +
-    '</button></form><small class="caption">AI chat requires authorised access. Offline study packs work on this device.</small></section>' +
-    readerPanel() + '</div>';
+  const cur=state.plan?.lessons?.[state.current],rev=weakTopicsFromResults();
+  const ctx=[scopeTitle(),cur&&"Lesson "+(state.current+1)+": "+cur.title,rev.weakTopics.length&&rev.weakTopics.length+" weak topic(s)"].filter(Boolean);
+  const history=state.chats.map((c,i)=>'<article class="bubble"><b>'+esc(c.who)+'</b><div class="submission">'+esc(c.text)+'</div>'+(c.sections?.length?'<div class="prose">'+sections({sections:c.sections},"c"+i+"-")+'</div>':"")+(c.actions?.length?'<div class="actions">'+c.actions.map(chatActBtn).join("")+'</div>':"")+'</article>').join("");
+  return '<div class="room-columns"><section class="chat-panel panel"><h2>Personal tutor chat</h2><div class="metas" data-chat-context>'+ctx.map(t=>'<span class="tag">'+esc(t)+'</span>').join("")+'</div><div class="chat-scroll"><div class="opening"><span class="chat-symbol">'+icon("chat")+'</span><h3>Ask your '+esc(scopeTitle())+' tutor</h3><div class="suggestions">'+chatPrompts.map(t=>localButton("suggest",t,"alt",'data-prompt="'+esc(t)+'"')).join("")+'</div></div>'+history+'</div><form id="chat-form"><label class="sr" for="chat-input">Ask your tutor</label><textarea id="chat-input" rows="2" maxlength="5000" placeholder="Ask about this lesson, formula, code, mistakes, or exam prep…">'+esc(state.chatDraft||"")+'</textarea><button class="btn primary" aria-label="Send message">'+icon("send")+'</button></form><small class="caption">AI chat requires authorised access. Offline study packs work on this device.</small></section>'+readerPanel()+'</div>';
 }
 async function sendChat() {
   if (busy) return;
-  const value = state.chatDraft || "";
+  const value=state.chatDraft||"";
   if (!value.trim()) return;
-  const thread = state.chats.slice(-8).map(c => ({
-    speaker: c.who,
-    text: c.text.slice(0, 3000)
-  }));
-  const last = state.chats.at(-1);
-  const msg = last?.who === "You" && last.text === value ? last.id : uid();
-  const request=ownedSourceRequest(()=>state.chatDraft===value);
-  return run("Reading your question…", async () => {
-    request.check();
-    message("You", value, msg);
-    const sources = room.kind === "pack" ? state.plan.lessons.map(l => l.title + "\n" + (l.sections || [])
-        .map(s => [s.text, s.code].filter(Boolean).join("\n")).join("\n")).join("\n").slice(0, 24000) :
-      await sourceBundle(request, {query: value});
-    request.check();
+  const thread=state.chats.slice(-8).map(c=>({speaker:c.who,text:c.text.slice(0,3000)}));
+  const last=state.chats.at(-1),msg=last?.who==="You"&&last.text===value?last.id:uid();
+  const req=ownedSourceRequest(()=>state.chatDraft===value);
+  return run("Reading your question…",async()=>{
+    req.check();message("You",value,msg);
+    const cur=state.plan?.lessons?.[state.current],q=[value,cur?.title,...(cur?.topics||[])].filter(Boolean).join(" ");
+    const order=room.kind==="pack"&&state.plan?.lessons?[...(cur?[cur]:[]),...state.plan.lessons.filter(l=>l!==cur)]:[];
+    const sources=room.kind==="pack"?order.map(l=>l.title+"\n"+(l.sections||[]).map(s=>[s.text,s.code].filter(Boolean).join("\n")).join("\n")).join("\n").slice(0,24000):await sourceBundle(req,{query:q});
+    req.check();
     if (!sources) throw Error("Add at least one document to this folder first.");
-    const r = await request.ask("chat", {
-      question: value,
-      conversation: thread,
-      sources,
-      title: scopeTitle()
-    });
-    if (typeof r.answer !== "string" || !r.answer.trim()) throw Error(
-      "The tutor returned no answer. Retry your question.");
-    message("Tutor", r.answer, msg + "-reply");
-    state.chatDraft = "";
-    save();
-  },{operationGuard:request.owns});
+    const r=await req.ask("chat",{question:value,conversation:thread,sources,title:scopeTitle(),...chatContext()});
+    if (typeof r.answer!=="string"||!r.answer.trim()) throw Error("The tutor returned no answer. Retry your question.");
+    message("Tutor",r.answer,msg+"-reply",{sections:r.sections,actions:r.actions?.length?r.actions:chatFallbackActions(value)});
+    state.chatDraft="";save();
+  },{operationGuard:req.owns});
 }
 
 function render() {
@@ -1249,6 +1310,7 @@ function render() {
   $("#main").innerHTML = (room ? roomNavigation() : "") + status + '<div id="write-recovery"></div>' + body;
   if (busy) $("#main").querySelectorAll("button,input,select,textarea").forEach(el => el.disabled = true);
   updateProgress();
+  paintExamTimer();
   updateSim();
   updateOutlier();
   updateSliders();
@@ -1424,18 +1486,34 @@ async function libraryAction(el) {
     case "to-teach":
       roomsTab("teach");
       break;
-    case "suggest":
-      if (el.dataset.prompt === "Study for my exam") {
-        roomsTab("teach");
-        break;
-      }
-      state.chatDraft = el.dataset.prompt === "Explain a concept" ?
-        "Explain the main concept in this document with an example." :
-        "Make revision notes from this material with source references.";
-      save();
-      render();
-      $("#chat-input").focus();
+    case "suggest": state.chatDraft=el.dataset.prompt||"";save();render();$("#chat-input")?.focus();break;
+    case "chat-act": {
+      const t=el.dataset.type,tabs={open_results:"results",open_revision:"revision",open_mock:"mock-exams",open_roadmap:"roadmap",open_documents:"documents"};
+      if (t==="open_lesson") await openLesson(Number(el.dataset.index));
+      else if (t==="next_lesson") {const n=state.plan?nextLessonIndex(state,state.current):-1;if(n>=0&&n<state.plan.lessons.length)await openLesson(n);else roomsTab("mock-exams");}
+      else if (t==="start_assessment") await startAssessment();
+      else if (tabs[t]) roomsTab(tabs[t]);
+      else if (t==="exam_prep") {if(el.dataset.mode&&state.plan&&!state.plan.offline&&!state.plan.sample)await generateExamPrep(el.dataset.mode);else roomsTab("mock-exams");}
       break;
+    }
+    case "rev-explain": await generateRevisionGuide();break;
+    case "prep-go": {
+      const m=el.dataset.mode;
+      await generateExamPrep(m,{chapterIndex:m==="chapter_test"&&$("#prep-chapter")?+$("#prep-chapter").value:undefined,minutes:m==="timed_mock"&&$("#prep-mins")?+$("#prep-mins").value:undefined});
+      break;
+    }
+    case "reassess": {
+      const k=el.dataset.k;if(!state.tests[k])break;
+      const latest=currentHistory().filter(a=>a.k===k&&belongsToCurrentAssessment(state,a)).sort((a,b)=>compareAttemptOrder(b,a))[0];
+      if (latest) await requestRetake(latest); else {setAssessmentKey(k);change("test");}
+      break;
+    }
+    case "timer-toggle":
+    case "timer-reset": {
+      const b=$("#exam-timer");
+      if (b) {setExamTimer(b.dataset.tid,+b.dataset.mins,a.slice(6));render();}
+      break;
+    }
     case "select-doc": {
       const idx = Number(el.dataset.index), fs = visibleFiles();
       if (Number.isInteger(idx) && idx >= 0 && idx < fs.length) {
@@ -1646,7 +1724,7 @@ function moveDocumentFolder(fileId, nextFolder) {
   }
 }
 function memoTarget(f,t) {
-  return t.id!==f.id && t.folder===f.folder && ["Previous examination","Practice test","Question bank","Calculation test","Programming test","Past paper"].includes(t.role);
+  return t.id!==f.id && t.folder===f.folder && paperRoles.includes(t.role);
 }
 function memoSelect(f) {
   if (f.role !== "Marking memorandum") return "";

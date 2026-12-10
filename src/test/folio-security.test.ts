@@ -305,3 +305,49 @@ it("validates and projects Phase 7 MCQ distractor explanations and rejects inval
  expect(sysPrompt).toContain("equivalent calculations");
  expect(sysPrompt).toContain("alternative valid programming solutions");
 });
+
+it("validates Phase 8 contextual chat sections/actions and timed exam envelopes at the server",async()=>{
+ const call=(task:string,context="{}")=>handler()({data:{task,context},context:{userId:"allowed-user"}});
+ const respond=(payload:unknown)=>gateway.mockResolvedValueOnce({
+  ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify(payload)}}]})
+ });
+ respond({
+  answer:"Let us revisit IAM least privilege in Lesson 1.",
+  sections:[{title:"Least privilege rule",text:"Grant only required actions.",kind:"definition",definition:{term:"Least privilege",meaning:"Minimum permissions needed for a task."},html:"<script>bad()</script>"}],
+  actions:[{type:"open_revision",label:"Open Adaptive Revision"},{type:"open_lesson",label:"Go to Lesson 2",lessonIndex:1},{type:"exam_prep",label:"Practise harder questions",mode:"difficult"}],
+  extra:"strip-me"
+ });
+ const ok=await call("chat");
+ expect(ok.ok).toBe(true);
+ const parsed=JSON.parse(ok.content);
+ expect(parsed.extra).toBeUndefined();
+ expect(parsed.sections[0].html).toBeUndefined();
+ expect(parsed.actions).toEqual([{type:"open_revision",label:"Open Adaptive Revision"},{type:"open_lesson",label:"Go to Lesson 2",lessonIndex:1},{type:"exam_prep",label:"Practise harder questions",mode:"difficult"}]);
+ const chatSys=JSON.parse(gateway.mock.calls.at(-1)![1].body).messages[0].content;
+ expect(chatSys).toContain("contextual personal tutor");
+ expect(chatSys).toContain("never invent performance statistics");
+ for(const bad of [
+  {answer:"ok",actions:[{type:"delete_all",label:"Bad"}]},
+  {answer:"ok",actions:[{type:"open_lesson",label:"Missing index"}]},
+  {answer:"ok",actions:[{type:"exam_prep",label:"Bad mode",mode:"arbitrary"}]},
+  {answer:"ok",actions:[{type:"open_results",label:"1"},{type:"open_results",label:"2"},{type:"open_results",label:"3"},{type:"open_results",label:"4"},{type:"open_results",label:"5"}]}
+ ]){
+  respond(bad);
+  expect(await call("chat")).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
+ }
+ const q={prompt:"Which AWS service stores objects?",type:"single",marks:1,options:["Amazon S3","Amazon EC2","AWS Lambda","Amazon VPC"],correct:"Amazon S3",model:"S3 is object storage."};
+ respond({title:"Cloud Practitioner Timed Mock",timeLimitMinutes:90,questions:[q]});
+ const mockOk=await call("mock");
+ expect(mockOk.ok).toBe(true);
+ expect(JSON.parse(mockOk.content).timeLimitMinutes).toBe(90);
+ const mockSys=JSON.parse(gateway.mock.calls.at(-1)![1].body).messages[0].content;
+ expect(mockSys).toContain("never assume a 100-mark mathematics and Python paper");
+ for(const badMock of [
+  {title:"Too short",timeLimitMinutes:2,questions:[q]},
+  {title:"Too long",timeLimitMinutes:500,questions:[q]},
+  {title:"Float",timeLimitMinutes:45.5,questions:[q]}
+ ]){
+  respond(badMock);
+  expect(await call("mock")).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
+ }
+});

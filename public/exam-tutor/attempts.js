@@ -559,10 +559,31 @@ function progressSummary(counts,label) {
     '<p class="caption">'+counts.full+' fully marked · '+counts.partial+' partially marked · '+counts.pending+' awaiting marking</p>'+
     '<p class="caption">'+counts.draft+' drafts in progress · '+counts.ready+' ready to start · '+counts.notStarted+' not started</p>';
 }
-function currentResultEntries() {
-  const keys=courseAssessmentKeys(state);
-  return [...keys.lessons,...keys.mocks].filter(k=>state.tests[k] && state.results[k])
-    .map(k=>[k,state.results[k]]);
+function currentResultEntries(ws=state) {
+  const keys=courseAssessmentKeys(ws);
+  return [...keys.lessons,...keys.mocks].filter(k=>ws.tests[k] && ws.results[k])
+    .map(k=>[k,ws.results[k]]);
+}
+function weakTopicsFromResults(ws=state) {
+  const by=new Map(),wa=[],pr=new Set(),wk=[];
+  let ev=0,pend=0;
+  for(const [k,r] of currentResultEntries(ws)){
+    const t=ws.tests[k],ps=leaves(t);let lost=false;
+    for(const x of [...(r.priorities||[]),...(r.weaknesses||[])])if(typeof x==="string"&&x.trim())pr.add(x);
+    if(typeof r.worked==="string"&&r.worked.trim())wk.push({k,title:t.title,text:r.worked});
+    (r.rows||[]).forEach((row,i)=>{
+      const p=ps[i];if(!p)return;
+      if(row.earned===null||!Number.isFinite(row.earned)){pend++;return;}
+      ev++;
+      const tp=(row.topic||p.topic||t.title).trim(),rec=by.get(tp)||{topic:tp,earned:0,max:0,missed:[]};
+      rec.earned+=row.earned;rec.max+=p.marks;
+      if(row.earned<p.marks){lost=true;rec.missed.push({k,title:t.title,label:p.label,prompt:p.prompt,earned:row.earned,max:p.marks,feedback:row.feedback||"",model:bundledMemo(t,p.key)||row.model||p.model||""});}
+      by.set(tp,rec);
+    });
+    if(lost)wa.push({k,title:t.title,earned:r.earned,reviewed:reviewedMarks(r,t),max:r.max});
+  }
+  const weakTopics=[...by.values()].filter(t=>t.earned<t.max).sort((a,b)=>(a.earned/a.max)-(b.earned/b.max)||(b.max-b.earned)-(a.max-a.earned));
+  return {evaluated:ev,pending:pend,weakTopics,weakAssessments:wa,priorities:[...pr],worked:wk};
 }
 function cumulativeReviewed() {
   return currentResultEntries().reduce((n,[k,r])=>[n[0]+(r.earned??0),n[1]+reviewedMarks(r,state.tests[k]),n[2]+r.max],[0,0,0]);
@@ -988,7 +1009,7 @@ function historyView() {
   const current=belongsToCurrentAssessment(state,a);
   const liveLeaves=current?leaves(state.tests[a.k]):null;
   const weak = r ? p.filter((q,i)=>r.rows[i]?.earned!==null && r.rows[i]?.earned<q.marks) : [];
-  const revision = weak.length ? panel("Targeted revision", "<p>Revisit these parts before retaking; you may continue to the next lesson.</p>"+simpleList(weak.map(q=>q.label+". "+q.prompt))) : "";
+  const revision = weak.length ? panel("Targeted revision", "<p>Revisit these parts before retaking; you may continue to the next lesson.</p>"+simpleList(weak.map(q=>q.label+". "+q.prompt))+'<div class="actions">'+localButton("tab","Open adaptive revision","alt",'data-id="revision"')+'</div>') : "";
   const score = r ? (reviewed>0 && reviewed===r.max ? '<div class="score">'+r.earned+' / '+r.max+' · '+Math.round(r.earned/r.max*100)+'%</div>' :
     reviewed>0 ? '<h3>'+r.earned+' / '+reviewed+' marked points · '+Math.round(r.earned/reviewed*100)+'% provisional · '+(r.max-reviewed)+' marks await review</h3>' :
     '<h3>'+(state.plan?.offline||state.plan?.sample?'Submitted for external marking':'Marking pending')+' · '+r.max+' marks await review</h3>') :

@@ -2877,3 +2877,141 @@ test("Phase 7 local objective marking explains incorrect selections, strips dist
  assert.doesNotThrow(()=>run("validateRecoveredGrade({id:'grade/'+at.id,result:at.result},at)"));
  assert.throws(()=>run("validateRecoveredGrade({id:'grade/'+at.id,result:{...at.result,rows:at.result.rows.map((r,i)=>i?r:{...r,correct:123})}},at)"),/invalid/);
 });
+
+test("Phase 8 contextual chat forwards full learner context, validates sections/actions and renders navigation controls",async()=>{
+ const run=finalRequestHarness({});
+ run(`room={kind:'folder',id:'cloud-1',name:'AWS Cloud Practitioner'};
+  catalog={files:[{id:'f1',name:'cloud-guide.txt',role:'Study guide',folder:'cloud-1'}],folders:[{id:'cloud-1',name:'AWS Cloud Practitioner'}],packs:[]};
+  state.files=catalog.files.slice();
+  state.notes='Focus on IAM and Shared Responsibility';
+  state.preferences=['Worked examples','Exam practice'];
+  state.goal={examDate:'2026-11-15',studyTime:'1h/day',targetResult:'80%'};
+  state.plan={id:'c-cloud',subject:'AWS Cloud Practitioner',format:'65 MCQ certification exam, 90 minutes',scope:state.notes,goal:state.goal,lessons:[
+   {title:'IAM & Shared Responsibility',chapter:'Domain 1: Security',difficulty:'Foundation',topics:['IAM','Least Privilege'],refs:['cloud-guide.txt · §1']},
+   {title:'Compute & Storage',chapter:'Domain 2: Technology',difficulty:'Intermediate',topics:['EC2','S3'],refs:['cloud-guide.txt · §2']}
+  ]};
+  state.current=0;
+  state.tests['lesson-0']={id:'c-cloud/lesson-0',title:'Lesson 1 · IAM',subject:'AWS Cloud Practitioner',training:true,questions:[
+   {id:'q1',topic:'IAM Least Privilege',prompt:'Which principle limits permissions?',type:'single',marks:2,options:['Least privilege','Open access','Root sharing','Public bucket'],correct:'Least privilege',model:'Grant minimum required access.'},
+   {id:'q2',topic:'Shared Responsibility',prompt:'Who secures physical data centres?',type:'single',marks:2,options:['AWS','Customer','ISP','Auditor'],correct:'AWS',model:'AWS secures security OF the cloud.'}
+  ]};
+  state.results['lesson-0']={k:'lesson-0',time:100,answers:{q1:'Open access',q2:'AWS'},rows:[
+   {key:'q1',earned:0,feedback:'Incorrect.',model:'Grant minimum required access.',topic:'IAM Least Privilege'},
+   {key:'q2',earned:2,feedback:'Correct.',model:'AWS secures security OF the cloud.',topic:'Shared Responsibility'}
+  ],earned:2,max:4,markedMax:4,strengths:['Q2'],weaknesses:['Q1 IAM'],priorities:['Revise IAM Least Privilege'],worked:'Review IAM policy actions.'};
+  var chatCalls=[];
+  ask=async(task,ctx)=>{chatCalls.push({task,ctx});return validateTutorResponse('chat',{
+   answer:'In Lesson 1 of AWS Cloud Practitioner, you missed IAM Least Privilege (0/2).',
+   sections:[{title:'IAM Policy Check',text:'Start with deny-all and add only needed actions.',kind:'definition',definition:{term:'Least Privilege',meaning:'Grant only permissions required for a task.'}}],
+   actions:[{type:'open_revision',label:'Open Adaptive Revision'},{type:'open_lesson',label:'Continue to Lesson 2',lessonIndex:1}]
+  });};
+  state.chatDraft='Explain my mistakes';`);
+ await run("sendChat()");
+ assert.equal(run("chatCalls.length"),1);
+ assert.equal(run("chatCalls[0].ctx.subject"),"AWS Cloud Practitioner");
+ assert.equal(run("chatCalls[0].ctx.documents[0].name"),"cloud-guide.txt");
+ assert.equal(run("chatCalls[0].ctx.currentLesson.title"),"IAM & Shared Responsibility");
+ assert.equal(run("chatCalls[0].ctx.nextLesson.title"),"Compute & Storage");
+ assert.equal(run("chatCalls[0].ctx.scope.pointers"),"Focus on IAM and Shared Responsibility");
+ assert.equal(run("chatCalls[0].ctx.scope.goal.examDate"),"2026-11-15");
+ assert.equal(run("chatCalls[0].ctx.results[0].earned"),2);
+ assert.equal(run("chatCalls[0].ctx.weaknesses[0].topic"),"IAM Least Privilege");
+ assert.equal(run("JSON.stringify(chatCalls[0].ctx.preferences)"),'["Worked examples","Exam practice"]');
+ const html=run("renderChat()");
+ assert.match(html,/AWS Cloud Practitioner/);
+ assert.match(html,/Lesson 1: IAM &amp; Shared Responsibility/);
+ assert.match(html,/1 weak topic/);
+ assert.match(html,/Least Privilege/);
+ assert.match(html,/data-library="chat-act"[^>]*data-type="open_revision"/);
+ assert.match(html,/data-library="chat-act"[^>]*data-type="open_lesson"[^>]*data-index="1"/);
+ assert.throws(()=>run("validateTutorResponse('chat',{answer:'ok',actions:[{type:'hack',label:'No'}]})"),e=>e.code==="AI_RESPONSE_INVALID");
+ assert.throws(()=>run("validateTutorResponse('chat',{answer:'ok',actions:[{type:'open_lesson',label:'No index'}]})"),e=>e.code==="AI_RESPONSE_INVALID");
+});
+
+test("Phase 8 adaptive revision uses strictly real evaluated results without invented stats and guides reassessment/progression",async()=>{
+ const run=finalRequestHarness({});
+ run(`room={kind:'folder',id:'acc-1',name:'Financial Accounting'};
+  state.plan={id:'c-acc',subject:'Financial Accounting',format:'Journal entries and ledger paper',lessons:[
+   {title:'Double-Entry Ledgers',chapter:'Unit 1',difficulty:'Foundation',topics:['Debits','Credits'],refs:[]},
+   {title:'Trial Balance',chapter:'Unit 2',difficulty:'Intermediate',topics:['Trial Balance'],refs:[]}
+  ]};
+  state.tests['lesson-0']={id:'c-acc/lesson-0',title:'Lesson 1 · Ledgers',subject:'Financial Accounting',training:true,questions:[
+   {id:'q1',topic:'Debits and Credits',prompt:'Which increases an asset?',type:'single',marks:2,options:['Debit','Credit','Contra','Accrual'],correct:'Debit',model:'Assets increase on the debit side.'},
+   {id:'q2',topic:'Journal Entry',prompt:'Record cash sale of R500.',type:'calculation',marks:4,model:'Dr Cash 500 / Cr Sales 500'}
+  ]};`);
+ assert.equal(run("weakTopicsFromResults().evaluated"),0);
+ assert.equal(run("weakTopicsFromResults().weakTopics.length"),0);
+ assert.match(run("renderRevision()"),/No evaluated marks yet/);
+ // Pending written mark (null) must NOT be treated as a deduction or weak topic.
+ run(`state.results['lesson-0']={k:'lesson-0',time:100,answers:{q1:'Debit',q2:'Dr Cash 500'},rows:[
+   {key:'q1',earned:2,feedback:'Correct.',model:'Assets increase on debit.',topic:'Debits and Credits'},
+   {key:'q2',earned:null,feedback:'Pending.',model:'Dr Cash 500 / Cr Sales 500',topic:'Journal Entry'}
+  ],earned:2,max:6,markedMax:2,strengths:[],weaknesses:[],priorities:[],worked:''};`);
+ assert.equal(run("weakTopicsFromResults().evaluated"),1);
+ assert.equal(run("weakTopicsFromResults().pending"),1);
+ assert.equal(run("weakTopicsFromResults().weakTopics.length"),0);
+ assert.match(run("renderRevision()"),/All 1 evaluated part\(s\) earned full marks/);
+ // Real deduction creates an actual weak topic and unlocks explanation + targeted practice without blocking Lesson 2.
+ run(`state.results['lesson-0'].rows[0].earned=0;state.results['lesson-0'].earned=0;
+  var lessonReqs=[];contextFor=async()=>({subject:'Financial Accounting',sources:'Ledger rules'});
+  ask=async(task,ctx)=>{lessonReqs.push({task,ctx});return {sections:[{title:'Alternative Debit Example',text:'Buying equipment for cash debits Equipment.',kind:'worked_example'}]};};`);
+ assert.equal(run("weakTopicsFromResults().weakTopics[0].topic"),"Debits and Credits");
+ assert.equal(run("weakTopicsFromResults().weakTopics[0].earned"),0);
+ assert.equal(run("weakTopicsFromResults().weakTopics[0].max"),2);
+ await run("generateRevisionGuide()");
+ assert.equal(run("lessonReqs[0].task"),"lesson");
+ assert.equal(run("lessonReqs[0].ctx.revisionMode"),true);
+ assert.equal(run("lessonReqs[0].ctx.weakTopics[0].topic"),"Debits and Credits");
+ const revHtml=run("renderRevision()");
+ assert.match(revHtml,/Marked score: 0 \/ 2/);
+ assert.match(revHtml,/Alternative Debit Example/);
+ assert.match(revHtml,/data-library="reassess"[^>]*data-k="lesson-0"/);
+ assert.match(revHtml,/Lesson 2 · Trial Balance/);
+});
+
+test("Phase 8 exam preparation supports all 7 subject-matched modes, quick-MCQ enforcement, atomic failure handling and non-destructive timer",async()=>{
+ const run=finalRequestHarness({});
+ run(`room={kind:'folder',id:'aws-1',name:'AWS Cloud Practitioner'};
+  state.files=[{id:'p1',name:'aws-past-paper.txt',role:'Previous examination',folder:'aws-1'}];
+  state.notes='IAM, S3, EC2 pricing';
+  state.goal={examDate:'2026-12-01'};
+  state.plan={id:'c-aws',subject:'AWS Cloud Practitioner',format:'65 MCQ certification exam, 90 minutes',scope:state.notes,goal:state.goal,lessons:[
+   {title:'IAM Foundations',chapter:'Domain 1: Security',difficulty:'Foundation',topics:['IAM'],refs:[]},
+   {title:'S3 Storage Classes',chapter:'Domain 2: Technology',difficulty:'Intermediate',topics:['S3'],refs:[]}
+  ]};
+  contextFor=async()=>({subject:'AWS Cloud Practitioner',scope:state.notes,format:state.plan.format,sources:'AWS guide'});`);
+ // Weak-topic revision must refuse when no real marked weaknesses exist.
+ await assert.rejects(()=>run("generateExamPrep('weak_topic')"),/No weak topics/);
+ assert.equal(run("state.plan.mocks"),undefined);
+ // Quick MCQ revision rejects written question on attempt 1 and succeeds on bounded retry.
+ run(`var prepCalls=[];
+  ask=async(task,ctx)=>{prepCalls.push({task,ctx});
+   if(ctx.prepMode==='quick_mcq'&&prepCalls.length===1)return {title:'Bad Quick',questions:[{prompt:'Calculate 2+2.',type:'calculation',marks:1,correct:4}]};
+   return {title:ctx.prepMode==='timed_mock'?'AWS 90-Min Timed Mock':'AWS Practice',...(ctx.timeLimitMinutes?{timeLimitMinutes:ctx.timeLimitMinutes}:{}),questions:[
+    {prompt:'Which service is serverless compute?',type:'single',marks:1,options:['AWS Lambda','Amazon S3','Amazon RDS','AWS KMS'],correct:'AWS Lambda',model:'Lambda runs functions without servers.'}
+   ]};
+  };`);
+ await run("generateExamPrep('quick_mcq')");
+ assert.equal(run("prepCalls.length"),2);
+ assert.match(run("prepCalls[1].ctx.retryReason"),/Quick MCQ/);
+ assert.equal(run("availableMocks(state.plan).length"),2,"Slot 0 Final mock examination must remain intact");
+ assert.equal(run("availableMocks(state.plan)[0].title"),"Final mock examination");
+ assert.equal(run("state.tests['mock-1'].prepMode"),"quick_mcq");
+ // Timed mock preserves duration and runs non-destructive timer without touching answers.
+ await run("generateExamPrep('timed_mock',{minutes:90})");
+ assert.equal(run("prepCalls.at(-1).task"),"mock");
+ assert.equal(run("prepCalls.at(-1).ctx.examDate"),"2026-12-01");
+ assert.equal(run("prepCalls.at(-1).ctx.timeLimitMinutes"),90);
+ assert.equal(run("prepCalls.at(-1).ctx.papers[0].id"),"p1");
+ assert.equal(run("state.tests['mock-2'].timeLimitMinutes"),90);
+ assert.equal(run("examTimers.get(state.tests['mock-2'].id).mins"),90);
+ run("state.answers[state.tests['mock-2'].id]={q1:'AWS Lambda'};setExamTimer(state.tests['mock-2'].id,90,'toggle');setExamTimer(state.tests['mock-2'].id,90,'reset');");
+ assert.equal(run("state.answers[state.tests['mock-2'].id].q1"),"AWS Lambda","Timer controls must never alter saved answers");
+ // Failed generation must not append a broken mock slot.
+ run("ask=async()=>{throw Error('Gateway down');};");
+ await run("generateExamPrep('chapter_test',{chapterIndex:1})");
+ assert.equal(run("availableMocks(state.plan).length"),3,"Failed generation must not leave an empty slot");
+ const mocksHtml=run("renderMockExams()");
+ for(const label of ["Chapter test","Quick MCQ revision","Practical exercises","Mixed-topic assessment","Difficult-question practice","Weak-topic revision","Timed mock examination","Exam: 2026-12-01"])
+  assert.ok(mocksHtml.includes(label),"Missing exam-prep UI element: "+label);
+});

@@ -112,7 +112,7 @@ async function handleAction(el) {
       break;
     }
     case "starttest": await startAssessment(); break;
-    case "step": {const i=+el.dataset.i,sel=$("#step-"+i);if(sel)setExplorerStep(i,+sel.value+Number(el.dataset.d||0));break;}
+    case "step": {const i=el.dataset.i,sel=$("#step-"+i);if(sel)setExplorerStep(i,+sel.value+Number(el.dataset.d||0));break;}
   }
 }
 document.addEventListener("click", e => {
@@ -139,7 +139,7 @@ document.addEventListener("input", e => {
   else if (el.id === "notes") {state.notes = el.value;save();}
   else if (el.dataset.goal) {state.goal={...(state.goal||{}),[el.dataset.goal]:el.value};save();}
   else if (el.id.startsWith("sim-")) updateSim();
-  else if (el.dataset.slider !== undefined) updateSliders(+el.dataset.slider);
+  else if (el.dataset.slider !== undefined) updateSliders(el.dataset.slider);
 });
 document.addEventListener("change", e => {
   const el = e.target;
@@ -161,7 +161,7 @@ document.addEventListener("change", e => {
     save();
     render();
   } else if (el.dataset.explore) {
-    setExplorerStep(+el.dataset.explore, +el.value);
+    setExplorerStep(el.dataset.explore, +el.value);
   }
 });
 $("#drawer").addEventListener("close",()=>{

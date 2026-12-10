@@ -3,14 +3,16 @@ import {resolve} from "node:path";
 import {gzipSync,gunzipSync} from "node:zlib";
 import {Script} from "node:vm";
 import assert from "node:assert/strict";
+import {minifySync} from "vite";
 const base=new URL("../public/exam-tutor/",import.meta.url);
 const read=name=>readFileSync(new URL(name,base),"utf8").replace(/\r\n/g,"\n");
 const compactCss=css=>css.replace(/\/\*[\s\S]*?\*\//g,"").replace(/\s*\n\s*/g,"").replace(/\s*([{};,])\s*/g,"$1").replace(/:\s+/g,":").replace(/;}/g,"}");
-// Strip standalone full-line comments, leading/trailing indentation and blank lines on classic scripts (no multiline template literals).
+// Strip comments and redundant whitespace on classic scripts without mangling or altering semantics.
 const compactJs=(js,name)=>{
- const out=js.split("\n").map(l=>l.trim()).filter(l=>l&&!l.startsWith("//")).join("\n");
- new Script(out,{filename:name});
- return out;
+ const {code,errors}=minifySync(name,js,{mangle:false,compress:false});
+ assert.deepEqual(errors||[],[],"Failed to compact "+name);
+ new Script(code,{filename:name});
+ return code;
 };
 let html=read("index.html");
 html=html.replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,name)=>"<style>"+compactCss(read(name))+"</style>");

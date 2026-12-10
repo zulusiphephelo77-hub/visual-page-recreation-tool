@@ -67,7 +67,7 @@ function validateWorkspaceRecord(record) {
   if (!isRecord(record)) invalid();
   // Old workspace versions may omit fields. Reject incompatible shapes,
   // but keep unknown fields and existing IDs intact.
-  for (const key of ["lessons","tests","answers","results","pendingByTest","retakeFromByTest","goal"])
+  for (const key of ["lessons","tests","answers","results","pendingByTest","retakeFromByTest","goal","revisionGuide"])
     if (Object.hasOwn(record,key) && !isRecord(record[key])) invalid();
   for (const key of ["files","chats","opened","skipped"])
     if (Object.hasOwn(record,key) && !Array.isArray(record[key])) invalid();
@@ -185,14 +185,9 @@ function appendProblem(error) {
   else if(!problem.split("\n").includes(message))problem+="\n"+message;
 }
 
-function message(who, text, id) {
+function message(who, text, id, x) {
   if (id && state.chats.some(c => c.id === id)) return;
-  state.chats.push({
-    who,
-    text,
-    id: id || uid(),
-    time: Date.now()
-  });
+  state.chats.push({who,text,id:id||uid(),time:Date.now(),...(x?.sections?.length?{sections:x.sections}:{}),...(x?.actions?.length?{actions:x.actions}:{})});
   save();
 }
 const action = (id, label, kind = "alt", symbol = "") => '<button type="button" class="btn ' + kind +
@@ -489,15 +484,33 @@ function validateTeachingResponse(raw) {
     return out;
   })};
 }
+const paperRoles=["Previous examination","Practice test","Question bank","Calculation test","Programming test","Past paper"];
+const paperFiles=fs=>(fs||[]).filter(f=>paperRoles.includes(f.role));
+const prepModes=Object.freeze({chapter_test:"Chapter test",quick_mcq:"Quick MCQ revision",practical:"Practical exercises",mixed_topic:"Mixed-topic assessment",difficult:"Difficult-question practice",weak_topic:"Weak-topic revision",timed_mock:"Timed mock examination"});
+const chatActs=["open_lesson","next_lesson","start_assessment","open_results","open_revision","open_mock","open_roadmap","open_documents","exam_prep"];
 function validateTutorResponse(task,raw) {
   if (!responseRecord(raw)) invalidTutorResponse("response");
   switch(task) {
-    case "chat":
+    case "chat": {
+      if (!responseText(raw.answer)) invalidTutorResponse("chat text");
+      const out={answer:raw.answer};
+      if (raw.sections!==undefined) {
+        if (!Array.isArray(raw.sections)||raw.sections.length>6) invalidTutorResponse("chat sections");
+        out.sections=validateTeachingResponse({sections:raw.sections}).sections;
+      }
+      if (raw.actions!==undefined) {
+        if (!Array.isArray(raw.actions)||raw.actions.length>4) invalidTutorResponse("chat actions");
+        out.actions=raw.actions.map(a=>{
+          if (!responseRecord(a)||!chatActs.includes(a.type)||!responseText(a.label)||(a.lessonIndex!==undefined&&(!Number.isSafeInteger(a.lessonIndex)||a.lessonIndex<0))||(a.type==="open_lesson"&&a.lessonIndex===undefined)||(a.mode!==undefined&&!Object.hasOwn(prepModes,a.mode))) invalidTutorResponse("chat actions");
+          return {type:a.type,label:a.label,...(a.lessonIndex!==undefined?{lessonIndex:a.lessonIndex}:{}),...(a.mode?{mode:a.mode}:{})};
+        });
+      }
+      return out;
+    }
     case "transcribe":
     case "digest": {
-      const field=task==="chat"?"answer":"text";
-      if (!responseText(raw[field])) invalidTutorResponse(task+" text");
-      return {[field]:raw[field]};
+      if (!responseText(raw.text)) invalidTutorResponse(task+" text");
+      return {text:raw.text};
     }
     case "roadmap": return validateRoadmap(raw);
     case "lesson": return validateTeachingResponse(raw);
@@ -594,8 +607,33 @@ function renderTeaching() {
   return '<nav class="teach-steps" aria-label="Course stages">' + steps + '</nav>' + (screens[state.view] || renderMaterials)();
 }
 
+const examTimers=new Map();
+let examTimerTick=null;
+const stopExamTimer=()=>{if(typeof clearInterval==="function")clearInterval(examTimerTick);examTimerTick=null;};
+const fmtClock=ms=>{const s=Math.max(0,Math.ceil(ms/1000));return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");};
+function paintExamTimer(){
+  const b=$("#exam-timer");if(!b){stopExamTimer();return;}
+  const tm=examTimers.get(b.dataset.tid);if(!tm)return;
+  const rem=tm.run?Math.max(0,tm.end-Date.now()):tm.rem;
+  if(tm.run&&rem<=0){tm.run=false;tm.rem=0;stopExamTimer();}
+  if($("#exam-timer-clock"))$("#exam-timer-clock").textContent=fmtClock(rem);
+  if($("#exam-timer-status"))$("#exam-timer-status").textContent=rem<=0?"Time is up — review and submit when ready. Answers remain saved.":tm.run?"Timer running · answers saved":"Timer paused";
+}
+function setExamTimer(id,mins,op){
+  const m=mins||examTimers.get(id)?.mins||60,cur=examTimers.get(id);
+  if(op==="reset"){stopExamTimer();examTimers.set(id,{rem:m*60000,end:0,run:false,mins:m});return paintExamTimer();}
+  if(op==="toggle"&&cur?.run){cur.rem=Math.max(0,cur.end-Date.now());cur.run=false;stopExamTimer();return paintExamTimer();}
+  const rem=cur&&cur.rem>0?cur.rem:m*60000;
+  examTimers.set(id,{rem,end:Date.now()+rem,run:true,mins:m});
+  stopExamTimer();if(typeof setInterval==="function")examTimerTick=setInterval(paintExamTimer,1000);paintExamTimer();
+}
+function timerCard(t){
+  if(!t||t.id==="setup"||(!t.timeLimitMinutes&&!activeKey().startsWith("mock")))return "";
+  const m=t.timeLimitMinutes||60,tm=examTimers.get(t.id)||{rem:m*60000,run:false,mins:m},rem=tm.run?Math.max(0,tm.end-Date.now()):tm.rem;
+  return '<section class="panel" id="exam-timer" data-tid="'+esc(t.id)+'" data-mins="'+m+'"><div class="folio-no">Timed mock</div><div class="tally" id="exam-timer-clock">'+fmtClock(rem)+'</div><p class="caption" id="exam-timer-status" role="status">'+(rem<=0?"Time is up — review and submit when ready. Answers remain saved.":tm.run?"Timer running · answers saved":"Timer ready · "+m+" min")+'</p><div class="actions">'+localButton("timer-toggle",tm.run?"Pause":"Start timer")+localButton("timer-reset","Reset")+'</div></section>';
+}
 function progressCard(test) {
-  return '<section class="panel"><div class="folio-no">This assessment</div><h2>Answer progress</h2><div class="tally" id="tally"></div><p class="caption" id="remaining"></p><div class="progress" id="meter" role="progressbar" aria-label="Answered questions"><span></span></div><details class="question-navigation"><summary>Jump to a question</summary><nav id="questionlinks" aria-label="Assessment questions"></nav></details></section>';
+  return timerCard(test)+'<section class="panel"><div class="folio-no">This assessment</div><h2>Answer progress</h2><div class="tally" id="tally"></div><p class="caption" id="remaining"></p><div class="progress" id="meter" role="progressbar" aria-label="Answered questions"><span></span></div><details class="question-navigation"><summary>Jump to a question</summary><nav id="questionlinks" aria-label="Assessment questions"></nav></details></section>';
 }
 
 function updateProgress() {
@@ -809,6 +847,8 @@ async function installPlan(plan, source, request=null) {
   state.selectedAttempt = null;
   state.mockIndex = 0;
   state.last = null;
+  delete state.revisionGuide;
+  stopExamTimer();
   // Keep all original answers in the transcript. New tests use course-specific identities.
   message("Tutor", "Your " + plan.subject + " roadmap has " + plan.lessons.length + " lessons.");
   change("roadmap");
@@ -860,9 +900,9 @@ function mockExamCards(workspace,progress) {
   return availableMocks(workspace.plan).map((descriptor,i)=>{
     const k=mockExamKey(i),test=workspace.tests[k],paper=test||descriptor;
     const mode=paper.training||(!workspace.plan.offline&&!workspace.plan.sample)?"MCQ-adapted training":"Authentic examination simulation";
+    const meta=[prepModes[paper.prepMode],paper.timeLimitMinutes?paper.timeLimitMinutes+" min":"",paper.questions?total(paper)+" marks":"Full course scope",mode].filter(Boolean).join(" · ");
     return '<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+
-      esc(paper.title||("Mock exam "+(i+1)))+'</b><p>'+
-      (paper.questions?total(paper)+" marks":"Full course scope")+' · '+mode+
+      esc(paper.title||("Mock exam "+(i+1)))+'</b><p>'+esc(meta)+
       '</p><p data-assessment-status="'+k+'">'+esc(progressLabels[progress.rows.get(k).status])+'</p></div>'+
       localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>';
   }).join("");
@@ -966,6 +1006,7 @@ function validateTrainingPart(p) {
 function validateGeneratedAssessment(raw) {
   if (!responseRecord(raw) || !Array.isArray(raw.questions) || !raw.questions.length ||
       (raw.title!==undefined && !responseText(raw.title)) ||
+      (raw.timeLimitMinutes!==undefined && (!Number.isSafeInteger(raw.timeLimitMinutes) || raw.timeLimitMinutes<5 || raw.timeLimitMinutes>360)) ||
       (raw.totalMarks!==undefined && (!Number.isSafeInteger(raw.totalMarks) || raw.totalMarks<1))) invalidTutorResponse("assessment");
   let allocation=0,singleCount=0;
   const singlePos=new Set();
@@ -1023,18 +1064,32 @@ function validateGeneratedAssessment(raw) {
   });
   if ((raw.totalMarks!==undefined && raw.totalMarks!==allocation) || (singleCount>=3 && singlePos.size<=1))
     invalidTutorResponse(singleCount>=3 && singlePos.size<=1 ? "MCQ answer positions" : "assessment total marks");
-  return {title:raw.title,questions};
+  return {title:raw.title,...(raw.timeLimitMinutes!==undefined?{timeLimitMinutes:raw.timeLimitMinutes}:{}),questions};
 }
 function normalizeTest(raw,id,title) {
-  const valid=validateGeneratedAssessment(raw);
-  const papers=state.files.filter(f=>["Previous examination","Practice test","Question bank","Calculation test","Programming test","Past paper"].includes(f.role));
+  const valid=validateGeneratedAssessment(raw),papers=paperFiles(state.files);
   valid.questions.forEach((q,i)=>{
     const original=raw.questions[i];
-    if(q.origin==="Original exam question" && papers.some(f=>f.id===original.paperId))
-      q.paperId=original.paperId;
+    if(q.origin==="Original exam question" && papers.some(f=>f.id===original.paperId)) q.paperId=original.paperId;
     else delete q.paperId;
   });
   return {id,title,subject:state.plan.subject,training:true,questions:valid.questions};
+}
+async function askAssessment(task,payload,check,extra) {
+  let retryReason="";
+  for (let i=0;i<2;i++) {
+    try {
+      const raw=await ask(task,{...payload,...(retryReason?{retryReason}:{})});
+      check();
+      const valid=validateGeneratedAssessment(raw);
+      if (extra) extra(valid);
+      return {raw,valid};
+    } catch (err) {
+      check();
+      if (err?.code==="AI_RESPONSE_INVALID"&&i===0) {retryReason=errorText(err);progress("Regenerating invalid assessment questions…");continue;}
+      throw err;
+    }
+  }
 }
 // Preparation requests are owned by an exact workspace visit and course object.
 // The course identity alone is insufficient while hash navigation is deferred
@@ -1135,27 +1190,11 @@ async function ensureTest(r=studyRequest(state.current)) {
     } else {
       const context=await contextFor(index);
       requireStudyOwner(r);
-      const papers=r.workspace.files.filter(f=>["Previous examination","Practice test","Question bank","Calculation test","Programming test","Past paper"].includes(f.role)).map(f=>({id:f.id,name:f.name}));
-      const lessonPayload=mock?"Full course":r.workspace.lessons[k];
-      let retryReason="";
-      for (let attempt=0; attempt<2; attempt++) {
-        try {
-          const raw=await ask(mock?"mock":"test",{...context,papers,lesson:lessonPayload,...(retryReason?{retryReason}:{})});
-          requireStudyOwner(r);
-          if (!raw || !Array.isArray(raw.questions) || !raw.questions.length) invalidTutorResponse("assessment");
-          const title=mock?(raw.title||"Final mock examination"):"Lesson "+(index+1)+" · "+info.title;
-          test=normalizeTest(raw,course.id+"/"+k,title);
-          break;
-        } catch (err) {
-          requireStudyOwner(r);
-          if (err?.code==="AI_RESPONSE_INVALID" && attempt===0) {
-            retryReason=errorText(err);
-            progress("Regenerating invalid assessment questions…");
-            continue;
-          }
-          throw err;
-        }
-      }
+      const papers=paperFiles(r.workspace.files).map(f=>({id:f.id,name:f.name}));
+      const examDate=r.workspace.goal?.examDate||course.goal?.examDate||"",desc=mock?availableMocks(course)[mockIndex]:null;
+      const {raw}=await askAssessment(mock?"mock":"test",{...context,papers,lesson:mock?"Full course":r.workspace.lessons[k],...(examDate?{examDate}:{}),...(desc?.prepMode?{prepMode:desc.prepMode}:{})},()=>requireStudyOwner(r));
+      const title=mock?(raw.title||"Final mock examination"):"Lesson "+(index+1)+" · "+info.title;
+      test=normalizeTest(raw,course.id+"/"+k,title);
     }
     if (!r.workspace.tests[k]) {r.workspace.tests[k]=test;save();}
   });
@@ -1305,6 +1344,12 @@ function renderMatrixVisual(v){
   const rows=v.rows.map((r,i)=>'<tr>'+(v.rowLabels?'<th scope="row">'+esc(v.rowLabels[i])+'</th>':"")+r.map(c=>'<td>'+esc(c)+'</td>').join("")+'</tr>').join("");
   return '<div class="scrollbox" tabindex="0" role="region" aria-label="'+esc(v.title)+'"><table class="edu-matrix">'+head+rows+'</table></div>';
 }
+function sectionByKey(key){
+  const m=String(key).match(/^(rev-|c(\d+)-)?(\d+)$/);
+  if(!m)return null;
+  const secs=m[1]==="rev-"?state.revisionGuide?.sections:m[2]!==undefined?state.chats[+m[2]]?.sections:state.lessons[activeKey()]?.sections;
+  return secs?.[+m[3]]||null;
+}
 function renderSliderVisual(v,idx){
   return '<div class="sim edu-slider" data-slider-sec="'+idx+'"><div class="sliders">'+v.controls.map(c=>
     '<label><span>'+esc(c.label)+': <strong data-slider-val="'+esc(c.id)+'">'+esc(c.value)+(c.unit?" "+esc(c.unit):"")+'</strong></span>'+
@@ -1312,11 +1357,10 @@ function renderSliderVisual(v,idx){
   ).join("")+'</div><div class="edu-outputs" data-slider-out="'+idx+'"></div></div>';
 }
 function updateSliders(onlyIdx=null){
-  const lesson=state.lessons[activeKey()];if(!lesson)return;
   document.querySelectorAll("[data-slider-sec]").forEach(box=>{
-    const idx=+box.dataset.sliderSec;
-    if(onlyIdx!==null&&idx!==onlyIdx)return;
-    const v=lesson.sections?.[idx]?.visual;
+    const idx=box.dataset.sliderSec;
+    if(onlyIdx!==null&&String(idx)!==String(onlyIdx))return;
+    const v=sectionByKey(idx)?.visual;
     if(!v||v.type!=="slider")return;
     const vars={};
     box.querySelectorAll("input[data-slider]").forEach(inp=>{
@@ -1348,7 +1392,7 @@ function renderVisual(v,idx){
   return '<figure class="edu-visual" data-visual="'+esc(v.type)+'"><b>'+esc(v.title)+'</b>'+inner+(v.caption?'<figcaption>'+esc(v.caption)+'</figcaption>':"")+'</figure>';
 }
 function setExplorerStep(idx,stepIdx){
-  const steps=state.lessons[activeKey()]?.sections?.[idx]?.explorer?.steps;
+  const steps=sectionByKey(idx)?.explorer?.steps;
   if(!steps||!steps.length)return;
   const n=Math.max(0,Math.min(steps.length-1,stepIdx));
   const sel=$("#step-"+idx),det=$("#detail-"+idx),st=$("#state-"+idx);
@@ -1356,8 +1400,8 @@ function setExplorerStep(idx,stepIdx){
   if(det)det.textContent=steps[n].detail;
   if(st){st.textContent=steps[n].state||"";st.hidden=!steps[n].state;}
 }
-function sections(lesson) {
-  return lesson.sections.map((s, i) => '<section'+(s.kind?' class="edu-sec" data-kind="'+esc(s.kind)+'"':"")+'>'+
+function sections(lesson,prefix="") {
+  return lesson.sections.map((s, j) => {const i=prefix+j;return '<section'+(s.kind?' class="edu-sec" data-kind="'+esc(s.kind)+'"':"")+'>'+
       (s.kind&&sectionKindLabels[s.kind]?'<span class="tag edu-kind">'+esc(sectionKindLabels[s.kind])+'</span>':"")+
       '<h3>' + esc(s.title) + '</h3><p>' + esc(s.text) + '</p>' +
       (s.definition?'<dl class="edu-def"><dt>'+esc(s.definition.term)+'</dt><dd>'+esc(s.definition.meaning)+'</dd></dl>':"") +
@@ -1370,13 +1414,13 @@ function sections(lesson) {
         '<div class="sim edu-explorer"><b>' + esc(s.explorer.title) + '</b><div class="edu-step-bar"><label class="formlabel" for="step-' + i +
         '">Explore each step</label><div class="actions"><button type="button" class="btn alt" data-action="step" data-i="'+i+'" data-d="-1">Previous</button>'+
         '<select id="step-' + i + '" class="sel" data-explore="' + i + '">' + s.explorer
-        .steps.map((x, j) => '<option value="' + j + '">' + (j + 1) + '. ' + esc(x.label) + '</option>').join("") +
+        .steps.map((x, k) => '<option value="' + k + '">' + (k + 1) + '. ' + esc(x.label) + '</option>').join("") +
         '</select><button type="button" class="btn alt" data-action="step" data-i="'+i+'" data-d="1">Next</button></div></div><p id="detail-' + i + '">' +
         esc(s.explorer.steps[0].detail) + '</p>' +
         (s.explorer.steps.some(x=>x.state)?'<pre id="state-'+i+'" class="edu-state"'+(s.explorer.steps[0].state?'':' hidden')+'>'+esc(s.explorer.steps[0].state||"")+'</pre>':"") +
         '</div>' : "") +
       (Array.isArray(s.expandables)&&s.expandables.length?'<div class="edu-expandables">'+s.expandables.map(x=>'<details class="edu-more"><summary>'+esc(x.title)+'</summary><p>'+esc(x.body)+'</p></details>').join("")+'</div>':"") +
-      '</section>')
+      '</section>';})
     .join("");
 }
 
