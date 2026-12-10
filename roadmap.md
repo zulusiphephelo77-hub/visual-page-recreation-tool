@@ -17,5 +17,8 @@
 - [x] Phase 8: verify and complete adaptive personal tutor — contextual per-subject chat (subject/documents/current lesson/scope/results/weaknesses/preferences, structured educational sections, and allowlisted navigation actions), adaptive revision strictly from real marked results without invented stats (weak topics, weak-concept explanations & alternative worked examples, targeted practice, reassessment, and non-blocking next-lesson recommendation), and all seven subject-matched examination preparation modes with a non-destructive mock exam timer.
 - [x] Verify contextual subject/lesson/results chat with structured rendering and navigation actions, weak-topic adaptive revision without invented stats, and non-statistics exam-prep formats (Cloud Practitioner 90-min MCQ certification) in Chromium without breaking SDS600 data or resource budgets.
 
-## Active — Folio Phase 9
-- [ ] Verify and complete online and offline learning (Sections 26–27).
+- [x] Phase 9: verify and complete online and offline learning (Sections 26–27) — preserve authorised server-side AI gateway, validation and understandable unavailable/exhausted-credit/offline errors (`AI_OFFLINE`), keep previously generated lessons, interactive demonstrations, worked examples, assessments, local MCQ marking, saved answers, backups, previous results, timed mocks, and available marking memoranda accessible offline and when AI credits are exhausted, support exporting any subject with saved lessons as a validated portable `folio-pack-v1` study pack (with offline re-import), preserve the standalone offline HTML generator, and clearly distinguish `Live AI` vs `Offline ready` features across all workspace surfaces.
+- [x] Verify offline access, exhausted-AI-credit preservation, offline marking memoranda, Live AI vs Offline ready indicators, and portable study pack export/import round-trip without an AI bridge in Chromium without breaking SDS600 data, security safeguards, or resource budgets.
+
+## Active — Folio Phase 10
+- [ ] Verify and complete design and engineering requirements (Sections 28–29).

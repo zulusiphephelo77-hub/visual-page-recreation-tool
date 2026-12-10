@@ -1463,6 +1463,144 @@ try{
   results.push({name:"Phase 8 contextual chat with lesson/subject/results awareness and actions, real-results adaptive revision without invented stats, and non-statistics exam-prep modes",status:"passed"});
   console.log("PASS Phase 8 adaptive personal tutor, contextual chat and subject-matched exam prep");
  }
+ {
+  // Phase 9 acceptance (Sections 26–27): online AI vs offline distinction,
+  // exhausted AI credits keeping all previously generated lessons, interactive
+  // demos, worked examples, saved assessments, local MCQ marking, saved answers,
+  // backups, previous results, available marking memoranda and timed mock
+  // accessible, plus exporting a user-created subject as a portable study pack
+  // and re-importing it completely offline without any AI bridge.
+  await page.evaluate(()=>{
+   window.p9CreditsExhausted=false;
+   window.requestFolioTutor=async({data})=>{
+    if(window.p9CreditsExhausted){
+     return {ok:false,code:"AI_CREDITS_EXHAUSTED",error:"Credits exhausted",gatewayCooldown:{code:"AI_CREDITS_EXHAUSTED",until:Date.now()+180000}};
+    }
+    const ctx=JSON.parse(data.context);
+    if(data.task==="roadmap")return {ok:true,content:JSON.stringify({
+     subject:"Phase 9 Digital Logic",format:"45-min MCQ & circuit analysis",
+     lessons:[
+      {chapter:"Unit 1",title:"Boolean Gates & Karnaugh Maps",difficulty:"Foundation",topics:["NAND universality","Truth tables"],refs:["logic-guide.txt"]},
+      {chapter:"Unit 2",title:"Sequential Flip-Flops",difficulty:"Intermediate",topics:["D flip-flop","Clocking"],refs:["logic-guide.txt"]}
+     ]
+    })};
+    if(data.task==="lesson")return {ok:true,content:JSON.stringify({sections:[
+     {kind:"explanation",title:"NAND Gate Universality",text:"Any Boolean function can be constructed using only NAND gates."},
+     {kind:"worked_example",title:"Worked Example: NOT from NAND",text:"Tie both inputs of a NAND gate to A: NAND(A, A) = NOT(A)."},
+     {kind:"visual",title:"Interactive Propagation Delay",text:"Adjust stage count to observe total path delay.",visual:{type:"slider",title:"Gate Delay Calculator",controls:[{id:"g",label:"Gate stages",min:1,max:10,step:1,value:3},{id:"d",label:"Delay per gate",min:2,max:20,step:2,value:4,unit:"ns"}],outputs:[{label:"Total delay",expr:"g * d",unit:"ns",decimals:0}]}}
+    ]})};
+    if(data.task==="test"||data.task==="mock"){
+     if(ctx.prepMode==="timed_mock")return {ok:true,content:JSON.stringify({
+      title:"Digital Logic 45-Min Timed Mock",timeLimitMinutes:45,
+      questions:[{topic:"NAND universality",prompt:"Which gate is functionally complete on its own?",type:"single",marks:2,options:["NAND","AND","OR","XOR"],correct:"NAND",model:"NAND alone can implement NOT, AND and OR."}]
+     })};
+     return {ok:true,content:JSON.stringify({
+      title:"Lesson 1 · Boolean Gates",
+      questions:[
+       {topic:"NAND universality",prompt:"What is NAND(A, A) equivalent to?",type:"single",marks:2,options:["NOT A","A","0","1"],correct:"NOT A",model:"Tying NAND inputs together inverts A.",distractors:{"A":"NAND inverts the conjunction."}},
+       {topic:"Truth tables",prompt:"Simplify F = A·B + A·B' showing Boolean algebra steps.",type:"calculation",marks:3,model:"F = A·(B + B') = A·1 = A."}
+      ]
+     })};
+    }
+    if(data.task==="mark")return {ok:true,content:JSON.stringify({rows:[{key:ctx.questions[0].key,earned:3,feedback:"Exact factoring.",model:"F = A·(B + B') = A."}],strengths:["Clean algebra"],weaknesses:[],priorities:["Practise K-maps"],worked:"A(B+B')=A"})};
+    return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected Phase 9 task: "+data.task};
+   };
+  });
+  await click('[data-library="newfolder"]');await visible("#folder-name");
+  await page.locator("#folder-name").fill("Phase 9 Digital Logic");
+  await click("#folder-form button");
+  await page.getByRole("heading",{name:"Phase 9 Digital Logic",exact:true}).first().waitFor();
+  await tab("documents");
+  await page.locator("#folder-upload").setInputFiles([
+   {name:"logic-guide.txt",mimeType:"text/plain",buffer:Buffer.from("P9_LOGIC_GUIDE: NAND universality and Boolean algebra simplification.")},
+   {name:"logic-past-paper.txt",mimeType:"text/plain",buffer:Buffer.from("Q1: NAND(A,A). Q2: Simplify A*B + A*B'.")},
+   {name:"logic-memo.txt",mimeType:"text/plain",buffer:Buffer.from("P9_MEMO_RULE: Award 2 marks for factoring A and 1 mark for applying B + B' = 1.")}
+  ]);
+  await page.waitForFunction(()=>state.files.length===3&&!busy);
+  const p9Paper=await page.evaluate(()=>state.files.find(f=>f.name==="logic-past-paper.txt").id);
+  const p9Memo=await page.evaluate(()=>state.files.find(f=>f.name==="logic-memo.txt").id);
+  await page.locator('select[data-file="'+p9Paper+'"]').selectOption("Previous examination");
+  await page.locator('select[data-memo="'+p9Memo+'"]').selectOption(p9Paper);
+  await tab("roadmap");await click('[data-action="plan"]');await visible('[data-action="openlesson"]');await idle();
+  // Open Lesson 1, its assessment, and a 45-min timed mock BEFORE exhausting AI credits.
+  await click('[data-action="openlesson"][data-i="0"]');await visible('[data-action="starttest"]');await idle();
+  await click('[data-action="starttest"]');await visible(".testhead");await idle();
+  await tab("mock-exams");
+  await page.locator("#prep-mins").selectOption("45");
+  await click('[data-library="prep-go"][data-mode="timed_mock"]');await visible("#exam-timer");await idle();
+  // Exhaust AI credits now — verify every previously generated feature STILL works and live AI shows clear error!
+  await page.evaluate(()=>{window.p9CreditsExhausted=true;});
+  // 1. Live AI vs Offline ready distinction on Roadmap: Lesson 0 is Offline ready, Lesson 1 (ungenerated) is Live AI.
+  await tab("roadmap");
+  const roadHtml=await page.locator("#main").innerHTML();
+  assert.ok(roadHtml.includes('data-ai-mode="offline"')&&roadHtml.includes('data-ai-mode="live"'),"Roadmap must distinguish Offline ready vs Live AI");
+  // Attempting ungenerated Lesson 2 fails with understandable exhausted-credit error without breaking saved content.
+  await click('[data-action="openlesson"][data-i="1"]');await idle();
+  await page.getByRole("alert").filter({hasText:/Project AI credits are exhausted.*Gateway cooldown/}).waitFor();
+  // 2. Saved Lesson 1 + worked example + interactive slider STILL open and respond while credits are exhausted.
+  await click('[data-action="openlesson"][data-i="0"]');await visible('[data-action="starttest"]');await idle();
+  assert.ok((await page.locator(".prose").innerText()).includes("Worked Example: NOT from NAND"));
+  await page.locator('input[data-var="g"]').fill("5");
+  await page.locator('input[data-var="g"]').dispatchEvent("input");
+  assert.ok((await page.locator('[data-slider-out]').innerText()).includes("20 ns"),"Interactive slider must work without AI");
+  // 3. Saved Assessment + saved answers + JSON backup + local MCQ marking STILL work while credits are exhausted.
+  await click('[data-action="starttest"]');await visible(".testhead");await idle();
+  await page.locator('input[data-key="q1"][value="NOT A"]').check();
+  await page.locator('textarea[data-key="q2"]').fill("F = A(B + B') = A");
+  const p9Backup=await download('[data-library="download-draft"]');
+  assert.equal(p9Backup.answers.q1,"NOT A");
+  await click('[data-action="submit"]');await visible("#attempt-picker");await idle();
+  // Local MCQ marked (2/2), written part pending with clear exhausted-credit explanation, saved answers & results intact!
+  const p9Attempt=await download('[data-library="export-attempt"]');
+  assert.equal(p9Attempt.result.earned,2);
+  assert.equal(p9Attempt.result.markedMax,2);
+  assert.equal(p9Attempt.result.max,5);
+  assert.match(p9Attempt.result.priorities.join(" "),/Project AI credits are exhausted/);
+  // 4. Available marking memorandum opens directly from Results into Documents reader offline.
+  await visible('[data-library="open-memo"][data-id="'+p9Memo+'"]');
+  await click('[data-library="open-memo"][data-id="'+p9Memo+'"]');
+  await page.waitForFunction(()=>document.body.dataset.surface==="documents");
+  await page.waitForFunction(()=>document.querySelector("#reader-content")?.textContent.includes("P9_MEMO_RULE"));
+  // 5. Chat displays clear exhausted-credit error on live message without losing subject data.
+  await tab("chat");
+  await visible('[data-chat-context] [data-ai-mode="live"]');
+  await page.locator("#chat-input").fill("Explain K-maps");
+  await click('#chat-form button.primary');await idle();
+  await page.getByRole("alert").filter({hasText:/Project AI credits are exhausted/}).waitFor();
+  // 6. Export user-created subject as a portable study pack from Overview while AI credits are exhausted!
+  await tab("overview");
+  await visible('[data-library="export-pack"]');
+  const portablePack=await download('[data-library="export-pack"]');
+  assert.equal(portablePack.schema,"folio-pack-v1");
+  assert.equal(portablePack.subject,"Phase 9 Digital Logic");
+  assert.equal(portablePack.lessons.length,1);
+  assert.equal(portablePack.mocks.length,1);
+  assert.equal(portablePack.mocks[0].timeLimitMinutes,45);
+  assert.equal(portablePack.memos.length,1);
+  assert.ok(portablePack.memos[0].text.includes("P9_MEMO_RULE"));
+  // 7. Remove AI bridge completely and re-import the exported portable study pack offline!
+  await home();
+  await page.evaluate(()=>{delete window.requestFolioTutor;});
+  await page.locator("#import-pack").setInputFiles({name:"digital-logic-pack.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(portablePack))});
+  await visible('[data-action="openlesson"]');await idle();
+  await click('[data-action="openlesson"][data-i="0"]');await visible('[data-action="starttest"]');await idle();
+  assert.ok((await page.locator(".prose").innerText()).includes("Worked Example: NOT from NAND"));
+  await page.locator('input[data-var="g"]').fill("6");
+  await page.locator('input[data-var="g"]').dispatchEvent("input");
+  assert.ok((await page.locator('[data-slider-out]').innerText()).includes("24 ns"));
+  await click('[data-action="starttest"]');await visible(".testhead");await idle();
+  await page.locator('input[data-key="q1"][value="NOT A"]').check();
+  await click('[data-action="submit"]');await visible("#attempt-picker");await idle();
+  const importedAttempt=await download('[data-library="export-attempt"]');
+  assert.equal(importedAttempt.result.earned,2);
+  assert.ok((await page.locator("#main").innerText()).includes("logic-memo.txt"),"Exported marking memorandum must appear in imported pack Results offline");
+  await tab("mock-exams");
+  await click('[data-library="mock-paper"][data-index="0"]');await visible("#exam-timer");await idle();
+  assert.match(await page.locator("#exam-timer-clock").innerText(),/^45:00$/);
+  await home();
+  results.push({name:"Phase 9 exhausted-credit preservation, Live AI vs Offline distinction, offline memoranda, and portable study pack export/import round-trip without AI bridge",status:"passed"});
+  console.log("PASS Phase 9 online/offline boundary, exhausted credits and portable study pack round-trip");
+ }
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);

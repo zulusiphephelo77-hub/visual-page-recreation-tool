@@ -3015,3 +3015,102 @@ test("Phase 8 exam preparation supports all 7 subject-matched modes, quick-MCQ e
  for(const label of ["Chapter test","Quick MCQ revision","Practical exercises","Mixed-topic assessment","Difficult-question practice","Weak-topic revision","Timed mock examination","Exam: 2026-12-01"])
   assert.ok(mocksHtml.includes(label),"Missing exam-prep UI element: "+label);
 });
+
+test("Phase 9 portable study pack export validates user folders, lessons, assessments, timed mocks and memoranda",async()=>{
+ const records=new Map([["m1",{id:"m1",units:[{ref:"Section 1",text:"Award 2 marks for subnet mask and 2 marks for host formula."}]}]]);
+ const run=load({
+   Materials:{get:async id=>records.get(id)},
+   document:{addEventListener(){},querySelector(){return null;}}
+ },true);
+ run(`room={kind:'folder',id:'net-1',name:'Computer Networks'};sessionKey='folio.room.folder.net-1';
+  catalog=freshCatalog();catalog.folders.push({id:'net-1',name:'Computer Networks'});
+  state=fresh();
+  state.files=[
+   {id:'p1',name:'net-paper.txt',role:'Previous examination',folder:'net-1'},
+   {id:'m1',name:'net-memo.txt',role:'Marking memorandum',memoFor:'p1',folder:'net-1'}
+  ];
+  state.plan={id:'c-net',subject:'Computer Networks',format:'60-min MCQ & subnetting',lessons:[
+   {title:'IPv4 Subnetting',chapter:'Unit 1',difficulty:'Foundation',topics:['CIDR'],refs:['net-paper.txt']},
+   {title:'Routing Protocols',chapter:'Unit 2',difficulty:'Intermediate',topics:['OSPF'],refs:['net-paper.txt']}
+  ],mocks:[{title:'Timed Network Mock',prepMode:'timed_mock',timeLimitMinutes:45}]};`);
+ // Cannot export before saving at least one lesson.
+ await assert.rejects(()=>run("buildPortablePack()"),/Save a lesson/);
+ // Save Lesson 1 (with slider visual + assessment) and Lesson 2 (lesson only, no assessment yet) + timed mock.
+ run(`state.lessons['lesson-0']={title:'IPv4 Subnetting',chapter:'Unit 1',difficulty:'Foundation',topics:['CIDR'],refs:['net-paper.txt'],sections:[
+   {title:'CIDR Worked Example',text:'A /30 subnet has 2 usable hosts.',kind:'worked_example'},
+   {title:'Host Calculator',text:'Adjust prefix length.',kind:'visual',visual:{type:'slider',title:'IPv4 Hosts',controls:[{id:'p',label:'Prefix',min:24,max:30,step:1,value:30}],outputs:[{label:'Usable',expr:'pow(2, 32 - p) - 2',decimals:0}]}}
+  ]};
+  state.lessons['lesson-1']={title:'Routing Protocols',chapter:'Unit 2',difficulty:'Intermediate',topics:['OSPF'],refs:['net-paper.txt'],sections:[{title:'OSPF',text:'Link-state routing.'}]};
+  state.tests['lesson-0']={id:'c-net/lesson-0',subject:'Computer Networks',title:'Lesson 1 · IPv4 Subnetting',training:true,questions:[
+   {id:'q1',type:'single',prompt:'Usable hosts in /30?',options:['2','4','6','8'],correct:'2',marks:2,model:'2^2 - 2 = 2.',distractors:{'4':'Includes network and broadcast.'}},
+   {id:'q2',type:'calculation',prompt:'Compute usable hosts in /29.',marks:2,correct:6,model:'2^3 - 2 = 6.'}
+  ]};
+  state.tests.mock={id:'c-net/mock',subject:'Computer Networks',title:'Timed Network Mock',training:true,prepMode:'timed_mock',timeLimitMinutes:45,questions:[
+   {id:'mq1',type:'single',prompt:'Which layer routes IP packets?',options:['Network','Transport','Data Link','Physical'],correct:'Network',marks:1,model:'Layer 3 routes packets.'}
+  ]};`);
+ const exported=await run("buildPortablePack()");
+ assert.equal(exported.schema,"folio-pack-v1");
+ assert.equal(exported.subject,"Computer Networks");
+ assert.equal(exported.lessons.length,2);
+ assert.equal(exported.lessons[0].questions.length,2);
+ assert.equal(exported.lessons[1].questions,undefined);
+ assert.equal(exported.mocks.length,1);
+ assert.equal(exported.mocks[0].timeLimitMinutes,45);
+ assert.equal(exported.memos.length,1);
+ assert.equal(exported.memos[0].name,"net-memo.txt");
+ assert.equal(exported.memos[0].linkedTest,"net-paper.txt");
+ assert.match(exported.memos[0].text,/Award 2 marks/);
+ // Re-validating with schemaPack accepts exported packs with or without mocks, while rejecting invalid time limits or memoranda.
+ assert.equal(run(`schemaPack(${JSON.stringify(exported)}).subject`),"Computer Networks");
+ assert.equal(run(`schemaPack(${JSON.stringify({...exported,mocks:[]})}).mocks.length`),0);
+ assert.throws(()=>run(`schemaPack(${JSON.stringify({...exported,mocks:[{...exported.mocks[0],timeLimitMinutes:2}]})})`),/time limit/);
+ assert.throws(()=>run(`schemaPack(${JSON.stringify({...exported,memos:[{name:"",text:"bad"}]})})`),/memoranda/);
+ // Importing the exported pack offline preserves timed mock metadata and fails cleanly on lesson without saved assessment.
+ run(`state=fresh();state.plan={...${JSON.stringify(exported)},id:'pack-imported',offline:true};state.current=1;`);
+ await assert.rejects(()=>run("ensureTest(studyRequest(1))"),/No saved assessment/);
+ await run("ensureTest(studyRequest(2,0))");
+ assert.equal(run("state.tests.mock.timeLimitMinutes"),45);
+ assert.equal(run("state.tests.mock.training"),true);
+});
+
+test("Phase 9 distinguishes Live AI vs Offline ready features, surfaces memoranda and handles offline/exhausted-credit errors cleanly",async()=>{
+ const run=load({
+   navigator:{onLine:false},
+   window:{parent:{requestFolioTutor:async()=>{throw Error("Failed to fetch");}}},
+   document:{addEventListener(){},querySelector(){return null;}}
+ },true);
+ await assert.rejects(()=>run("ask('chat',{})"),e=>e.code==="AI_OFFLINE"&&/Offline\. Live AI needs a connection/.test(e.message));
+ // Verify Live AI vs Offline ready indicators and memoranda across Overview, Roadmap, Teach, Mock Exams, Revision, Chat, Results.
+ run(`room={kind:'folder',id:'f1',name:'Cloud Security'};sessionKey='folio.room.folder.f1';
+  catalog=freshCatalog();catalog.folders.push({id:'f1',name:'Cloud Security'});
+  catalog.files.push({id:'m1',name:'security-memo.txt',role:'Marking memorandum',folder:'f1'});
+  state=fresh();state.files=visibleFiles();
+  state.plan={id:'c1',subject:'Cloud Security',format:'MCQ + Lab',lessons:[
+   {title:'IAM Policies',difficulty:'Easy',topics:['IAM'],refs:[]},
+   {title:'KMS Keys',difficulty:'Hard',topics:['KMS'],refs:[]}
+  ]};
+  state.lessons['lesson-0']={title:'IAM Policies',difficulty:'Easy',topics:['IAM'],refs:[],sections:[{title:'IAM',text:'Least privilege.'}]};
+  state.tests['lesson-0']={id:'c1/lesson-0',subject:'Cloud Security',title:'Lesson 1 · IAM Policies',training:true,questions:[
+   {id:'q1',type:'single',prompt:'Pick least privilege.',options:['Scoped policy','Admin *','Root key','No MFA'],correct:'Scoped policy',marks:2,model:'Scope permissions.'},
+   {id:'q2',type:'programming',prompt:'Write an IAM policy JSON.',marks:3,model:'Allow s3:GetObject.'}
+  ]};
+  attemptRows=[{id:'attempt/folio.room.folder.f1/a1',scope:sessionKey,k:'lesson-0',time:100,test:unsignedTest(state.tests['lesson-0']),answers:{q1:'Admin *',q2:'{}'},result:{k:'lesson-0',time:100,answers:{q1:'Admin *',q2:'{}'},earned:0,max:5,markedMax:2,rows:[{key:'q1',earned:0,feedback:'Wrong.',model:'Scope permissions.'},{key:'q2',earned:null,feedback:'Pending.',model:'Allow s3:GetObject.'}],strengths:[],weaknesses:['Q1'],priorities:['Revise Q1'],worked:''}}];
+  historyOwner={scope:sessionKey,workspace:state};
+  state.results['lesson-0']=attemptRows[0].result;state.selectedAttempt=attemptRows[0].id;`);
+ const ov=run("renderOverview()");
+ assert.match(ov,/data-library="export-pack"/);
+ assert.match(ov,/data-ai-mode="offline"/);
+ assert.match(ov,/data-ai-mode="live"/);
+ assert.match(ov,/1 lesson\(s\), 1 assessment\(s\) offline/);
+ const rm=run("renderRoadmap()");
+ assert.match(rm,/IAM Policies[\s\S]*data-ai-mode="offline"/);
+ assert.match(rm,/KMS Keys[\s\S]*data-ai-mode="live"/);
+ assert.match(run("renderLesson()"),/data-ai-mode="offline"/);
+ assert.match(run("renderMockExams()"),/data-ai-mode="live"/);
+ assert.match(run("renderRevision()"),/data-ai-mode="live"/);
+ assert.match(run("renderChat()"),/data-ai-mode="live"/);
+ const res=run("historyView()");
+ assert.match(res,/Available marking memoranda/);
+ assert.match(res,/data-library="open-memo"[^>]*data-id="m1"/);
+ assert.match(res,/Retry pending marks \(Live AI\)/);
+});

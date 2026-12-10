@@ -194,6 +194,9 @@ const action = (id, label, kind = "alt", symbol = "") => '<button type="button" 
   '" data-action="' + id + '">' + (symbol ? icon(symbol) : "") + esc(label) + '</button>';
 const hero = (over, title, lead = "") => '<div class="hero"><div class="section-label">' + esc(over) +
   '</div><h1>' + esc(title) + '</h1>' + (lead ? '<p>' + esc(lead) + '</p>' : "") + '</div>';
+const isOff = (p = state.plan) => Boolean(p?.offline || p?.sample);
+const validMins = m => Number.isSafeInteger(m) && m >= 5 && m <= 360;
+const modeTag = o => '<span class="tag" data-ai-mode="' + (o ? "offline" : "live") + '">' + (o ? "Offline ready" : "Live AI") + '</span>';
 const panel = (title, inner, cls = "") => '<section class="panel ' + cls + '">' + (title ? '<h2 class="block">' +
   esc(title) + '</h2>' : "") + inner + '</section>';
 const sourceText = refs => list(refs).map(esc).join(" · ");
@@ -361,28 +364,26 @@ function validateVisualEdges(edges,ids,max,label){
 function validateTeachingVisual(v){
   if(!responseRecord(v)||!responseText(v.title)||(v.caption!==undefined&&typeof v.caption!=="string"))
     invalidTutorResponse("visual");
+  const bad=()=>invalidTutorResponse(v.type+" visual");
   const base={type:v.type,title:v.title,...(v.caption!==undefined?{caption:v.caption}:{})};
   if(v.type==="chart"){
     if(!["bar","line","scatter","distribution","interval"].includes(v.kind)||!Array.isArray(v.points)||!v.points.length||v.points.length>40||
-       (v.xLabel!==undefined&&typeof v.xLabel!=="string")||(v.yLabel!==undefined&&typeof v.yLabel!=="string"))
-      invalidTutorResponse("chart visual");
+       (v.xLabel!==undefined&&typeof v.xLabel!=="string")||(v.yLabel!==undefined&&typeof v.yLabel!=="string"))bad();
     const points=v.points.map(p=>{
       if(!responseRecord(p)||!responseText(p.label)||!Number.isFinite(p.value)||
          (p.x!==undefined&&!Number.isFinite(p.x))||(p.low!==undefined&&!Number.isFinite(p.low))||
          (p.high!==undefined&&!Number.isFinite(p.high))||
-         (v.kind==="interval"&&(p.low===undefined||p.high===undefined||p.low>p.high)))invalidTutorResponse("chart visual");
+         (v.kind==="interval"&&(p.low===undefined||p.high===undefined||p.low>p.high)))bad();
       return {label:p.label,value:p.value,...(p.x!==undefined?{x:p.x}:{}),...(p.low!==undefined?{low:p.low}:{}),...(p.high!==undefined?{high:p.high}:{})};
     });
     return {...base,kind:v.kind,points,...(v.xLabel!==undefined?{xLabel:v.xLabel}:{}),...(v.yLabel!==undefined?{yLabel:v.yLabel}:{})};
   }
   if(v.type==="diagram"){
     const layouts=["architecture","network","permissions","array","stack","queue","linked-list","cards"];
-    if((v.layout!==undefined&&!layouts.includes(v.layout))||!Array.isArray(v.nodes)||!v.nodes.length||v.nodes.length>24)
-      invalidTutorResponse("diagram visual");
+    if((v.layout!==undefined&&!layouts.includes(v.layout))||!Array.isArray(v.nodes)||!v.nodes.length||v.nodes.length>24)bad();
     const ids=new Set(),nodes=v.nodes.map(n=>{
       if(!responseRecord(n)||!responseText(n.id)||ids.has(n.id)||!responseText(n.label)||
-         (n.detail!==undefined&&typeof n.detail!=="string")||(n.group!==undefined&&typeof n.group!=="string"))
-        invalidTutorResponse("diagram visual");
+         (n.detail!==undefined&&typeof n.detail!=="string")||(n.group!==undefined&&typeof n.group!=="string"))bad();
       ids.add(n.id);
       return {id:n.id,label:n.label,...(n.detail!==undefined?{detail:n.detail}:{}),...(n.group!==undefined?{group:n.group}:{})};
     });
@@ -391,11 +392,10 @@ function validateTeachingVisual(v){
   }
   if(v.type==="flowchart"){
     const shapes=["start","process","decision","end"];
-    if(!Array.isArray(v.nodes)||!v.nodes.length||v.nodes.length>20)invalidTutorResponse("flowchart visual");
+    if(!Array.isArray(v.nodes)||!v.nodes.length||v.nodes.length>20)bad();
     const ids=new Set(),nodes=v.nodes.map(n=>{
       if(!responseRecord(n)||!responseText(n.id)||ids.has(n.id)||!responseText(n.label)||
-         (n.shape!==undefined&&!shapes.includes(n.shape))||(n.detail!==undefined&&typeof n.detail!=="string"))
-        invalidTutorResponse("flowchart visual");
+         (n.shape!==undefined&&!shapes.includes(n.shape))||(n.detail!==undefined&&typeof n.detail!=="string"))bad();
       ids.add(n.id);
       return {id:n.id,label:n.label,...(n.shape?{shape:n.shape}:{}),...(n.detail!==undefined?{detail:n.detail}:{})};
     });
@@ -403,9 +403,9 @@ function validateTeachingVisual(v){
     return {...base,nodes,...(edges?{edges}:{})};
   }
   if(v.type==="timeline"){
-    if(!Array.isArray(v.events)||!v.events.length||v.events.length>24)invalidTutorResponse("timeline visual");
+    if(!Array.isArray(v.events)||!v.events.length||v.events.length>24)bad();
     return {...base,events:v.events.map(e=>{
-      if(!responseRecord(e)||!responseText(e.marker)||!responseText(e.title)||!responseText(e.detail))invalidTutorResponse("timeline visual");
+      if(!responseRecord(e)||!responseText(e.marker)||!responseText(e.title)||!responseText(e.detail))bad();
       return {marker:e.marker,title:e.title,detail:e.detail};
     })};
   }
@@ -414,25 +414,23 @@ function validateTeachingVisual(v){
     if(!Array.isArray(v.rows)||!v.rows.length||v.rows.length>12||!Array.isArray(v.rows[0])||!v.rows[0].length||v.rows[0].length>12||
        v.rows.some(r=>!Array.isArray(r)||r.length!==v.rows[0].length||r.some(c=>typeof c!=="string"&&!Number.isFinite(c)))||
        (v.rowLabels!==undefined&&(!responseStrings(v.rowLabels)||v.rowLabels.length!==v.rows.length))||
-       (v.colLabels!==undefined&&(!responseStrings(v.colLabels)||v.colLabels.length!==v.rows[0].length)))
-      invalidTutorResponse("matrix visual");
+       (v.colLabels!==undefined&&(!responseStrings(v.colLabels)||v.colLabels.length!==v.rows[0].length)))bad();
     return {...base,rows:v.rows.map(r=>r.slice()),...(v.rowLabels?{rowLabels:v.rowLabels.slice()}:{}),...(v.colLabels?{colLabels:v.colLabels.slice()}:{})};
   }
   if(v.type==="slider"){
-    if(!Array.isArray(v.controls)||!v.controls.length||v.controls.length>5||!Array.isArray(v.outputs)||!v.outputs.length||v.outputs.length>6)
-      invalidTutorResponse("slider visual");
+    if(!Array.isArray(v.controls)||!v.controls.length||v.controls.length>5||!Array.isArray(v.outputs)||!v.outputs.length||v.outputs.length>6)bad();
     const vars={},controls=v.controls.map(c=>{
       if(!responseRecord(c)||typeof c.id!=="string"||!/^[a-zA-Z][a-zA-Z0-9_]{0,15}$/.test(c.id)||Object.hasOwn(safeMathFns,c.id)||
          Object.hasOwn(vars,c.id)||!responseText(c.label)||!Number.isFinite(c.min)||!Number.isFinite(c.max)||c.max<=c.min||
          !Number.isFinite(c.step)||c.step<=0||!Number.isFinite(c.value)||c.value<c.min||c.value>c.max||
-         (c.unit!==undefined&&typeof c.unit!=="string"))invalidTutorResponse("slider visual");
+         (c.unit!==undefined&&typeof c.unit!=="string"))bad();
       vars[c.id]=c.value;
       return {id:c.id,label:c.label,min:c.min,max:c.max,step:c.step,value:c.value,...(c.unit!==undefined?{unit:c.unit}:{})};
     });
     const outputs=v.outputs.map(o=>{
       if(!responseRecord(o)||!responseText(o.label)||!responseText(o.expr)||evalSafeExpr(o.expr,vars)===null||
          (o.unit!==undefined&&typeof o.unit!=="string")||
-         (o.decimals!==undefined&&(!Number.isInteger(o.decimals)||o.decimals<0||o.decimals>6)))invalidTutorResponse("slider visual");
+         (o.decimals!==undefined&&(!Number.isInteger(o.decimals)||o.decimals<0||o.decimals>6)))bad();
       return {label:o.label,expr:o.expr,...(o.unit!==undefined?{unit:o.unit}:{}),...(o.decimals!==undefined?{decimals:o.decimals}:{})};
     });
     return {...base,controls,outputs};
@@ -440,30 +438,27 @@ function validateTeachingVisual(v){
   invalidTutorResponse("visual");
 }
 function validateTeachingResponse(raw) {
-  if (!responseRecord(raw) || !Array.isArray(raw.sections) || !raw.sections.length)
-    invalidTutorResponse("teaching sections");
+  const bad=x=>invalidTutorResponse("teaching "+x);
+  if (!responseRecord(raw) || !Array.isArray(raw.sections) || !raw.sections.length) bad("sections");
   return {sections:raw.sections.map(s=>{
-    if (!responseRecord(s) || !responseText(s.title) || !responseText(s.text))
-      invalidTutorResponse("teaching section");
+    if (!responseRecord(s) || !responseText(s.title) || !responseText(s.text)) bad("section");
     const out={title:s.title,text:s.text};
     if (s.kind!==undefined) {
-      if (typeof s.kind!=="string" || !Object.hasOwn(sectionKindLabels,s.kind)) invalidTutorResponse("teaching kind");
+      if (typeof s.kind!=="string" || !Object.hasOwn(sectionKindLabels,s.kind)) bad("kind");
       out.kind=s.kind;
     }
     if (s.definition!==undefined) {
-      if (!responseRecord(s.definition) || !responseText(s.definition.term) || !responseText(s.definition.meaning))
-        invalidTutorResponse("teaching definition");
+      if (!responseRecord(s.definition) || !responseText(s.definition.term) || !responseText(s.definition.meaning)) bad("definition");
       out.definition={term:s.definition.term,meaning:s.definition.meaning};
     }
     for (const field of ["code","output","math"]) if (s[field]!==undefined) {
-      if (typeof s[field]!=="string") invalidTutorResponse("teaching "+field);
+      if (typeof s[field]!=="string") bad(field);
       out[field]=s[field];
     }
     if (s.table!==undefined) {
       if (!Array.isArray(s.table) || !s.table.length || !Array.isArray(s.table[0]) || !s.table[0].length ||
           s.table.some(row=>!Array.isArray(row) || row.length!==s.table[0].length ||
-            row.some(cell=>typeof cell!=="string" && !Number.isFinite(cell))))
-        invalidTutorResponse("teaching table");
+            row.some(cell=>typeof cell!=="string" && !Number.isFinite(cell)))) bad("table");
       out.table=s.table;
     }
     if (s.explorer!==undefined) {
@@ -570,7 +565,10 @@ async function ask(task, context, image) {
   if (data.context.length > 185000) throw Error(
     "This lesson contains too much material for one request. Narrow the exam pointers and try again.");
   let r;
-  try { r=await bridge({data}); } catch { throw tutorServiceError("AI_BRIDGE_FAILED","Live AI could not be reached with this account. Use an offline study pack or sign in with an authorised account and retry."); }
+  try { r=await bridge({data}); } catch {
+    if (typeof navigator!=="undefined" && !navigator.onLine) throw tutorServiceError("AI_OFFLINE","Offline. Live AI needs a connection; saved content & local MCQ marking stay available.");
+    throw tutorServiceError("AI_BRIDGE_FAILED","Live AI could not be reached with this account. Use an offline study pack or sign in with an authorised account and retry.");
+  }
   if (r?.ok!==true) throw bridgeFailure(r);
   let result;
   try {
@@ -729,11 +727,13 @@ function assessment(test) {
 
 function submission(test) {
   const pending=test.id!=="setup" && pendingFor(state,activeKey(),test.id);
+  const liveW=test.id!=="setup" && !isOff() && leaves(test).some(p=>p.correct===undefined);
   return panel("",
     '<div class="submitbox"><h2 class="smalltitle">Your practice submission</h2><div class="actions">' + action(
       "backup", "Backup Answers", "alt", "copy") + action("submit", pending ? "Retry saved submission" : "Submit Answers for Marking", "primary",
       "send") + '</div><p>' + (test.id === "setup" ? "Complete both questions to start your course." :
       pending ? "A saved submission awaits marking. Retrying uses its original answers, not your current draft. Open Results and choose Retake assessment to start a new attempt." :
+      liveW ? "Partial submissions ok. MCQs mark offline; written/code uses live AI or export." :
       "Partial submissions are accepted. Your answers stay on this device.") + '</p></div>');
 }
 
@@ -748,7 +748,7 @@ function renderMaterials() {
   return hero("Course setup","Choose your study scope")+panel("Course sources",rows+'<div class="goal-grid">'+flds+'</div>'+
     '<label class="formlabel" for="notes">Exam pointers</label><textarea class="answer" id="notes" rows="3" placeholder="Examinable scope or lecturer pointers">'+esc(state.notes)+
     '</textarea><label class="formlabel" for="goal-completedTopics">Topics already completed</label><textarea class="answer" id="goal-completedTopics" data-goal="completedTopics" rows="2" placeholder="Topics to skip">'+esc(g.completedTopics||"")+
-    '</textarea>'+preferenceFields()+'<div class="actionrow">'+action("plan","Generate Study Roadmap","primary","arrow")+'</div>');
+    '</textarea>'+preferenceFields()+'<div class="actionrow">'+action("plan","Generate Study Roadmap","primary","arrow")+modeTag(false)+'</div>');
 }
 async function sourceBundle(request=sourceRequest(),{query=""}={}) {
   request.check();
@@ -898,19 +898,19 @@ function availableMocks(course=state.plan) {
 function mockExamKey(index) {return index?"mock-"+index:"mock";}
 function mockExamCards(workspace,progress) {
   return availableMocks(workspace.plan).map((descriptor,i)=>{
-    const k=mockExamKey(i),test=workspace.tests[k],paper=test||descriptor;
-    const mode=paper.training||(!workspace.plan.offline&&!workspace.plan.sample)?"MCQ-adapted training":"Authentic examination simulation";
+    const k=mockExamKey(i),test=workspace.tests[k],paper=test||descriptor,off=isOff(workspace.plan);
+    const mode=paper.training||!off?"MCQ-adapted training":"Authentic examination simulation";
     const meta=[prepModes[paper.prepMode],paper.timeLimitMinutes?paper.timeLimitMinutes+" min":"",paper.questions?total(paper)+" marks":"Full course scope",mode].filter(Boolean).join(" · ");
     return '<div class="road"><span class="number">'+icon("list")+'</span><div><b>'+
       esc(paper.title||("Mock exam "+(i+1)))+'</b><p>'+esc(meta)+
-      '</p><p data-assessment-status="'+k+'">'+esc(progressLabels[progress.rows.get(k).status])+'</p></div>'+
+      '</p><div class="metas">'+modeTag(off||Boolean(test))+'</div><p data-assessment-status="'+k+'">'+esc(progressLabels[progress.rows.get(k).status])+'</p></div>'+
       localButton("mock-paper","Open exam","alt",'data-index="'+i+'"')+'</div>';
   }).join("");
 }
-const roadEditable=(ws=state)=>Boolean(ws.plan&&!ws.plan.offline&&!ws.plan.sample&&!Object.keys(ws.lessons||{}).length&&!Object.keys(ws.tests||{}).length&&!currentHistory().some(a=>belongsToCurrentAssessment(ws,a)));
+const roadEditable=(ws=state)=>Boolean(ws.plan&&!isOff(ws.plan)&&!Object.keys(ws.lessons||{}).length&&!Object.keys(ws.tests||{}).length&&!currentHistory().some(a=>belongsToCurrentAssessment(ws,a)));
 function adjustRoadmap(op,i,extra){
  if(busy||catalogRestoreError||workspaceRecoveryActive()||!state.plan)return false;
- const ls=state.plan.lessons,ed=!state.plan.offline&&!state.plan.sample,open=typeof document!=="undefined"&&Boolean($("#roadmap-adjust")?.open);
+ const ls=state.plan.lessons,ed=!isOff(),open=typeof document!=="undefined"&&Boolean($("#roadmap-adjust")?.open);
  const done=()=>{save();render();if(open&&$("#roadmap-adjust"))$("#roadmap-adjust").open=true;return true;};
  if(op==="add"){
   const t=String(i||"").trim();if(!ed||!t)return false;
@@ -932,14 +932,14 @@ function adjustRoadmap(op,i,extra){
 }
 function renderRoadmap(){
  const plan=state.plan;if(!plan)return renderMaterials();
- const p=courseProgress(),rec=recommendedLesson(state,currentHistory()),ed=!plan.offline&&!plan.sample,st=roadEditable(),g=plan.goal||{};
+ const p=courseProgress(),rec=recommendedLesson(state,currentHistory()),ed=!isOff(plan),st=roadEditable(),g=plan.goal||{};
  const tg=(t,x="")=>'<span class="tag"'+x+'>'+esc(t)+'</span>',rb=(op,i,l)=>'<button class="btn alt" data-action="road" data-op="'+op+'" data-i="'+i+'">'+l+'</button>';
  const gTxt=[plan.format,g.examDate&&"Exam: "+g.examDate,g.studyTime&&"Time: "+g.studyTime,g.targetResult&&"Target: "+g.targetResult].filter(Boolean).join(" · ");
  const recBar=rec>=0&&rec<plan.lessons.length?'<div class="actions rec-bar">'+tg("Recommended next")+'<b>Lesson '+(rec+1)+' · '+esc(plan.lessons[rec].title)+'</b>'+action("openrecommended",p.rows.get("lesson-"+rec).stage==="notStarted"?"Start lesson":"Continue lesson","primary","arrow")+'</div>':rec===plan.lessons.length?'<div class="actions rec-bar">'+tg("Recommended next")+localButton("tab","Open mock exams","primary",'data-id="mock-exams"')+'</div>':"";
  let ch="";
  const rows=plan.lessons.map((l,i)=>{
   const k="lesson-"+i,r=p.rows.get(k),h=l.chapter&&l.chapter!==ch?'<h3 class="chapter-title">'+esc(l.chapter)+'</h3>':"";ch=l.chapter;
-  return h+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+(list(l.refs).length?' · '+sourceText(l.refs):"")+'</p>'+(list(l.prerequisites).length?'<p>Prerequisites: '+esc(list(l.prerequisites).join(", "))+'</p>':"")+'<div class="metas">'+tg(lessonStateLabels[r.stage],' data-lesson-state="'+k+'"')+(r.skipped?tg("Skipped"):"")+(l.supplementary?tg("Supplementary"):"")+(rec===i?tg("Recommended"):"")+'</div><p data-assessment-status="'+k+'">'+esc(progressLabels[r.status])+'</p></div><div class="actions"><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(r.submitted?"Review":r.stage==="studying"||r.stage==="assessmentInProgress"?"Continue":"Study")+'</button>'+rb("skip",i,r.skipped?"Include":"Skip")+'</div></div>';
+  return h+'<div class="road"><span class="number">'+String(i+1).padStart(2,"0")+'</span><div><b>'+esc(l.title)+'</b><p>'+esc(l.difficulty)+(list(l.refs).length?' · '+sourceText(l.refs):"")+'</p>'+(list(l.prerequisites).length?'<p>Prerequisites: '+esc(list(l.prerequisites).join(", "))+'</p>':"")+'<div class="metas">'+tg(lessonStateLabels[r.stage],' data-lesson-state="'+k+'"')+modeTag(!ed||Boolean(state.lessons[k]))+(r.skipped?tg("Skipped"):"")+(l.supplementary?tg("Supplementary"):"")+(rec===i?tg("Recommended"):"")+'</div><p data-assessment-status="'+k+'">'+esc(progressLabels[r.status])+'</p></div><div class="actions"><button class="btn alt" data-action="openlesson" data-i="'+i+'">'+(r.submitted?"Review":r.stage==="studying"||r.stage==="assessmentInProgress"?"Continue":"Study")+'</button>'+rb("skip",i,r.skipped?"Include":"Skip")+'</div></div>';
  }).join("");
  const adj=ed?'<details class="panel" id="roadmap-adjust"><summary>Review and adjust roadmap</summary><p class="caption">'+(st?"Reorder, mark supplementary, remove, or add lessons before study begins.":"Order locks after study begins to protect saved answers.")+'</p>'+plan.lessons.map((l,i)=>'<div class="fileline"><span class="filename">'+String(i+1).padStart(2,"0")+' · '+esc(l.title)+'</span><div class="actions">'+(st&&i?rb("up",i,"Up"):"")+(st&&i<plan.lessons.length-1?rb("down",i,"Down"):"")+rb("supp",i,l.supplementary?"Core":"Supplementary")+(st&&plan.lessons.length>1?rb("del",i,"Remove"):"")+'</div></div>').join("")+'<form id="add-lesson-form" class="compact-form"><label class="formlabel">Add lesson<input id="new-lesson-title" maxlength="140" required placeholder="Lesson title"></label><label class="formlabel">Topics<input id="new-lesson-topics" maxlength="240" placeholder="Comma-separated subtopics"></label><label class="option"><input type="checkbox" id="new-lesson-supp">Supplementary</label><button class="btn alt">Add to roadmap</button></form></details>':"";
  const mocks=mockExamCards(state,p),sources=plan.sources||state.files.map(f=>[f.name,f.role]);
@@ -1004,47 +1004,46 @@ function validateTrainingPart(p) {
   return p;
 }
 function validateGeneratedAssessment(raw) {
+  const bad=invalidTutorResponse;
   if (!responseRecord(raw) || !Array.isArray(raw.questions) || !raw.questions.length ||
       (raw.title!==undefined && !responseText(raw.title)) ||
-      (raw.timeLimitMinutes!==undefined && (!Number.isSafeInteger(raw.timeLimitMinutes) || raw.timeLimitMinutes<5 || raw.timeLimitMinutes>360)) ||
-      (raw.totalMarks!==undefined && (!Number.isSafeInteger(raw.totalMarks) || raw.totalMarks<1))) invalidTutorResponse("assessment");
+      (raw.timeLimitMinutes!==undefined && !validMins(raw.timeLimitMinutes)) ||
+      (raw.totalMarks!==undefined && (!Number.isSafeInteger(raw.totalMarks) || raw.totalMarks<1))) bad("assessment");
   let allocation=0,singleCount=0;
   const singlePos=new Set();
   function metadata(q) {
-    if (!responseRecord(q) || !responseText(q.prompt)) invalidTutorResponse("question prompt");
+    if (!responseRecord(q) || !responseText(q.prompt)) bad("question prompt");
     const clean={prompt:q.prompt};
     for(const field of ["topic","source","model","rubric"]) if(q[field]!==undefined) {
-      if(typeof q[field]!=="string") invalidTutorResponse("question "+field);
+      if(typeof q[field]!=="string") bad("question "+field);
       clean[field]=q[field];
     }
     return clean;
   }
   function part(p) {
     const clean=metadata(p);
-    if (p.parts!==undefined || !Number.isSafeInteger(p.marks) || p.marks<1)
-      invalidTutorResponse("question marks or nesting");
+    if (p.parts!==undefined || !Number.isSafeInteger(p.marks) || p.marks<1) bad("question marks or nesting");
     validateTrainingPart(p);
     allocation+=p.marks;
-    if (!Number.isSafeInteger(allocation)) invalidTutorResponse("assessment allocation");
+    if (!Number.isSafeInteger(allocation)) bad("assessment allocation");
     clean.type=p.type;clean.marks=p.marks;
     if (p.type==="single" || p.type==="multi") {
       clean.options=p.options.slice();
       clean.correct=Array.isArray(p.correct)?p.correct.slice():p.correct;
       if (p.distractors!==undefined) {
-        if (!responseRecord(p.distractors)) invalidTutorResponse("MCQ distractors");
+        if (!responseRecord(p.distractors)) bad("MCQ distractors");
         const d={};
         for (const [k,v] of Object.entries(p.distractors)) {
-          if (!clean.options.includes(k) || !responseText(v)) invalidTutorResponse("MCQ distractors");
+          if (!clean.options.includes(k) || !responseText(v)) bad("MCQ distractors");
           d[k]=v;
         }
         if (Object.keys(d).length) clean.distractors=d;
       }
       if (p.type==="single") {singleCount++;singlePos.add(clean.options.indexOf(clean.correct));}
     } else {
-      if(p.options!==undefined || p.distractors!==undefined) invalidTutorResponse("practical question options");
+      if(p.options!==undefined || p.distractors!==undefined) bad("practical question options");
       if(p.correct!==undefined) {
-        if(p.type!=="calculation" || !Number.isFinite(p.correct))
-          invalidTutorResponse("practical answer key");
+        if(p.type!=="calculation" || !Number.isFinite(p.correct)) bad("practical answer key");
         clean.correct=p.correct;
       }
     }
@@ -1055,15 +1054,15 @@ function validateGeneratedAssessment(raw) {
     const origin=q.origin==="Original exam question" && responseText(q.source)?"Original exam question":"Tutor-created practice";
     const paper=origin==="Original exam question" && responseText(q.paperId)?{paperId:q.paperId}:{};
     if(q.parts!==undefined) {
-      if(!Array.isArray(q.parts) || !q.parts.length) invalidTutorResponse("subquestions");
+      if(!Array.isArray(q.parts) || !q.parts.length) bad("subquestions");
       const parts=q.parts.map((p,j)=>({...part(p),id:"p"+(j+1)}));
-      if(q.marks!==undefined && q.marks!==parts.reduce((n,p)=>n+p.marks,0)) invalidTutorResponse("question marks");
+      if(q.marks!==undefined && q.marks!==parts.reduce((n,p)=>n+p.marks,0)) bad("question marks");
       return {...clean,id:"q"+(i+1),origin,...paper,parts};
     }
     return {...part(q),id:"q"+(i+1),origin,...paper};
   });
   if ((raw.totalMarks!==undefined && raw.totalMarks!==allocation) || (singleCount>=3 && singlePos.size<=1))
-    invalidTutorResponse(singleCount>=3 && singlePos.size<=1 ? "MCQ answer positions" : "assessment total marks");
+    bad(singleCount>=3 && singlePos.size<=1 ? "MCQ answer positions" : "assessment total marks");
   return {title:raw.title,...(raw.timeLimitMinutes!==undefined?{timeLimitMinutes:raw.timeLimitMinutes}:{}),questions};
 }
 function normalizeTest(raw,id,title) {
@@ -1184,9 +1183,10 @@ async function ensureTest(r=studyRequest(state.current)) {
       const raw=mock ? availableMocks(course)[mockIndex] : info;
       requireStudyOwner(r);
       if (!raw || !Array.isArray(raw.questions) || !raw.questions.length)
-        throw Error("The tutor returned an empty assessment. Retry generation.");
+        throw Error("No saved assessment for this lesson in this offline study pack.");
       const title=mock?(raw.title||"Final mock examination"):"Lesson "+(index+1)+" · "+info.title;
       test={id:course.id+"/"+k,subject:course.subject,title,questions:structuredClone(raw.questions)};
+      for(const x of ["timeLimitMinutes","prepMode","training"])if(raw[x])test[x]=raw[x];
     } else {
       const context=await contextFor(index);
       requireStudyOwner(r);
@@ -1261,35 +1261,34 @@ function renderChartVisual(v){
   const W=360,H=176,L=42,R=16,T=16,B=34,pw=W-L-R,ph=H-T-B,pts=v.points;
   const trim=s=>s.length>12?s.slice(0,11)+"…":s;
   const fmt=n=>Number.isInteger(n)?String(n):String(Number(n.toFixed(2)));
+  const tx=(x,y,t,a="",c="#5B6478",sz=9)=>'<text x="'+x+'" y="'+y+'" font-size="'+sz+'"'+(a?' text-anchor="'+a+'"':"")+' fill="'+c+'">'+esc(t)+'</text>';
   let body="";
   if(v.kind==="interval"){
     const vals=pts.flatMap(p=>[p.low,p.value,p.high]);
     const lo=Math.min(...vals),hi=Math.max(...vals),sp=hi-lo||1;
     const sx=x=>L+((x-lo)/sp)*pw,rowH=ph/pts.length;
     body='<line x1="'+L+'" y1="'+(H-B)+'" x2="'+(W-R)+'" y2="'+(H-B)+'" stroke="#8493AA"/>'+
-      '<text x="'+L+'" y="'+(H-18)+'" font-size="9" fill="#5B6478">'+esc(fmt(lo))+'</text>'+
-      '<text x="'+(W-R)+'" y="'+(H-18)+'" font-size="9" text-anchor="end" fill="#5B6478">'+esc(fmt(hi))+'</text>'+
+      tx(L,H-18,fmt(lo))+tx(W-R,H-18,fmt(hi),"end")+
       pts.map((p,i)=>{
-        const y=T+(i+0.5)*rowH,x1=sx(p.low),x2=sx(p.high),xm=sx(p.value);
-        return '<text x="'+(L-4)+'" y="'+(y+3)+'" font-size="9" text-anchor="end" fill="#161B33">'+esc(trim(p.label))+'</text>'+
-          '<line x1="'+x1.toFixed(1)+'" y1="'+y.toFixed(1)+'" x2="'+x2.toFixed(1)+'" y2="'+y.toFixed(1)+'" stroke="#1371BE" stroke-width="3"/>'+
-          '<line x1="'+x1.toFixed(1)+'" y1="'+(y-5).toFixed(1)+'" x2="'+x1.toFixed(1)+'" y2="'+(y+5).toFixed(1)+'" stroke="#1F3864" stroke-width="1.5"/>'+
-          '<line x1="'+x2.toFixed(1)+'" y1="'+(y-5).toFixed(1)+'" x2="'+x2.toFixed(1)+'" y2="'+(y+5).toFixed(1)+'" stroke="#1F3864" stroke-width="1.5"/>'+
-          '<circle cx="'+xm.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="4" fill="#1B7F4B"/>';
+        const y=T+(i+0.5)*rowH,x1=sx(p.low).toFixed(1),x2=sx(p.high).toFixed(1),xm=sx(p.value).toFixed(1),yf=y.toFixed(1);
+        return tx(L-4,y+3,trim(p.label),"end","#161B33")+
+          '<line x1="'+x1+'" y1="'+yf+'" x2="'+x2+'" y2="'+yf+'" stroke="#1371BE" stroke-width="3"/>'+
+          '<line x1="'+x1+'" y1="'+(y-5).toFixed(1)+'" x2="'+x1+'" y2="'+(y+5).toFixed(1)+'" stroke="#1F3864" stroke-width="1.5"/>'+
+          '<line x1="'+x2+'" y1="'+(y-5).toFixed(1)+'" x2="'+x2+'" y2="'+(y+5).toFixed(1)+'" stroke="#1F3864" stroke-width="1.5"/>'+
+          '<circle cx="'+xm+'" cy="'+yf+'" r="4" fill="#1B7F4B"/>';
       }).join("");
   }else{
     const ys=pts.map(p=>p.value),yMin=v.kind==="bar"?Math.min(0,...ys):Math.min(...ys),yMax=Math.max(...ys),ySp=yMax-yMin||1;
     const sy=y=>T+ph-((y-yMin)/ySp)*ph;
     body='<path d="M'+L+' '+T+'V'+(H-B)+'H'+(W-R)+'" stroke="#8493AA" fill="none"/>'+
-      '<text x="'+(L-4)+'" y="'+(T+6)+'" font-size="9" text-anchor="end" fill="#5B6478">'+esc(fmt(yMax))+'</text>'+
-      '<text x="'+(L-4)+'" y="'+(H-B)+'" font-size="9" text-anchor="end" fill="#5B6478">'+esc(fmt(yMin))+'</text>';
+      tx(L-4,T+6,fmt(yMax),"end")+tx(L-4,H-B,fmt(yMin),"end");
     if(v.kind==="bar"){
       const bw=Math.min(34,pw/pts.length*0.65),step=pw/pts.length,baseY=sy(Math.max(yMin,0));
       body+=pts.map((p,i)=>{
-        const x=L+i*step+(step-bw)/2,y=sy(p.value),h=Math.max(2,Math.abs(baseY-y)),top=Math.min(y,baseY);
+        const x=L+i*step+(step-bw)/2,y=sy(p.value),h=Math.max(2,Math.abs(baseY-y)),top=Math.min(y,baseY),cx=(x+bw/2).toFixed(1);
         return '<rect x="'+x.toFixed(1)+'" y="'+top.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="2" fill="#1371BE"/>'+
-          '<text x="'+(x+bw/2).toFixed(1)+'" y="'+(top-3).toFixed(1)+'" font-size="8.5" text-anchor="middle" fill="#161B33">'+esc(fmt(p.value))+'</text>'+
-          '<text x="'+(x+bw/2).toFixed(1)+'" y="'+(H-B+12)+'" font-size="8.5" text-anchor="middle" fill="#5B6478">'+esc(trim(p.label))+'</text>';
+          tx(cx,(top-3).toFixed(1),fmt(p.value),"middle","#161B33",8.5)+
+          tx(cx,H-B+12,trim(p.label),"middle","#5B6478",8.5);
       }).join("");
     }else{
       const xs=pts.map((p,i)=>p.x??i),xMin=Math.min(...xs),xMax=Math.max(...xs),xSp=xMax-xMin||1;
@@ -1300,10 +1299,10 @@ function renderChartVisual(v){
       if(v.kind!=="scatter"&&coords.length>1)
         body+='<polyline points="'+coords.map(c=>c[0].toFixed(1)+','+c[1].toFixed(1)).join(" ")+'" fill="none" stroke="#1371BE" stroke-width="2.2"/>';
       body+=coords.map((c,i)=>'<circle cx="'+c[0].toFixed(1)+'" cy="'+c[1].toFixed(1)+'" r="3.5" fill="'+(v.kind==="scatter"?"#1F3864":"#1B7F4B")+'"/>'+
-        (pts.length<=8?'<text x="'+c[0].toFixed(1)+'" y="'+(H-B+12)+'" font-size="8.5" text-anchor="middle" fill="#5B6478">'+esc(trim(pts[i].label))+'</text>':"")).join("");
+        (pts.length<=8?tx(c[0].toFixed(1),H-B+12,trim(pts[i].label),"middle","#5B6478",8.5):"")).join("");
     }
   }
-  const axis=(v.xLabel?'<text x="'+(L+pw/2)+'" y="'+(H-4)+'" font-size="9" text-anchor="middle" fill="#1F3864">'+esc(v.xLabel)+'</text>':"")+
+  const axis=(v.xLabel?tx(L+pw/2,H-4,v.xLabel,"middle","#1F3864"):"")+
     (v.yLabel?'<text x="11" y="'+(T+ph/2)+'" font-size="9" text-anchor="middle" fill="#1F3864" transform="rotate(-90 11 '+(T+ph/2)+')">'+esc(v.yLabel)+'</text>':"");
   return '<svg class="edu-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(v.title)+'">'+body+axis+'</svg>';
 }
@@ -1431,7 +1430,7 @@ function renderLesson() {
     "", '<div class="prose">' + sections(lesson) + '</div>') + panel("", '<div class="actions">' +
     (state.current>0?action("prevlesson","Previous lesson","alt"):"") + action("toroad","Roadmap","alt") + action(
     "starttest", "Start Lesson Assessment",
-    "primary", "arrow") + '</div>'), panel("Lesson scope", '<div class="metas"><span class="tag">' + esc(lesson
+    "primary", "arrow") + modeTag(isOff()||Boolean(state.tests[activeKey()])) + '</div>'), panel("Lesson scope", '<div class="metas"><span class="tag">' + esc(lesson
     .difficulty) + '</span>' + (lesson.supplementary?'<span class="tag">Supplementary</span>':"") + '</div>' + simpleList(lesson.topics), "simple-side"));
 }
 

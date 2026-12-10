@@ -603,7 +603,7 @@ function assessmentView() {
     localButton("to-teach", "Open Teach", "primary"));
   return panel("Assessment", '<p>' + esc(state.plan.lessons[state.current]?.title || "Final mock examination") +
     '</p><div class="actionrow">' + localButton("begin-assessment", "Start Lesson Assessment", "primary") +
-    '</div>');
+    modeTag(isOff()) + '</div>');
 }
 
 function showTab(t) {
@@ -765,7 +765,7 @@ async function gradeAttempt(a) {
   // remain immutable on retry. Only unresolved written rows go to AI.
   let rows=preserveMarkedRows(prior,offlineScore(t,a));
   let insights=deriveGradeInsights(t,rows);
-  if(!course.offline && !course.sample && rows.some(r=>r.earned===null)) {
+  if(!isOff(course) && rows.some(r=>r.earned===null)) {
     const pending=new Set(rows.filter(r=>r.earned===null).map(r=>r.key));
     const localKeys=new Set(rows.filter(r=>r.earned!==null).map(r=>r.key));
     const questions=leaves(a.test).filter(p=>pending.has(p.key));
@@ -847,7 +847,7 @@ async function finishGrade(a, rows, insights, expected=a.result, presentation=gr
     return;
   }
   change("results");
-  if (current && a.k.startsWith("lesson-") && state.plan && !state.plan.offline && !state.plan.sample) {
+  if (current && a.k.startsWith("lesson-") && state.plan && !isOff()) {
     const index = nextLessonIndex(state, Number(a.k.slice(7)));
     if (index < state.plan.lessons.length) ensureLesson(index).then(() => {
       if (tab === "results" && state.results[a.k] === result) render();
@@ -1012,18 +1012,20 @@ function historyView() {
   const revision = weak.length ? panel("Targeted revision", "<p>Revisit these parts before retaking; you may continue to the next lesson.</p>"+simpleList(weak.map(q=>q.label+". "+q.prompt))+'<div class="actions">'+localButton("tab","Open adaptive revision","alt",'data-id="revision"')+'</div>') : "";
   const score = r ? (reviewed>0 && reviewed===r.max ? '<div class="score">'+r.earned+' / '+r.max+' · '+Math.round(r.earned/r.max*100)+'%</div>' :
     reviewed>0 ? '<h3>'+r.earned+' / '+reviewed+' marked points · '+Math.round(r.earned/reviewed*100)+'% provisional · '+(r.max-reviewed)+' marks await review</h3>' :
-    '<h3>'+(state.plan?.offline||state.plan?.sample?'Submitted for external marking':'Marking pending')+' · '+r.max+' marks await review</h3>') :
+    '<h3>'+(isOff()?'Submitted for external marking':'Marking pending')+' · '+r.max+' marks await review</h3>') :
     '<h3>Submission saved · marking pending · '+total(a.test)+' marks await review</h3>';
   const details = p.map((q, i) => resultDetail(q, r?.rows[i], a.answers[q.key], liveLeaves?.[i], bundledMemo(a.test, q.key))).join("");
-  const canRetryPartial=current && r && r.markedMax<r.max && !state.plan?.offline && !state.plan?.sample;
+  const canRetryPartial=current && r && r.markedMax<r.max && !isOff();
   const next = current && a.k.startsWith("lesson-") ? nextLessonIndex(state, Number(a.k.slice(7))) : null;
+  const fms=(state.files||[]).filter(f=>f.role==="Marking memorandum"),pms=state.plan?.memos||[];
+  const memoBox=fms.length||pms.length?panel("Available marking memoranda",(fms.length?'<div class="actions">'+fms.map(f=>localButton("open-memo","Open "+f.name,"alt",'data-id="'+esc(f.id)+'"')).join("")+'</div>':"")+pms.map(memoView).join("")):"";
   return hero("Submission feedback", a.test.title) + panel("", score + picker +
       '<p class="caption">Cumulative marked points (latest graded submission per assessment): ' + sum[0] + ' / ' +
       sum[1] + ' marked points' + (sum[1] ? ' (' + Math.round(sum[0]/sum[1]*100) + '%' + (sum[1]<sum[2] ? ' provisional' : '') + ')' : '') +
       '; '+sum[1]+' of '+sum[2]+' possible marks reviewed' + (sum[2]>sum[1] ? ' ('+(sum[2]-sum[1])+' pending)' : '') + '.</p>') +
     (current && a.k.startsWith("lesson-") && next!==null && state.lessons["lesson-" + next] ? nextPreview(r || {
       k: a.k
-    }) : "") + panel("Question by question", '<div class="review">' + details + '</div>') +
+    }) : "") + panel("Question by question", '<div class="review">' + details + '</div>') + memoBox +
     panel("Current course progress",progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"))+
     revision + (r ? panel("Revision feedback", '<h3>Strengths</h3>' + simpleList(r.strengths) + '<h3>Weaknesses to revisit</h3>' +
       simpleList(r.weaknesses) + '<h3>Recommended revision</h3>' + simpleList(r.priorities) + (r.worked ? '<p class="feedback">' + esc(r
@@ -1031,7 +1033,7 @@ function historyView() {
     panel("", '<div class="tools-row">' + localButton("export-attempt", "Export frozen submission") + localButton(
         "export-marking-text", "Export for ChatGPT") +
       '<label class="btn alt upload-label">Import feedback<input class="sr" id="import-feedback" type="file" accept=".json"></label>' +
-      (!r && current ? localButton("retry-mark", "Retry marking", "primary") : canRetryPartial ? localButton("retry-mark","Retry pending marks","primary") : "") + (current ? localButton("retake",
+      (!r && current ? localButton("retry-mark", "Retry marking (Live AI)", "primary") : canRetryPartial ? localButton("retry-mark","Retry pending marks (Live AI)","primary") : "") + (current ? localButton("retake",
       "Retake assessment") : '<p class="caption">Archived assessment · export or import feedback for the original attempt.</p>') + (next !== null ? localButton("next-lesson", next < state.plan.lessons.length ?
         "Continue to next lesson" : "Open mock exams", "primary", 'data-index="' + next + '"') : "") + '</div>');
 }
@@ -1075,21 +1077,24 @@ async function requestRetake(at) {
     toast("Previous attempt preserved. Edit the draft and submit a new attempt.");
   },{operationGuard:owns});
 }
+const memoView=m=>'<details><summary>'+esc(m.name+(m.linkedTest?" ("+m.linkedTest+")":""))+'</summary><p class="feedback">'+esc(m.text)+'</p></details>';
+async function buildPortablePack(){
+  const p=pack||state.plan,cp=(s,ks)=>{const o={};for(const k of ks.split(" "))if(s[k])o[k]=s[k];return o;};
+  if(pack)return schemaPack({schema:"folio-pack-v1",...cp(p,"subject format training sources lessons memos"),mocks:p.mocks||(p.mock?[p.mock]:[])});
+  const ls=(p?.lessons||[]).flatMap((_,i)=>{const k="lesson-"+i,l=state.lessons[k],q=state.tests[k]?.questions;return l?.sections?.length?[{id:k,topics:[],refs:[],...cp(l,"title chapter difficulty topics refs prerequisites supplementary sections"),...(q?.length?{questions:q}:{})}]:[];});
+  if(!ls.length)throw Error("Save a lesson first.");
+  const ms=availableMocks(p).flatMap((_,i)=>{const k=mockExamKey(i),t=state.tests[k];return t?.questions?.length?[{id:k,...cp(t,"title prepMode timeLimitMinutes training questions")}]:[];});
+  const memos=[];
+  for(const f of (state.files||[]).filter(x=>x.role==="Marking memorandum")){try{const r=typeof Materials!=="undefined"?await Materials.get(f.id):null,text=(r?.units||[]).map(u=>u.ref+": "+u.text).join("\n\n").slice(0,40000),lt=state.files.find(x=>x.id===f.memoFor)?.name;if(text.trim())memos.push({name:f.name,text,...(lt?{linkedTest:lt}:{})});}catch{}}
+  return schemaPack({schema:"folio-pack-v1",subject:p.subject||scopeTitle(),format:p.format||"Offline pack",training:true,sources:(state.files||[]).map(f=>[f.name,f.role]),lessons:ls,mocks:ms,...(memos.length?{memos}:{})});
+}
 async function assessmentAction(a, el) {
   const t = currentTest();
   if (a === "download-txt") download("folio-answers.txt", makeBackup(t, answersFor(t.id)));
   if (a === "download-draft") download("folio-answers.json", JSON.stringify(draftFile(t), null, 2),
     "application/json");
   if (a === "begin-assessment") await startAssessment();
-  if (a === "export-pack" && pack) download("folio-study-pack.json", JSON.stringify({
-    schema: "folio-pack-v1",
-    subject: pack.subject,
-    format: pack.format,
-    ...(pack.training ? {training:true} : {}),
-    sources: pack.sources,
-    lessons: pack.lessons,
-    mocks: pack.mocks || [pack.mock]
-  }, null, 2), "application/json");
+  if (a === "export-pack") download("folio-study-pack.json", JSON.stringify(await buildPortablePack(), null, 2), "application/json");
   if (a === "export-attempt") download("folio-submission.json", JSON.stringify(chosenAttempt(), null, 2),
     "application/json");
   if (a === "export-marking-text") {
@@ -1185,7 +1190,7 @@ document.addEventListener("change", async e => {
 
 function schemaPack(x) {
   if (x?.schema !== "folio-pack-v1" || typeof x.subject !== "string" || !x.subject.trim() || !Array.isArray(x
-      .lessons) || !x.lessons.length || !Array.isArray(x.mocks) || !x.mocks.length) throw Error(
+      .lessons) || !x.lessons.length || !Array.isArray(x.mocks)) throw Error(
     "Choose a folio-pack-v1 JSON file with lessons and mock assessments.");
   const validSet = (qs,training=false) => {
     if (!Array.isArray(qs) || !qs.length) throw Error("Every assessment needs questions.");
@@ -1238,12 +1243,15 @@ function schemaPack(x) {
           section.expandables !== undefined || section.visual !== undefined)
         validateTeachingResponse({sections:[section]});
     }
-    validSet(l.questions,x.training===true);
+    if (l.questions !== undefined) validSet(l.questions,x.training===true);
   }
   for (const t of x.mocks) {
     if (typeof t.title !== "string") throw Error("A mock exam needs a title.");
+    if (t.timeLimitMinutes !== undefined && !validMins(t.timeLimitMinutes)) throw Error("Invalid time limit.");
     validSet(t.questions);
   }
+  if (x.memos !== undefined && (!Array.isArray(x.memos) || x.memos.some(m => !responseRecord(m) || !responseText(m.name) || typeof m.text !== "string")))
+    throw Error("Invalid memoranda.");
   return x;
 }
 async function registerPackImport(item,owner) {
