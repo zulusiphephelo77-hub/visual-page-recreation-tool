@@ -300,6 +300,46 @@ function admit(client: string) {
   return true;
 }
 
+type DailyUsage = { day: string; count: number };
+const dailyBuckets = new Map<string, DailyUsage>();
+function dailyCapLimit(): number {
+  const parsed = Number(process.env['FOLIO_DAILY_AI_CAP']);
+  return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 100;
+}
+function utcDay(now: number): { day: string; resetAt: number } {
+  const d = new Date(now);
+  const day = d.toISOString().slice(0, 10);
+  const resetAt = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+  return { day, resetAt };
+}
+function consumeDailyQuota(userId: string) {
+  const now = Date.now(), limit = dailyCapLimit(), { day, resetAt } = utcDay(now);
+  if (dailyBuckets.size > 2000) for (const [k, v] of dailyBuckets) if (v.day !== day) dailyBuckets.delete(k);
+  const cur = dailyBuckets.get(userId);
+  const used = cur && cur.day === day ? cur.count : 0;
+  if (used >= limit) return { allowed: false as const, dailyLimit: { userId, used, limit, resetAt } };
+  const next = used + 1;
+  dailyBuckets.set(userId, { day, count: next });
+  return { allowed: true as const, dailyLimit: { userId, used: next, limit, resetAt } };
+}
+function parseCsvEnv(name: string, lower = false): string[] {
+  return (process.env[name] || "").split(",").map(v => (lower ? v.trim().toLowerCase() : v.trim())).filter(Boolean);
+}
+async function isAuthorisedAccount(context: { userId: string; claims?: Record<string, unknown>; supabase?: unknown }): Promise<boolean> {
+  if (parseCsvEnv("FOLIO_AI_USER_IDS").includes(context.userId)) return true;
+  const rawEmail = context.claims?.['email'];
+  const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+  if (email && parseCsvEnv("FOLIO_ALLOWED_EMAILS", true).includes(email)) return true;
+  const sb = context.supabase as { from?: (t: string) => { select: (c: string) => { eq: (k: string, v: string) => { maybeSingle: () => Promise<{ data?: unknown; error?: unknown }> } } } } | undefined;
+  if (email && typeof sb?.from === "function") {
+    try {
+      const { data, error } = await sb.from("folio_allowed_users").select("email").eq("email", email).maybeSingle();
+      if (!error && data) return true;
+    } catch { /* fail closed if table is unavailable */ }
+  }
+  return false;
+}
+
 // Project-wide gateway failures are shared by authenticated callers in this
 // server instance. Never open this circuit for account-specific auth/rate
 // failures, malformed requests, or malformed AI content.
@@ -327,8 +367,7 @@ export const tutorRequest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((value: unknown) => input.parse(value))
   .handler(async ({ data, context }) => {
-    const allowed = (process.env['FOLIO_AI_USER_IDS'] || "").split(",").map(value => value.trim());
-    if (!allowed.includes(context.userId)) return { ok:false, code:"AI_UNAUTHORISED", error:"Live AI is restricted for this workspace. Use an offline study pack or contact the project owner for access." };
+    if (!await isAuthorisedAccount(context)) return { ok:false, code:"AI_UNAUTHORISED", error:"Folio is currently in private beta (invite only). Live AI is restricted for this workspace; offline study remains available." };
     const key = process.env['LOVABLE_API_KEY'];
     if (!key) return { ok: false, code:"AI_CREDENTIAL_MISSING", error: "Enable Lovable AI for this project and configure LOVABLE_API_KEY, then retry. Your answers stay saved." };
     if ((data.task === "transcribe") !== Boolean(data.image)) return { ok: false, code:"AI_REQUEST_INVALID", error: "Choose one study image to transcribe." };
@@ -337,6 +376,8 @@ export const tutorRequest = createServerFn({ method: "POST" })
     const blocked=gatewayCooldown();
     if (blocked) return blocked;
     if (!admit(context.userId)) return { ok: false, code:"AI_RATE_LIMIT", error: "Too many tutor requests. Wait a minute and retry." };
+    const quota = consumeDailyQuota(context.userId);
+    if (!quota.allowed) return { ok: false, code: "AI_DAILY_LIMIT", error: "Daily AI request limit reached (" + quota.dailyLimit.used + "/" + quota.dailyLimit.limit + "). Offline study and local MCQ marking remain available; limit resets at midnight UTC.", dailyLimit: quota.dailyLimit };
     const model = process.env['LOVABLE_TUTOR_MODEL'] || "google/gemini-2.5-flash";
     const userContent = data.image
       ? [{ type: "text", text: "Transcribe the attached learning material." }, { type: "image_url", image_url: { url: data.image } }]
@@ -379,7 +420,7 @@ export const tutorRequest = createServerFn({ method: "POST" })
           return {ok:false,code:"AI_RESPONSE_INVALID",error:"The tutor returned invalid "+data.task+" content. Retry the current step."};
         // Project validated fields only, never raw gateway metadata or unknown
         // authority flags. Validation does not mutate learner-facing whitespace.
-        return {ok:true,content:JSON.stringify(parsed.data)};
+        return {ok:true,content:JSON.stringify(parsed.data),dailyLimit:quota.dailyLimit};
       } catch {
         return {ok:false,code:"AI_RESPONSE_INVALID",error:"The tutor response was unreadable. Retry the current step."};
       }

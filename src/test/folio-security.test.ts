@@ -351,3 +351,43 @@ it("validates Phase 8 contextual chat sections/actions and timed exam envelopes 
   expect(await call("mock")).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
  }
 });
+
+describe("Phase 12 private beta access, daily cap and upload guardrails",()=>{
+ it("authorises invited emails via FOLIO_ALLOWED_EMAILS case-insensitively and blocks unlisted emails",async()=>{
+  vi.stubEnv("FOLIO_AI_USER_IDS","");
+  vi.stubEnv("FOLIO_ALLOWED_EMAILS","Alice@Example.com, bob@example.com ");
+  gateway.mockResolvedValue({ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({answer:"Beta answer"})},finish_reason:"stop"}]})});
+  expect(await handler()({data:{task:"chat",context:"{}"},context:{userId:"beta-u1",claims:{email:"alice@example.com"}}})).toMatchObject({ok:true});
+  expect(gateway).toHaveBeenCalledOnce();
+  expect(await handler()({data:{task:"chat",context:"{}"},context:{userId:"stranger",claims:{email:"stranger@example.com"}}})).toMatchObject({ok:false,code:"AI_UNAUTHORISED"});
+  expect(gateway).toHaveBeenCalledOnce();
+ });
+ it("enforces a configurable per-user daily AI request cap independently per user and resets at UTC midnight",async()=>{
+  vi.stubEnv("FOLIO_AI_USER_IDS","daily-a,daily-b");
+  vi.stubEnv("FOLIO_DAILY_AI_CAP","2");
+  const start=Date.UTC(2026,11,10,23,59,0);
+  const clock=vi.spyOn(Date,"now").mockReturnValue(start);
+  gateway.mockResolvedValue({ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({answer:"ok"})},finish_reason:"stop"}]})});
+  try{
+   expect(await handler()({data:{task:"chat",context:"{}"},context:{userId:"daily-a"}})).toMatchObject({ok:true,dailyLimit:{used:1,limit:2}});
+   expect(await handler()({data:{task:"chat",context:"{}"},context:{userId:"daily-a"}})).toMatchObject({ok:true,dailyLimit:{used:2,limit:2}});
+   expect(await handler()({data:{task:"chat",context:"{}"},context:{userId:"daily-a"}})).toMatchObject({ok:false,code:"AI_DAILY_LIMIT",dailyLimit:{used:2,limit:2}});
+   expect(gateway).toHaveBeenCalledTimes(2);
+   // User B has an independent daily quota.
+   expect(await handler()({data:{task:"chat",context:"{}"},context:{userId:"daily-b"}})).toMatchObject({ok:true,dailyLimit:{used:1,limit:2}});
+   expect(gateway).toHaveBeenCalledTimes(3);
+   // Next UTC day resets User A.
+   clock.mockReturnValue(Date.UTC(2026,11,11,0,0,5));
+   expect(await handler()({data:{task:"chat",context:"{}"},context:{userId:"daily-a"}})).toMatchObject({ok:true,dailyLimit:{used:1,limit:2}});
+   expect(gateway).toHaveBeenCalledTimes(4);
+  }finally{clock.mockRestore();}
+ });
+ it("validates server-side upload file size (16 MB max) and supported extensions",async()=>{
+  const {validateUploadMetadata,MAX_UPLOAD_BYTES}=await import("@/lib/folio-beta.functions");
+  expect(validateUploadMetadata("notes.pdf",MAX_UPLOAD_BYTES)).toEqual({ok:true});
+  expect(validateUploadMetadata("slides.pptx",1024)).toEqual({ok:true});
+  expect(validateUploadMetadata("huge.pdf",MAX_UPLOAD_BYTES+1)).toMatchObject({ok:false,code:"UPLOAD_TOO_LARGE"});
+  expect(validateUploadMetadata("malware.exe",512)).toMatchObject({ok:false,code:"UPLOAD_UNSUPPORTED_FORMAT"});
+  expect(validateUploadMetadata("noext",100)).toMatchObject({ok:false,code:"UPLOAD_UNSUPPORTED_FORMAT"});
+ });
+});

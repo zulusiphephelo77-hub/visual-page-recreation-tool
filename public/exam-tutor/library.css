@@ -735,3 +735,13 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
 .edu-more{border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--card)}
 .edu-more summary{cursor:pointer;font-weight:600;color:var(--navy);min-height:32px;display:list-item}
 .edu-more p{margin-top:6px}
+.header-acct{flex:none;min-height:36px;padding:6px 11px;font-size:12px}
+.empty-library .actions{margin-top:12px}
+.flag-btn{font-size:12px;padding:6px 10px;min-height:34px}
+.acct-meta{background:var(--deep);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.acct-meta p{margin:4px 0}
+@media(max-width:750px){
+  .header-inner{gap:6px;padding:10px 12px}
+  .header-inner .save-state{flex:1 1 0;max-width:none;font-size:11px;line-height:15px;min-height:58px}
+  .header-acct{padding:5px 8px;min-height:38px}
+}

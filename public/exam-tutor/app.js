@@ -108,6 +108,7 @@ function save() {
     workspaceWriteConflicts.delete(sessionKey);
     failedWorkspaceWrites.delete(sessionKey);
     storageOK=true;
+    if (typeof queueCloudPush==="function") queueCloudPush("workspace",syncKeyFor(sessionKey),next);
   } catch {
     failedWorkspaceWrites.set(sessionKey,structuredClone(snapshot));
     storageOK=false;
@@ -534,6 +535,7 @@ const tutorFailureMessages=Object.freeze({
   AI_CREDENTIAL_MISSING:"The project owner needs to configure the AI credential. Offline study is still available.",
   AI_CREDENTIAL_REJECTED:"The project AI credential was rejected. Contact the project owner.",
   AI_CREDITS_EXHAUSTED:"Project AI credits are exhausted. Use offline study or retry after credits are restored.",
+  AI_DAILY_LIMIT:"Daily AI request limit reached. Offline study, saved lessons, and local MCQ marking remain available; your limit resets at midnight UTC.",
   AI_RATE_LIMIT:"The tutor is rate limited. Retry in a minute.",
   AI_REQUEST_INVALID:"The tutor request was invalid. Reopen the current step and retry.",
   AI_RESPONSE_INCOMPLETE:"The tutor response was incomplete. Retry with a smaller lesson scope.",
@@ -551,6 +553,9 @@ function bridgeFailure(response) {
   const remaining=Number.isSafeInteger(block?.until)?block.until-Date.now():0;
   if(max && block?.code===code && remaining>0 && remaining<=max)
     message+=" Gateway cooldown: retry in "+Math.ceil(remaining/1000)+" seconds.";
+  const dl=response?.dailyLimit;
+  if(code==="AI_DAILY_LIMIT" && Number.isSafeInteger(dl?.used) && Number.isSafeInteger(dl?.limit))
+    message="Daily AI request limit reached ("+dl.used+"/"+dl.limit+"). Offline study, saved lessons, and local MCQ marking remain available; your limit resets at midnight UTC.";
   return tutorServiceError(code,message);
 }
 async function ask(task, context, image) {
@@ -1430,7 +1435,8 @@ function renderLesson() {
     "", '<div class="prose">' + sections(lesson) + '</div>') + panel("", '<div class="actions">' +
     (state.current>0?action("prevlesson","Previous lesson","alt"):"") + action("toroad","Roadmap","alt") + action(
     "starttest", "Start Lesson Assessment",
-    "primary", "arrow") + modeTag(isOff()||Boolean(state.tests[activeKey()])) + '</div>'), panel("Lesson scope", '<div class="metas"><span class="tag">' + esc(lesson
+    "primary", "arrow") + modeTag(isOff()||Boolean(state.tests[activeKey()])) +
+    localButton("flag-issue","Flag Issue","alt flag-btn",'data-surface="lesson" data-lesson="'+esc(activeKey())+'"') + '</div>'), panel("Lesson scope", '<div class="metas"><span class="tag">' + esc(lesson
     .difficulty) + '</span>' + (lesson.supplementary?'<span class="tag">Supplementary</span>':"") + '</div>' + simpleList(lesson.topics), "simple-side"));
 }
 
@@ -1474,7 +1480,7 @@ function renderResults() {
     esc(state.tests[k].title)+' · '+z.earned+'/'+reviewedMarks(z,state.tests[k])+' reviewed</option>').join("");
   const rows = r.rows.map((row, i) => '<tr><td>' + esc(items[i].label) + '</td><td>' + (row.earned??"Pending") + ' / ' + items[i]
     .marks + '</td><td>' + esc(row.feedback) + '</td></tr>').join("");
-  const detail = r.rows.map((row, i) => resultDetail(items[i], row, r.answers[items[i].key], items[i], "")).join("");
+  const detail = r.rows.map((row, i) => resultDetail(items[i], row, r.answers[items[i].key], items[i], "", r.k)).join("");
   const nextIndex=r.k.startsWith("mock")?-1:nextLessonIndex(state,Number(r.k.slice(7)));
   const next = r.k.startsWith("mock") ? action("toroad", "View roadmap") : action("continue", "Continue to " + (nextIndex >= state.plan.lessons.length ? "mock exam" : "next lesson"), "primary", "arrow");
   return hero("Exam feedback", "Your results", test.title) + combo(panel("",
@@ -1487,7 +1493,7 @@ function renderResults() {
       rows + '</tbody></table></div><div class="review">' + detail + '</div>') + panel("Revision priorities",
       simpleList(r.priorities) + (r.worked ? '<p class="feedback">' + esc(r.worked) + '</p>' : "")) +
     (state.nextFailure ? '<div class="error">Your score is saved. ' + esc(state.nextFailure) + '</div>' : "") +
-    nextPreview(r) + panel("", "<div class='actions'>" + next + "</div>"), panel("Cumulative score",
+    nextPreview(r) + panel("", "<div class='actions'>" + next + localButton("flag-issue","Flag Issue","alt flag-btn",'data-surface="results" data-lesson="'+esc(r.k)+'"') + "</div>"), panel("Cumulative score",
       '<div class="tally">'+(possible?Math.round(sum/possible*100)+'%'+(possible<allocated?' provisional':''):'Awaiting marking')+
       '</div><p class="caption">'+sum+' / '+possible+' marked points; '+possible+' of '+allocated+' possible marks reviewed across '+all.length+' assessments.</p>'+
       progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"),

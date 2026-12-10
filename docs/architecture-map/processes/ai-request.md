@@ -10,10 +10,10 @@ source-revision: 92b732fbdcd6c4cd2630b5055ac5e1ec12f28c1d
 An authenticated tutor operation with bounded, validated request data. Offline study is a separate path.
 
 ## Movement
-1. The [host workspace](../../../src/routes/index.tsx#L26) owns the current tutor frame.
-2. The [server function](../../../src/lib/exam-tutor.functions.ts#L326) applies Supabase authentication and input validation.
-3. The [allowlist and private key checks](../../../src/lib/exam-tutor.functions.ts#L330) run on the server.
-4. Only then can the [gateway request](../../../src/lib/exam-tutor.functions.ts#L350) perform live inference. The browser must not receive server credentials.
+1. The [host workspace](../../../src/routes/index.tsx#L40) owns the current tutor frame and per-user cooldown/daily-cap guard.
+2. The [server function](../../../src/lib/exam-tutor.functions.ts#L365) applies Supabase authentication and input validation.
+3. The [allowlist, daily cap and private key checks](../../../src/lib/exam-tutor.functions.ts#L369) run on the server.
+4. Only then can the [gateway request](../../../src/lib/exam-tutor.functions.ts#L390) perform live inference. The browser must not receive server credentials.
 
 ## Output
 An authorised validated result or an explicit failure. Live inference is not guaranteed merely because a local mock passes.

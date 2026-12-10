@@ -2,8 +2,17 @@
 const Materials = (() => {
   const decode = new TextDecoder();
   const maxEntry = 32 * 1024 * 1024;
+  const maxUploadBytes = 16 * 1024 * 1024;
   const tags = (root, tag) => Array.from(root.getElementsByTagNameNS("*", tag));
+  let dbName = "folio-tutor-materials";
   let connection=null;
+  function setDatabase(nextName) {
+    const target = nextName || "folio-tutor-materials";
+    if (target === dbName) return;
+    if (connection?.database) { try { connection.database.close(); } catch {} }
+    connection = null;
+    dbName = target;
+  }
   function storageError(code,message) {
     const error=Error(message);
     error.code=code;
@@ -20,7 +29,7 @@ const Materials = (() => {
         if(connection===owner)connection=null;
         reject(storageError(code,message));
       };
-      try {req=indexedDB.open("folio-tutor-materials",1);}
+      try {req=indexedDB.open(dbName,1);}
       catch {fail("IDB_OPEN_FAILED","Your browser could not open study storage. Retry the operation.");return;}
       req.onblocked=()=>fail("IDB_BLOCKED","Study storage is blocked by another connection. Close other Folio tabs and retry.");
       req.onupgradeneeded=()=>{
@@ -194,6 +203,9 @@ const Materials = (() => {
     return c.toDataURL("image/jpeg", .82);
   }
   async function read(file, ask, progress) {
+    if (typeof file?.size === "number" && file.size > maxUploadBytes) {
+      throw Error(file.name + " exceeds the 16 MB per-file limit (" + (file.size / 1048576).toFixed(1) + " MB). Split or compress the file and retry.");
+    }
     const ext = file.name.split(".").pop().toLowerCase();
     let units;
     if (["docx", "pptx", "xlsx"].includes(ext)) units = await office(file, ext);
@@ -317,6 +329,27 @@ const Materials = (() => {
       return read;
     }),
     get: id => storage("readonly", s => s.get(id)),
+    getAll: () => storage("readonly", s => s.getAll()),
+    setDatabase,
+    getDatabase: () => dbName,
+    readFromDatabase: name => new Promise(resolve => {
+      try {
+        const req = indexedDB.open(name, 1);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains("sources")) req.result.createObjectStore("sources", { keyPath: "id" });
+        };
+        req.onerror = req.onblocked = () => resolve([]);
+        req.onsuccess = () => {
+          const database = req.result;
+          try {
+            const tx = database.transaction("sources", "readonly");
+            const all = tx.objectStore("sources").getAll();
+            tx.oncomplete = () => { database.close(); resolve(all.result || []); };
+            tx.onerror = tx.onabort = () => { database.close(); resolve([]); };
+          } catch { database.close(); resolve([]); }
+        };
+      } catch { resolve([]); }
+    }),
     remove: (id,guard) => storage("readwrite", (s,abort) => {
       if (!guard) return s.delete(id);
       // Recheck at transaction execution, not just before opening the DB.

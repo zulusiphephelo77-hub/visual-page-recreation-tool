@@ -55,6 +55,7 @@ function persistDraftValue(key, value) {
     draftWriteConflicts.delete(key);
     failedDraftWrites.delete(key);
     failedDraftReads.delete(key);
+    if (typeof queueCloudPush==="function") queueCloudPush("draft",syncKeyFor(key),next);
     return true;
   } catch {
     failedDraftWrites.set(key, structuredClone(value));
@@ -228,6 +229,7 @@ async function persistFrozenAttempt(snapshot,expectedIds) {
   try{
     const guard=expectedIds===undefined?undefined:submissionHistoryGuard(snapshot,expectedIds);
     await Materials.add(snapshot,guard);
+    if (typeof queueCloudPush==="function") queueCloudPush("attempt",syncKeyFor(snapshot.id),JSON.stringify(snapshot),{immediate:true});
     return snapshot;
   }
   catch(error){
@@ -593,7 +595,8 @@ function assessmentTools() {
   return '<div class="tools-row">' + localButton("download-txt", "Download TXT") + localButton("download-draft",
       "Download JSON") +
     '<label class="btn alt upload-label">Restore answers<input class="sr" type="file" id="restore-draft" accept=".json"></label>'+
-    '<label class="btn alt upload-label">Restore frozen submission<input class="sr" type="file" id="restore-frozen-submission" accept=".json"></label></div>';
+    '<label class="btn alt upload-label">Restore frozen submission<input class="sr" type="file" id="restore-frozen-submission" accept=".json"></label>'+
+    localButton("flag-issue", "Flag Issue", "alt flag-btn", 'data-surface="assessment" data-lesson="' + esc(activeKey()) + '"') + '</div>';
 }
 
 function assessmentView() {
@@ -823,6 +826,7 @@ async function finishGrade(a, rows, insights, expected=a.result, presentation=gr
     id: "grade/" + a.id,
     result
   },record=>guardGradeWrite(a,expected,record));
+  if (typeof queueCloudPush==="function") queueCloudPush("grade",syncKeyFor("grade/"+a.id),JSON.stringify({id:"grade/"+a.id,result}),{immediate:true});
   a.result = result;
   // Persist the grade regardless of navigation; only update its owning visit.
   if (sessionKey!==scope || state!==workspace || a.scope!==scope) return;
@@ -979,7 +983,7 @@ async function reviewConflictingSubmission() {
   },{operationGuard:owns});
 }
 
-function resultDetail(q,row,ans,live,memo) {
+function resultDetail(q,row,ans,live,memo,lessonKey="") {
   const fb=(l,t)=>'<p class="feedback"><b>'+l+'</b>\n'+esc(t)+'</p>';
   const corr=row?.correct||(live?.correct!==undefined?[live.correct].flat().join(" | "):"");
   const mod=memo||row?.model||live?.model||"";
@@ -991,7 +995,8 @@ function resultDetail(q,row,ans,live,memo) {
     (corr?fb("Correct answer",corr):"")+
     fb(row&&row.earned!==null&&row.earned<q.marks?"Feedback & reason for deduction":"Feedback",
       row?row.feedback:"Marking pending — retry marking or use external marking options below.")+
-    (mod?fb(choiceTypes.includes(q.type)?"Explanation":"Model solution",mod):"")+'</details>';
+    (mod?fb(choiceTypes.includes(q.type)?"Explanation":"Model solution",mod):"")+
+    '<div class="actions">'+localButton("flag-issue","Flag Issue","alt flag-btn",'data-surface="results" data-lesson="'+esc(lessonKey)+'" data-question="'+esc(q.key)+'"')+'</div></details>';
 }
 function historyView() {
   if (!attemptRows.length) {
@@ -1015,7 +1020,7 @@ function historyView() {
     reviewed>0 ? '<h3>'+r.earned+' / '+reviewed+' marked points · '+Math.round(r.earned/reviewed*100)+'% provisional · '+(r.max-reviewed)+' marks await review</h3>' :
     '<h3>'+(isOff()?'Submitted for external marking':'Marking pending')+' · '+r.max+' marks await review</h3>') :
     '<h3>Submission saved · marking pending · '+total(a.test)+' marks await review</h3>';
-  const details = p.map((q, i) => resultDetail(q, r?.rows[i], a.answers[q.key], liveLeaves?.[i], bundledMemo(a.test, q.key))).join("");
+  const details = p.map((q, i) => resultDetail(q, r?.rows[i], a.answers[q.key], liveLeaves?.[i], bundledMemo(a.test, q.key), a.k)).join("");
   const canRetryPartial=current && r && r.markedMax<r.max && !isOff();
   const next = current && a.k.startsWith("lesson-") ? nextLessonIndex(state, Number(a.k.slice(7))) : null;
   const fms=(state.files||[]).filter(f=>f.role==="Marking memorandum"),pms=state.plan?.memos||[];
@@ -1035,7 +1040,9 @@ function historyView() {
         "export-marking-text", "Export for ChatGPT") +
       '<label class="btn alt upload-label">Import feedback<input class="sr" id="import-feedback" type="file" accept=".json"></label>' +
       (!r && current ? localButton("retry-mark", "Retry marking (Live AI)", "primary") : canRetryPartial ? localButton("retry-mark","Retry pending marks (Live AI)","primary") : "") + (current ? localButton("retake",
-      "Retake assessment") : '<p class="caption">Archived assessment · export or import feedback for the original attempt.</p>') + (next !== null ? localButton("next-lesson", next < state.plan.lessons.length ?
+      "Retake assessment") : '<p class="caption">Archived assessment · export or import feedback for the original attempt.</p>') +
+      localButton("flag-issue", "Flag Issue", "alt flag-btn", 'data-surface="results" data-lesson="' + esc(a.k) + '"') +
+      (next !== null ? localButton("next-lesson", next < state.plan.lessons.length ?
         "Continue to next lesson" : "Open mock exams", "primary", 'data-index="' + next + '"') : "") + '</div>');
 }
 
@@ -1262,6 +1269,10 @@ async function registerPackImport(item,owner) {
   if (owner.packs.some(p=>p.id===id) || owner.folders.some(f=>f.id===id))
     throw Error("Study pack ID already exists. Choose the file again.");
   if (!item.pack) {
+    if (typeof item.file?.size==="number" && item.file.size>16*1024*1024)
+      throw Error(item.file.name+" exceeds the 16 MB per-file limit ("+(item.file.size/1048576).toFixed(1)+" MB).");
+    if (item.file?.name && !item.file.name.toLowerCase().endsWith(".json"))
+      throw Error("Unsupported study pack format. Choose a .json folio-pack-v1 file.");
     item.pack=schemaPack(JSON.parse(await item.file.text()));
     item.meta={id,name:item.pack.subject};
   }
@@ -1293,6 +1304,7 @@ async function registerPackImport(item,owner) {
       if(index!==-1) owner.packs.splice(index,1);
       throw error;
     }
+    if (typeof queueCloudPush==="function") queueCloudPush("pack",key,JSON.stringify({id:key,pack:item.pack}),{immediate:true});
   } catch(error) {
     if (!item.retainOnRollback && canRollbackImport(owner,"pack",id)) {
       try {

@@ -10,7 +10,7 @@ source-revision: 92b732fbdcd6c4cd2630b5055ac5e1ec12f28c1d
 A library selection determines the active subject visit; changing its route cannot transfer answers or attempts to another subject.
 
 ## Source of truth
-[Library startup](../../../public/exam-tutor/library.js#L305), [route selection and scoped key](../../../public/exam-tutor/library.js#L382), [workspace persistence](../../../public/exam-tutor/app.js#L85).
+[Library startup](../../../public/exam-tutor/library.js#L538), [route selection and scoped key](../../../public/exam-tutor/library.js#L618), [workspace persistence](../../../public/exam-tutor/app.js#L85).
 
 ## Connected to
 [Study source](study-source.md) records belong to a subject; [frozen submission](frozen-submission.md) carries its original scope. The [document import process](../processes/document-import.md) checks ownership.

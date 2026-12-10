@@ -1,5 +1,237 @@
 "use strict";
-const catalogKey = "folio.library.v2";
+const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
+let catalogKey = "folio.library.v2";
+let activeUser = null;
+function getHostBridge() {
+  try {
+    if (typeof window === "undefined") return null;
+    return (window.parent && window.parent !== window && window.parent.folioHost) || window.folioHost || null;
+  } catch { return null; }
+}
+const userPrefix = () => activeUser?.id ? "folio.u." + activeUser.id + "." : "";
+const roomStorageKey = (kind, id) => activeUser?.id ? "folio.u." + activeUser.id + ".room." + kind + "." + id : "folio.room." + kind + "." + id;
+const flagsStorageKey = () => activeUser?.id ? "folio.u." + activeUser.id + ".flags.v1" : "folio.flags.v1";
+const dbStorageName = () => activeUser?.id ? "folio-tutor-materials-" + activeUser.id : "folio-tutor-materials";
+function syncKeyFor(localKey) {
+  const pre = userPrefix();
+  if (!pre) return localKey;
+  if (localKey === catalogKey) return "catalog";
+  if (localKey === flagsStorageKey()) return "flags";
+  if (localKey.startsWith("grade/attempt/" + pre)) return "grade/attempt/" + localKey.slice(("grade/attempt/" + pre).length);
+  if (localKey.startsWith("attempt/" + pre)) return "attempt/" + localKey.slice(("attempt/" + pre).length);
+  if (localKey.startsWith(pre)) return localKey.slice(pre.length);
+  return localKey;
+}
+function applyUserNamespace(user) {
+  activeUser = user?.id ? { id: String(user.id), email: String(user.email || ""), isOwner: Boolean(user.isOwner), allowed: Boolean(user.allowed) } : null;
+  catalogKey = activeUser ? "folio.u." + activeUser.id + ".library.v2" : "folio.library.v2";
+  if (typeof Materials !== "undefined" && typeof Materials.setDatabase === "function") Materials.setDatabase(dbStorageName());
+}
+const cloudPushTimers = new Map();
+function queueCloudPush(kind, recordKey, payload, opts = {}) {
+  const host = getHostBridge();
+  if (!activeUser?.id || typeof host?.pushRecord !== "function") return;
+  const uidSnapshot = activeUser.id;
+  const send = () => {
+    cloudPushTimers.delete(recordKey);
+    if (activeUser?.id !== uidSnapshot) return;
+    void host.pushRecord({
+      recordKey, kind, payload,
+      ...(opts.fileName !== undefined ? { fileName: opts.fileName } : {}),
+      ...(opts.fileSize !== undefined ? { fileSize: opts.fileSize } : {})
+    }).catch(() => {});
+  };
+  if (opts.immediate) { clearTimeout(cloudPushTimers.get(recordKey)); send(); return; }
+  clearTimeout(cloudPushTimers.get(recordKey));
+  cloudPushTimers.set(recordKey, setTimeout(send, 250));
+}
+let ownerMigrationDone = new Set();
+function migrateOwnerLegacyData() {
+  if (!activeUser?.id || !activeUser.isOwner || ownerMigrationDone.has(activeUser.id)) return false;
+  if (typeof localStorage === "undefined") return false;
+  const targetCatalog = catalogKey;
+  const existing = localStorage.getItem(targetCatalog);
+  const legacyCat = localStorage.getItem("folio.library.v2");
+  if (legacyCat === null) return false;
+  // Only migrate if owner's namespaced catalog is missing or still completely empty.
+  if (existing !== null) {
+    try {
+      const parsed = JSON.parse(existing);
+      if (parsed.files?.length || parsed.folders?.length || parsed.packs?.length) {
+        ownerMigrationDone.add(activeUser.id);
+        return false;
+      }
+    } catch { return false; }
+  }
+  const pre = userPrefix();
+  const keysToCopy = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith("folio.room.")) keysToCopy.push(k);
+  }
+  try {
+    localStorage.setItem(targetCatalog, legacyCat);
+    for (const k of keysToCopy) {
+      const dest = pre + k.slice(6); // "folio.room.X" -> "folio.u.<id>.room.X"
+      if (localStorage.getItem(dest) === null) localStorage.setItem(dest, localStorage.getItem(k));
+    }
+    ownerMigrationDone.add(activeUser.id);
+  } catch { return false; }
+  if (typeof Materials !== "undefined" && typeof Materials.readFromDatabase === "function") {
+    const uidSnap = activeUser.id;
+    void Materials.readFromDatabase("folio-tutor-materials").then(async rows => {
+      if (activeUser?.id !== uidSnap || !rows.length) return;
+      for (const rec of rows) {
+        try {
+          let next = rec;
+          if (typeof rec?.id === "string" && rec.id.startsWith("attempt/folio.room.")) {
+            const suffix = rec.id.slice("attempt/folio.".length);
+            const nextScope = pre + (rec.scope || "").slice(6);
+            next = { ...rec, id: "attempt/" + pre + suffix, scope: nextScope };
+          } else if (typeof rec?.id === "string" && rec.id.startsWith("grade/attempt/folio.room.")) {
+            const suffix = rec.id.slice("grade/attempt/folio.".length);
+            next = { ...rec, id: "grade/attempt/" + pre + suffix };
+          }
+          const already = await Materials.get(next.id);
+          if (!already) await Materials.put(next);
+        } catch {}
+      }
+      if (activeUser?.id === uidSnap && sessionKey) hydrateDrafts({ preserveHistory: true });
+    }).catch(() => {});
+  }
+  return true;
+}
+async function syncFromCloud() {
+  const host = getHostBridge();
+  if (!activeUser?.id || typeof host?.pullSync !== "function") return false;
+  const uidSnap = activeUser.id, pre = userPrefix();
+  let res;
+  try { res = await host.pullSync(); } catch { return false; }
+  if (!res?.ok || !Array.isArray(res.records) || !res.records.length || activeUser?.id !== uidSnap) return false;
+  let changed = false;
+  for (const row of res.records) {
+    if (!row || typeof row.record_key !== "string") continue;
+    try {
+      const raw = typeof row.payload === "string" ? row.payload : JSON.stringify(row.payload);
+      if (row.kind === "catalog" && !catalogWriteConflict && !catalogRestoreError) {
+        const cur = localStorage.getItem(catalogKey);
+        const remote = validateCatalogRecord(JSON.parse(raw));
+        const curObj = cur ? validateCatalogRecord(JSON.parse(cur)) : freshCatalog();
+        const curEmpty = !curObj.files.length && !curObj.folders.length && !curObj.packs.length;
+        const remoteHas = remote.files.length || remote.folders.length || remote.packs.length;
+        if ((curEmpty && remoteHas) || (cur !== raw && remoteHas && remote.folders.length >= curObj.folders.length && remote.files.length >= curObj.files.length)) {
+          localStorage.setItem(catalogKey, raw);
+          observedCatalogBytes = raw;
+          changed = true;
+        }
+      } else if (row.kind === "workspace") {
+        const lk = pre + row.record_key;
+        if (!failedWorkspaceWrites.has(lk) && !workspaceWriteConflicts.has(lk) && localStorage.getItem(lk) !== raw) {
+          validateWorkspaceRecord(JSON.parse(raw));
+          localStorage.setItem(lk, raw);
+          observedWorkspaceBytes.set(lk, raw);
+          changed = true;
+        }
+      } else if (row.kind === "draft") {
+        const lk = pre + row.record_key;
+        if (!failedDraftWrites.has(lk) && !draftWriteConflicts.has(lk) && localStorage.getItem(lk) === null) {
+          localStorage.setItem(lk, raw);
+          observedDraftBytes.set(lk, raw);
+          changed = true;
+        }
+      } else if (row.kind === "flags") {
+        const lk = flagsStorageKey();
+        if (localStorage.getItem(lk) === null) { localStorage.setItem(lk, raw); changed = true; }
+      } else if (row.kind === "document" || row.kind === "pack") {
+        const rec = JSON.parse(raw);
+        if (rec?.id) {
+          const cur = await Materials.get(rec.id);
+          if (!cur || (!cur.units?.length && rec.units?.length)) {
+            await Materials.put(cur ? { ...cur, ...rec } : rec);
+            changed = true;
+          }
+        }
+      } else if (row.kind === "attempt") {
+        const rec = JSON.parse(raw);
+        if (rec?.id && rec.scope) {
+          const normScope = rec.scope.startsWith(pre) ? rec.scope : pre + rec.scope.replace(/^folio\.(?:u\.[^.]+\.)?/, "");
+          const normId = rec.id.startsWith("attempt/" + pre) ? rec.id : "attempt/" + normScope + "/" + rec.id.split("/").at(-1);
+          const next = { ...rec, id: normId, scope: normScope };
+          if (!(await Materials.get(next.id))) { await Materials.put(next); changed = true; }
+        }
+      } else if (row.kind === "grade") {
+        const rec = JSON.parse(raw);
+        if (rec?.id && rec.result) {
+          const parts = rec.id.replace(/^grade\/attempt\//, "").split("/");
+          const normScope = parts[0].startsWith(pre) ? parts[0] : pre + parts[0].replace(/^folio\.(?:u\.[^.]+\.)?/, "");
+          const normId = "grade/attempt/" + normScope + "/" + parts.at(-1);
+          const next = { ...rec, id: normId };
+          const cur = await Materials.get(next.id);
+          if (!cur || (next.result.markedMax ?? 0) > (cur.result?.markedMax ?? 0)) {
+            await Materials.put(next);
+            changed = true;
+          }
+        }
+      }
+    } catch {}
+  }
+  if (changed && activeUser?.id === uidSnap) {
+    restoreCatalog();
+    syncLocation();
+  }
+  return changed;
+}
+function setFolioUser(user) {
+  for (const t of cloudPushTimers.values()) clearTimeout(t);
+  cloudPushTimers.clear();
+  stopExamTimer();
+  clearPreview();
+  failedWorkspaceWrites.clear();
+  observedWorkspaceBytes.clear();
+  workspaceWriteConflicts.clear();
+  failedDraftWrites.clear();
+  failedDraftReads.clear();
+  observedDraftBytes.clear();
+  draftWriteConflicts.clear();
+  failedSubmissionWrites.clear();
+  sourceStatuses.clear();
+  catalogWriteConflict = null;
+  catalogRestoreError = null;
+  workspaceRestoreError = null;
+  observedCatalogBytes = undefined;
+  pendingUpload = null;
+  pendingPackImport = null;
+  room = null;
+  sessionKey = "";
+  pack = null;
+  packLoad = null;
+  state = fresh();
+  attemptRows = [];
+  openAttempt = null;
+  historyLoad = null;
+  historyOwner = null;
+  historyStatus = "idle";
+  problem = "";
+  retry = null;
+  applyUserNamespace(user);
+  if (activeUser?.isOwner) migrateOwnerLegacyData();
+  restoreCatalog();
+  if (typeof location !== "undefined" && location.hash) history.replaceState(null, "", "#");
+  syncLocation();
+  if (activeUser?.id) void syncFromCloud();
+}
+if (typeof window !== "undefined") {
+  window.setFolioUser = setFolioUser;
+  window.onFolioHostReady = nextUser => {
+    if (!nextUser?.id || nextUser.id !== activeUser?.id) return;
+    activeUser = { ...activeUser, isOwner: Boolean(nextUser.isOwner), allowed: Boolean(nextUser.allowed) };
+    if (activeUser.isOwner && migrateOwnerLegacyData()) {
+      restoreCatalog();
+      syncLocation();
+    }
+    void syncFromCloud();
+  };
+}
 const ROLE = Object.freeze({
   STUDY_GUIDE: "Study guide",
   TEXTBOOK: "Textbook",
@@ -114,6 +346,7 @@ function catalogSave() {
   }
   localStorage.setItem(catalogKey,next);
   if (observedCatalogBytes!==undefined) observedCatalogBytes=next;
+  queueCloudPush("catalog","catalog",next,{immediate:true});
 }
 function recoverCatalogConflict() {
   if (!catalogWriteConflict) return false;
@@ -215,7 +448,7 @@ function migrateLibrary(read=key=>localStorage.getItem(key)) {
   const current = read(catalogKey);
   if (current!==null) return validateCatalogRecord(JSON.parse(current));
   const lib = freshCatalog(),
-    raw = read("folio.exam-workspace.v1");
+    raw = activeUser?.id ? null : read("folio.exam-workspace.v1");
   if (raw!==null) {
     const old = validateWorkspaceRecord(JSON.parse(raw));
     if (old.plan || old.files?.length || old.chats?.length || Object.keys(old.answers || {}).length) {
@@ -303,11 +536,14 @@ function restoreCatalog() {
 }
 
 function startLibrary() {
+  applyUserNamespace(getHostBridge()?.getUser?.() || null);
+  if (activeUser?.isOwner) migrateOwnerLegacyData();
   restoreCatalog();
   window.addEventListener("hashchange", syncLocation);
   window.addEventListener("online", updateSaved);
   window.addEventListener("offline", updateSaved);
   syncLocation();
+  if (activeUser?.id) void syncFromCloud();
 }
 
 function navigate(kind, id = "", next = "chat") {
@@ -399,7 +635,7 @@ function syncLocation(options={}) {
     id,
     name: "Linear regression"
   } : null);
-  const nextKey = selection ? "folio.room." + kind + "." + id : "";
+  const nextKey = selection ? roomStorageKey(kind, id) : "";
   const recovering=options.retryRestore===true && workspaceRecoveryActive() && nextKey===sessionKey;
   const reloading=options.reloadConflict===true;
   // A recovery click may not act on a different workspace or a removed route.
@@ -653,6 +889,7 @@ async function saveSourceCache(record,baseline,request) {
       throw Error("This source changed while it was being read. Retry using the latest saved document.");
   });
   request.check();
+  queueCloudPush("document","doc/"+record.id,JSON.stringify({id:record.id,units:record.units||[],...(record.digest?{digest:record.digest}:{}),...(record.status?{status:record.status}:{})}));
 }
 async function readableSource(f,request=sourceRequest(),{skipFailed=false}={}) {
   request.check();
@@ -808,6 +1045,8 @@ async function registerUpload(item,owner,{retainExtractionFailure=false}={}) {
   const ext="."+file.name.split(".").at(-1).toLowerCase();
   if (!accepts.split(",").includes(ext)) throw Error("Unsupported file: "+file.name+
     ". Choose a PDF, modern Office file, text, code or image.");
+  if (typeof file.size==="number" && file.size>MAX_UPLOAD_BYTES)
+    throw Error(file.name+" exceeds the 16 MB per-file limit ("+(file.size/1048576).toFixed(1)+" MB). Split or compress the file and retry.");
   if (item.units===null) {
     try {
       item.units=[".pdf",".jpg",".jpeg",".gif",".webp",".png",".bmp"].includes(ext)
@@ -852,6 +1091,8 @@ async function registerUpload(item,owner,{retainExtractionFailure=false}={}) {
       if(index!==-1) owner.files.splice(index,1);
       throw error;
     }
+    const status = item.extractionFailed ? "Failed" : item.units.length ? "Ready" : "Uploaded";
+    queueCloudPush("document","doc/"+id,JSON.stringify({id,units:item.units,status}),{immediate:true,fileName:file.name,fileSize:file.size});
   } catch(error) {
     // Only remove our own newly inserted, unregistered record. If cleanup
     // fails, keep the ID and stored flag so a retry registers that same blob.
@@ -970,7 +1211,10 @@ function renderSubjectFolders() {
     '<strong>'+esc(f.name)+'</strong><span>'+catalog.files.filter(d=>d.folder===f.id).length+' documents</span></button>'
   ).join("")+packs.map(p=>'<button class="folder-card subject-card" data-library="pack" data-id="'+esc(p.id)+'">'+icon("folder")+'<strong>'+esc(packSubject(p))+'</strong><span>Imported subject workspace</span></button>').join("");
   return cards?'<div class="doc-grid" aria-label="Subject folders">'+cards+'</div>':
-    '<p class="empty">Create your first subject folder or import a study pack to begin learning.</p>';
+    '<div class="empty empty-library"><p>Create your first subject folder or import a study pack to begin learning.</p><div class="actions">'+
+    localButton("newfolder","Create Subject Folder","primary")+
+    (!catalog.folders.some(f=>f.id===sdsFolderId)?localButton("load-sds-demo","Load SDS600 demo course","alt"):"")+
+    '</div></div>';
 }
 function renderLegacyArchive() {
   const folder=catalog.folders.find(f=>f.id===sdsFolderId);
@@ -989,11 +1233,12 @@ function activateLegacyArchive() {
   }
 }
 function renderLibrary() {
+  const hasSubjects = catalog.folders.some(f=>f.id!==sdsFolderId) || catalog.packs.length>0;
   return '<div class="library-page"><div class="library-intro"><h1>My Learning Library</h1><p>Choose a subject to open its lessons, documents, assessments and results in one workspace.</p></div>'+
     '<section class="upload-zone" id="drop"><span class="upload-symbol">'+icon("upload")+'</span><h2>Add learning materials</h2><p>Choose the subject folder for your documents.</p><div class="upload-target"><label for="destination">Add to</label><select class="sel" id="destination">'+
-    folderOptions(filterFolder, "Choose a subject folder or keep separate")+'</select></div><label class="btn primary upload-label">'+icon("upload")+'Choose files<input id="library-upload" class="sr" type="file" multiple accept="'+accepts+'"></label><span class="file-help">PDF, Word, PowerPoint, Excel, images, text and code</span>'+
+    folderOptions(filterFolder, "Choose a subject folder or keep separate")+'</select></div><label class="btn primary upload-label">'+icon("upload")+'Choose files<input id="library-upload" class="sr" type="file" multiple accept="'+accepts+'"></label><span class="file-help">PDF, Word, PowerPoint, Excel, images, text and code · max 16 MB per file</span>'+
     localButton("paste","Paste text","linkbtn")+'</section>'+
-    '<section class="shelf"><div class="shelf-title"><h2>Your subject folders</h2>'+localButton("newfolder","New subject folder","primary")+'</div>'+renderSubjectFolders()+'</section>'+renderLegacyArchive()+
+    '<section class="shelf"><div class="shelf-title"><h2>Your subject folders</h2>'+(hasSubjects?localButton("newfolder","New subject folder","primary"):"")+'</div>'+renderSubjectFolders()+'</section>'+renderLegacyArchive()+
     '<section class="shelf"><details><summary>Manage documents and imported study packs</summary><div class="shelf-title"><h2>All documents</h2><input id="search-library" aria-label="Search documents" type="search" placeholder="Search documents" value="'+esc(search)+'"></div>'+
     '<div id="collection">'+renderCollection()+'</div><div class="actions"><label class="btn alt upload-label">Import study pack<input class="sr" id="import-pack" type="file" accept=".json"></label></div></details></section></div>';
 }
@@ -1374,10 +1619,129 @@ function exportPendingRecovery(a,id) {
     default: return false;
   }
 }
+function readSavedFlags() {
+  try {
+    const raw = localStorage.getItem(flagsStorageKey());
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+function flagQuestionOptions(lessonId, selectedQuestion) {
+  const test = state.tests?.[lessonId] || currentTest();
+  if (!test || typeof leaves !== "function") return "";
+  const items = leaves(test);
+  if (!items.length) return "";
+  return '<label class="formlabel" for="flag-question">Question (optional)<select id="flag-question" class="sel"><option value="">General / whole ' +
+    esc(lessonId || "item") + '</option>' + items.map(p => '<option value="' + esc(p.key) + '"' + (p.key === selectedQuestion ? ' selected' : '') +
+    '>Q' + esc(p.label) + ' · ' + esc(p.prompt.slice(0, 60)) + '</option>').join("") + '</select></label>';
+}
+function openFlagModal(el) {
+  const surface = el.dataset.surface || tab || "workspace";
+  const subjectId = workspaceFolderId() || room?.id || "";
+  const lessonId = el.dataset.lesson || activeKey() || "";
+  const questionId = el.dataset.question || "";
+  const qField = flagQuestionOptions(lessonId, questionId) ||
+    '<label class="formlabel" for="flag-question">Question ID (optional)<input id="flag-question" maxlength="120" value="' + esc(questionId) + '" placeholder="e.g. q1.p1"></label>';
+  modal("Flag Issue",
+    '<form id="flag-form" class="compact-form" data-surface="' + esc(surface) + '" data-subject="' + esc(subjectId) + '" data-lesson="' + esc(lessonId) + '">' +
+    '<p class="caption">Report bad OCR, an inaccurate explanation, or unfair marking. Subject: <b>' + esc(scopeTitle()) + '</b>' + (lessonId ? ' · ' + esc(lessonId) : '') + '</p>' +
+    qField +
+    '<label class="formlabel" for="flag-note">What went wrong?</label>' +
+    '<textarea id="flag-note" class="answer" rows="5" maxlength="4000" required placeholder="Describe the issue clearly…"></textarea>' +
+    '<div class="actions"><button class="btn primary">Save report</button>' +
+    localButton("copy-flag-report", "Copy bug report", "alt") + '</div></form>');
+}
+function buildFlagPayload() {
+  const form = $("#flag-form");
+  return {
+    user_id: activeUser?.id || "local",
+    subject_id: form?.dataset.subject || workspaceFolderId() || room?.id || "",
+    lesson_id: form?.dataset.lesson || "",
+    question_id: ($("#flag-question")?.value || "").trim(),
+    note: ($("#flag-note")?.value || "").trim(),
+    timestamp: new Date().toISOString()
+  };
+}
+async function copyTextWithFallback(text, okMsg) {
+  let copied = false;
+  try { await navigator.clipboard.writeText(text); copied = true; } catch {
+    const tmp = document.createElement("textarea");
+    tmp.value = text;
+    tmp.style.cssText = "position:fixed;left:-10000px";
+    document.body.append(tmp);
+    tmp.select();
+    try { copied = document.execCommand("copy"); } catch {}
+    tmp.remove();
+  }
+  if (copied) { toast(okMsg); return true; }
+  $("#transcript").insertAdjacentHTML("beforeend", '<textarea class="answer" rows="6" readonly aria-label="Structured bug report">' + esc(text) + '</textarea>');
+  return false;
+}
+function renderAccountModal() {
+  const host = getHostBridge();
+  const user = activeUser || host?.getUser?.() || null;
+  const ai = host?.getAiStatus?.() || null;
+  const emailLine = user?.email ? esc(user.email) : user?.id ? esc(user.id) : "Signed out (offline study mode)";
+  const aiLine = ai?.blocked ? '<p class="caption">' + esc(ai.message) + '</p>' :
+    ai?.dailyLimit ? '<p class="caption">Daily AI requests: ' + ai.dailyUsed + ' / ' + ai.dailyLimit + '</p>' : "";
+  return '<div class="acct-meta"><p><b>Signed in as</b></p><p id="account-email">' + emailLine + '</p>' + aiLine + '</div>' +
+    '<div class="compact-form">' +
+    (user ? localButton("change-password", "Change password", "alt") : (host ? localButton("sign-in", "Sign in", "primary") : "")) +
+    localButton("export-all-data", "Export all data (JSON)", "alt") +
+    (user && host ? localButton("sign-out", "Sign Out", "primary") : "") +
+    '</div>';
+}
+async function exportAllUserData() {
+  const pre = userPrefix(), roomPre = pre ? pre + "room." : "folio.room.";
+  const workspaces = {}, drafts = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k || !k.startsWith(roomPre)) continue;
+    const raw = localStorage.getItem(k);
+    let parsed = raw;
+    try { parsed = JSON.parse(raw); } catch {}
+    if (k.includes("/draft/")) drafts[k] = parsed;
+    else workspaces[k] = parsed;
+  }
+  let records = [];
+  if (typeof Materials !== "undefined" && typeof Materials.getAll === "function") {
+    try {
+      const all = await Materials.getAll();
+      records = (all || []).map(r => {
+        if (!r || typeof r !== "object") return r;
+        const { blob: _b, ...rest } = r;
+        return rest;
+      });
+    } catch {}
+  }
+  const bundle = {
+    schema: "folio-export-v1",
+    exportedAt: new Date().toISOString(),
+    user: activeUser ? { id: activeUser.id, email: activeUser.email } : { id: "local", email: "" },
+    catalog: catalog || null,
+    workspaces,
+    drafts,
+    flags: readSavedFlags(),
+    records
+  };
+  download("folio-data-export.json", JSON.stringify(bundle, null, 2), "application/json");
+  toast("Full Folio JSON backup downloaded.");
+}
 async function libraryAction(el) {
   const a = el.dataset.library,
     id = el.dataset.id;
   if (busy) return;
+  if (a === "account") { modal("Account", renderAccountModal()); return; }
+  if (a === "export-all-data") { await exportAllUserData(); return; }
+  if (a === "change-password") { getHostBridge()?.openChangePassword?.(); return; }
+  if (a === "sign-in") { getHostBridge()?.openSignIn?.(); return; }
+  if (a === "sign-out") {
+    $("#drawer")?.close();
+    const host = getHostBridge();
+    if (host?.signOut) await host.signOut();
+    else setFolioUser(null);
+    return;
+  }
   if (exportPendingRecovery(a,id)) return;
   if (catalogRestoreError) {
     if (a==="retry-catalog") {
@@ -1481,9 +1845,18 @@ async function libraryAction(el) {
       navigate("doc", id);
       break;
     case "open-legacy-archive":
+    case "load-sds-demo":
       activateLegacyArchive();
       navigate("pack","sds600-training","teach");
       break;
+    case "flag-issue":
+      openFlagModal(el);
+      break;
+    case "copy-flag-report": {
+      const report = buildFlagPayload();
+      await copyTextWithFallback(JSON.stringify(report, null, 2), "Structured bug report copied.");
+      break;
+    }
     case "folder":
       if (id===sdsFolderId) navigate("pack","sds600-training","teach");
       else navigate("folder", id);
@@ -1612,8 +1985,29 @@ document.addEventListener("change", e => {
 });
 document.addEventListener("submit", e => {
   const f = e.target;
-  if (!["chat-form", "folder-form", "paste-form"].includes(f.id)) return;
+  if (!["chat-form", "folder-form", "paste-form", "flag-form"].includes(f.id)) return;
   e.preventDefault();
+  if (f.id === "flag-form") {
+    const payload = buildFlagPayload();
+    if (!payload.note) { toast("Enter a short description of the issue first."); return; }
+    const saved = readSavedFlags();
+    saved.push(payload);
+    try {
+      const next = JSON.stringify(saved);
+      localStorage.setItem(flagsStorageKey(), next);
+      queueCloudPush("flags", "flags", next, { immediate: true });
+    } catch {
+      toast("Could not save locally. Use Copy bug report instead.");
+      return;
+    }
+    const host = getHostBridge();
+    if (activeUser?.id && typeof host?.saveIssueReport === "function") {
+      void host.saveIssueReport({ ...payload, surface: f.dataset.surface || "" }).catch(() => {});
+    }
+    $("#drawer")?.close();
+    toast("Issue report saved.");
+    return;
+  }
   if (f.id === "chat-form") {
     sendChat().catch(report);
     return;

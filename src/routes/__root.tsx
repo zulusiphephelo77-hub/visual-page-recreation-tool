@@ -12,6 +12,7 @@ import { useEffect, type ReactNode } from "react";
 
 import { Toaster } from "@/components/ui/sonner";
 import { subscribeFolioAuth } from "@/lib/folio-auth-lifecycle";
+import { setFolioAuthSession } from "@/lib/folio-auth-state";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
@@ -82,9 +83,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "Folio · Personal AI study assistant" },
       { name: "description", content: "Learn from your documents, practise assessments and prepare for examinations." },
+      { property: "og:title", content: "Folio · Personal AI study assistant" },
+      { property: "og:description", content: "Learn from your documents, practise assessments and prepare for examinations." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
-      { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
       {
@@ -119,7 +121,8 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
-    return subscribeFolioAuth((event) => {
+    return subscribeFolioAuth((event, session) => {
+      setFolioAuthSession(event === "SIGNED_OUT" ? null : session);
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
       // No auth failure should unmount the local learning surface.
       void router.invalidate().catch(() => {});

@@ -5,9 +5,13 @@ import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 
 const mocks = vi.hoisted(() => ({
   tutor: vi.fn(),
+  checkBetaEmail: vi.fn(),
+  getBetaSessionStatus: vi.fn(),
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
   getSession: vi.fn(),
+  signInWithPassword: vi.fn(),
+  signOut: vi.fn(),
   updateUser: vi.fn(),
   navigate: vi.fn(),
   toastError: vi.fn(),
@@ -19,18 +23,26 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({to,children}:{to:string;children:React.ReactNode}) => <a href={to}>{children}</a>,
 }));
 vi.mock("@/lib/exam-tutor.functions", () => ({ tutorRequest: mocks.tutor }));
+vi.mock("@/lib/folio-beta.functions", () => ({
+  checkBetaEmail: mocks.checkBetaEmail,
+  getBetaSessionStatus: mocks.getBetaSessionStatus,
+}));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { auth: {
     onAuthStateChange: mocks.subscribe,
     getSession: mocks.getSession,
+    signInWithPassword: mocks.signInWithPassword,
+    signOut: mocks.signOut,
     updateUser: mocks.updateUser,
   }},
 }));
 vi.mock("sonner", () => ({toast:{error:mocks.toastError,success:mocks.toastSuccess}}));
 
 import { TutorWorkspace } from "@/routes/index";
+import { SignIn } from "@/routes/auth";
 import { ResetPasswordPage } from "@/routes/reset-password";
 import { subscribeFolioAuth } from "@/lib/folio-auth-lifecycle";
+import { setFolioAuthSession } from "@/lib/folio-auth-state";
 
 const session = (id:string) => ({user:{id}} as Session);
 let callback:(event:AuthChangeEvent,session:Session|null)=>void;
@@ -41,10 +53,15 @@ beforeEach(()=>{
     return {data:{subscription:{unsubscribe:mocks.unsubscribe}}};
   });
   mocks.getSession.mockResolvedValue({data:{session:session("learner")},error:null});
+  mocks.signInWithPassword.mockResolvedValue({error:null});
+  mocks.signOut.mockResolvedValue({error:null});
+  mocks.checkBetaEmail.mockResolvedValue({allowed:true});
+  mocks.getBetaSessionStatus.mockResolvedValue({ok:true,allowed:true,isOwner:false,dailyCap:100});
   mocks.updateUser.mockResolvedValue({error:null});
   mocks.navigate.mockResolvedValue(undefined);
+  setFolioAuthSession(null);
 });
-afterEach(()=>{cleanup();delete window.requestFolioTutor;});
+afterEach(()=>{cleanup();setFolioAuthSession(null);delete window.requestFolioTutor;delete window.folioHost;});
 function emit(event:AuthChangeEvent,value:Session|null){
   act(()=>callback(event,value));
 }
@@ -224,5 +241,42 @@ describe("hosted browser cooldown coordination",()=>{
       expect(mocks.tutor).toHaveBeenCalledTimes(4);
       rogue.close();second.unmount();
     }finally{cleanup();TabChannel.peers.clear();vi.unstubAllGlobals();}
+  });
+});
+
+describe("Phase 12 private beta auth gating and daily AI cap banner",()=>{
+  it("displays private beta notice on /auth and blocks unlisted emails before Supabase sign-in",async()=>{
+    mocks.checkBetaEmail.mockResolvedValueOnce({allowed:false,message:"Folio is currently in private beta (invite only)."});
+    render(<SignIn/>);
+    expect(screen.getByText(/private beta \(invite only\)/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Email"),{target:{value:"unlisted@example.com"}});
+    fireEvent.change(screen.getByLabelText("Password"),{target:{value:"secret123"}});
+    fireEvent.click(screen.getByRole("button",{name:"Sign in"}));
+    await waitFor(()=>expect(screen.getByRole("status")).toHaveTextContent(/private beta \(invite only\)/i));
+    expect(mocks.signInWithPassword).not.toHaveBeenCalled();
+
+    mocks.checkBetaEmail.mockResolvedValueOnce({allowed:true});
+    fireEvent.change(screen.getByLabelText("Email"),{target:{value:"invited@example.com"}});
+    fireEvent.click(screen.getByRole("button",{name:"Sign in"}));
+    await waitFor(()=>expect(mocks.signInWithPassword).toHaveBeenCalledWith({email:"invited@example.com",password:"secret123"}));
+  });
+  it("shows a daily AI cap status banner for User A and clears it when switching to User B",async()=>{
+    act(()=>setFolioAuthSession({user:{id:"user-a",email:"a@example.com"}} as Session));
+    const mounted=render(<TutorWorkspace/>);
+    const resetAt=Date.now()+3600000;
+    mocks.tutor.mockResolvedValueOnce({ok:false,code:"AI_DAILY_LIMIT",error:"Cap reached",dailyLimit:{userId:"user-a",used:5,limit:5,resetAt}});
+    const args={data:{task:"chat" as const,context:"{}"}};
+    await expect(window.requestFolioTutor!(args)).resolves.toMatchObject({ok:false,code:"AI_DAILY_LIMIT"});
+    await waitFor(()=>expect(screen.getByRole("status")).toHaveTextContent(/Daily AI request cap reached \(5\/5\)/));
+    // Subsequent call for User A is blocked locally without hitting server RPC.
+    await expect(window.requestFolioTutor!(args)).resolves.toMatchObject({ok:false,code:"AI_DAILY_LIMIT"});
+    expect(mocks.tutor).toHaveBeenCalledTimes(1);
+    // Switching to User B clears User A's daily cap banner and permits User B.
+    act(()=>setFolioAuthSession({user:{id:"user-b",email:"b@example.com"}} as Session));
+    await waitFor(()=>expect(screen.queryByText(/Daily AI request cap reached/)).not.toBeInTheDocument());
+    mocks.tutor.mockResolvedValueOnce({ok:true,content:JSON.stringify({answer:"Hi B"})});
+    await expect(window.requestFolioTutor!(args)).resolves.toMatchObject({ok:true});
+    expect(mocks.tutor).toHaveBeenCalledTimes(2);
+    mounted.unmount();
   });
 });

@@ -105,6 +105,7 @@ export function ResetPasswordPage() {
     <div className="min-h-screen bg-background">
       <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4 py-10">
         <div className="rounded-2xl border bg-card p-6 shadow-sm sm:p-8">
+          <Link to="/" className="mb-3 inline-block font-bold text-[#1F3864]">Folio</Link>
           <div className="flex items-center gap-2 text-sm font-semibold text-primary">
             <KeyRound size={16} />
             Choose a new password

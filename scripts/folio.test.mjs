@@ -3200,3 +3200,67 @@ test("Phase 10 deduplicates unchanged revision guides, skips offline/cached pref
   assert.equal(el.value,"",id+" must clear value for retry");
  }
 });
+
+test("Phase 12 per-user namespacing isolates User A/B, preserves owner SDS600, enforces 16MB cap and supports Flag Issue & Account",async()=>{
+ const store=new Map();
+ const ls={
+  get length(){return store.size;},
+  key(i){return [...store.keys()][i]??null;},
+  getItem(k){return store.has(k)?store.get(k):null;},
+  setItem(k,v){store.set(k,String(v));},
+  removeItem(k){store.delete(k);}
+ };
+ store.set("folio.library.v2",JSON.stringify({files:[],folders:[{id:"sds600-study-materials",name:"SDS600 · Statistics for Data Science"}],packs:[],legacy:false}));
+ store.set("folio.room.pack.sds600-training",JSON.stringify({view:"roadmap",ready:true,notes:"Owner SDS600 note",current:0,lessons:{},tests:{},results:{},pendingByTest:{},retakeFromByTest:{},chats:[]}));
+ store.set("folio.exam-workspace.v1",JSON.stringify({plan:{subject:"Legacy V1",lessons:[]},files:[],chats:[]}));
+ const idbDbs=new Map();
+ let curDb="folio-tutor-materials";
+ const idbStore=name=>{if(!idbDbs.has(name))idbDbs.set(name,new Map());return idbDbs.get(name);};
+ const mainEl={innerHTML:"",querySelectorAll(){return [];},setAttribute(){}};
+ const run=load({localStorage:ls,URLSearchParams,navigator:{onLine:true},location:{hash:""},history:{replaceState(){}},document:{body:{dataset:{}},addEventListener(){},querySelector(s){return s==="#main"?mainEl:null;},querySelectorAll(){return [];}},Materials:{
+  setDatabase(n){curDb=n||"folio-tutor-materials";},
+  getDatabase(){return curDb;},
+  async get(id){return idbStore(curDb).get(id);},
+  async put(doc){idbStore(curDb).set(doc.id,doc);},
+  async add(doc){if(idbStore(curDb).has(doc.id))throw Error("exists");idbStore(curDb).set(doc.id,doc);},
+  async remove(id){idbStore(curDb).delete(id);},
+  async getAll(){return [...idbStore(curDb).values()];},
+  async attemptKeys(scope){return [...idbStore(curDb).keys()].filter(k=>k.startsWith("attempt/"+scope+"/"));},
+  async readFromDatabase(n){return [...idbStore(n).values()];},
+  async read(){return [{ref:"Section 1",text:"Sample"}];}
+ }},true);
+ // 1. Non-owner beta User B starts completely clean: no SDS600, no legacy v1, isolated DB.
+ run(`setFolioUser({id:"user-b",email:"b@example.com",isOwner:false,allowed:true});`);
+ assert.equal(run("catalogKey"),"folio.u.user-b.library.v2");
+ assert.equal(curDb,"folio-tutor-materials-user-b");
+ assert.equal(run("catalog.folders.length"),0,"User B must not inherit owner SDS600 or legacy v1");
+ const emptyHtml=run("renderSubjectFolders()");
+ assert.match(emptyHtml,/Create Subject Folder/);
+ assert.match(emptyHtml,/Load SDS600 demo course/);
+ // 2. Owner User A migrates legacy SDS600 non-destructively into owner namespace.
+ run(`setFolioUser({id:"owner-a",email:"owner@example.com",isOwner:true,allowed:true});`);
+ assert.equal(run("catalogKey"),"folio.u.owner-a.library.v2");
+ assert.equal(curDb,"folio-tutor-materials-owner-a");
+ assert.equal(run("catalog.folders.some(f=>f.id==='sds600-study-materials')"),true,"Owner must keep SDS600 folder");
+ assert.equal(JSON.parse(store.get("folio.u.owner-a.room.pack.sds600-training")).notes,"Owner SDS600 note");
+ assert.ok(store.has("folio.library.v2"),"Original un-namespaced owner record must remain intact");
+ // 3. Client 16 MB upload guardrail & unsupported format rejection.
+ await assert.rejects(
+  ()=>run(`registerUpload({file:{name:"huge.pdf",size:17*1024*1024},meta:{id:"u1",name:"huge.pdf",role:"Study guide",folder:""},units:null,stored:false},catalog)`),
+  /16 MB per-file limit/
+ );
+ await assert.rejects(
+  ()=>run(`registerUpload({file:{name:"bad.exe",size:100},meta:{id:"u2",name:"bad.exe",role:"Study guide",folder:""},units:null,stored:false},catalog)`),
+  /Unsupported file/
+ );
+ // 4. AI_DAILY_LIMIT error classification.
+ const dailyErr=run(`bridgeFailure({ok:false,code:"AI_DAILY_LIMIT",dailyLimit:{used:50,limit:50}})`);
+ assert.equal(dailyErr.code,"AI_DAILY_LIMIT");
+ assert.match(dailyErr.message,/50\/50/);
+ // 5. Account modal & Flag Issue button rendering.
+ const acctHtml=run("renderAccountModal()");
+ assert.match(acctHtml,/owner@example\.com/);
+ assert.match(acctHtml,/Change password/);
+ assert.match(acctHtml,/Export all data \(JSON\)/);
+ assert.match(run("assessmentTools()"),/Flag Issue/);
+});
