@@ -2830,3 +2830,50 @@ test("Phase 6 submit confirms durable save before marking and file inputs reset 
  assert.deepEqual(events,["saved:"+id,"progress:Submission saved. Marking your answers…","grade:"+id]);
  assert.equal(writes[0].answers.q2,"\n    def solve(n):\n        return n * 2\n");
 });
+
+test("Phase 7 local objective marking explains incorrect selections, strips distractors pre-submission, merges insights and renders complete results",async()=>{
+ const run=load({Materials:{get:async()=>null}},true);
+ run(`state=fresh();sessionKey='room';state.plan={id:'c1',subject:'Networking',lessons:[{title:'Routing'}]};
+  var raw={title:'Routing Check',questions:[
+   {type:'single',prompt:'Which layer routes packets?',options:['Network','Transport','Physical','Session'],correct:'Network',marks:2,model:'Layer 3 handles IP routing.',distractors:{Transport:'Handles end-to-end delivery, not hop-by-hop routing.',Physical:'Carries raw signals only.'}},
+   {type:'multi',prompt:'Select both routing protocols.',options:['OSPF','BGP','SMTP','DNS'],correct:['OSPF','BGP'],marks:2,model:'OSPF and BGP exchange routing tables.',distractors:{SMTP:'Mail transfer protocol.',DNS:'Name resolution protocol.'}},
+   {prompt:'Subnetting & script',marks:5,parts:[
+    {type:'calculation',prompt:'Usable hosts in /30?',marks:1,correct:2,model:'2^2 - 2 = 2 hosts.'},
+    {type:'programming',prompt:'Write subnet_mask(prefix).',marks:4,model:'def subnet_mask(p): return (0xffffffff << (32-p)) & 0xffffffff'}
+   ]}
+  ]};
+  var t=normalizeTest(raw,'c1/lesson-0','Lesson 1 · Routing');
+  state.tests['lesson-0']=t;`);
+ assert.equal(run("leaves(unsignedTest(t)).every(p=>p.correct===undefined && p.model===undefined && p.distractors===undefined)"),true);
+ assert.throws(()=>run("validateGeneratedAssessment({questions:[{type:'single',prompt:'Q',options:['A','B','C','D'],correct:'A',marks:1,model:'M',distractors:{Z:'bad'}}]})"),e=>e.code==="AI_RESPONSE_INVALID");
+ assert.throws(()=>run("validateGeneratedAssessment({questions:[{type:'calculation',prompt:'Calculate 1+1',marks:1,distractors:{A:'bad'}}]})"),e=>e.code==="AI_RESPONSE_INVALID");
+ run(`var at={id:'attempt/room/a1',scope:'room',k:'lesson-0',time:100,test:unsignedTest(t),answers:{q1:'Transport',q2:['OSPF','SMTP'], 'q3.p1':'4', 'q3.p2':'def subnet_mask(p):\\n    return p\\n'}};
+  var rows=offlineScore(t,at);`);
+ assert.equal(run("rows[0].earned"),0);
+ assert.equal(run("rows[0].correct"),"Network");
+ assert.match(run("rows[0].feedback"),/Transport.*Handles end-to-end delivery.*Correct answer: Network/);
+ assert.equal(run("rows[1].earned"),0);
+ assert.match(run("rows[1].feedback"),/SMTP.*Mail transfer protocol.*Missed: BGP.*Correct answer: OSPF \| BGP/);
+ assert.equal(run("rows[2].earned"),0);
+ assert.match(run("rows[2].feedback"),/Submitted "4" ≠ expected \(2\)/);
+ assert.equal(run("rows[3].earned"),null);
+ run("attemptRows=[at];state.selectedAttempt=at.id");
+ const pendingHtml=run("historyView()");
+ assert.match(pendingHtml,/Submission saved · marking pending · 9 marks await review/);
+ assert.match(pendingHtml,/Question context[\s\S]*Subnetting &amp; script/);
+ assert.match(pendingHtml,/Correct answer[\s\S]*Network/);
+ assert.match(pendingHtml,/Model solution[\s\S]*def subnet_mask/);
+ run(`var writes=[],reqs=[];contextFor=async()=>({});
+  ask=async(task,ctx)=>{reqs.push({task,ctx});return {rows:[{key:'q3.p2',earned:2.5,feedback:'Partial method mark: signature correct, missing bitmask shift.',model:'def subnet_mask(p): return (0xffffffff << (32-p)) & 0xffffffff'}],strengths:['Clean Python function signature'],weaknesses:['Bitmask shift omitted'],priorities:['Practise bitwise shifts'],worked:'Shift 0xffffffff left by 32-p.'};};
+  finishGrade=async(a,r,ins)=>{a.result={k:a.k,time:a.time,answers:a.answers,rows:r,earned:r.reduce((n,x)=>n+(x.earned??0),0),max:total(a.test),markedMax:total(a.test),...ins};state.results[a.k]=a.result;writes.push({rows:r,insights:ins});};`);
+ await run("gradeAttempt(at)");
+ assert.equal(run("JSON.stringify(reqs.map(x=>x.ctx.questions.map(q=>q.key)))"),'[["q3.p2"]]');
+ assert.equal(run("writes[0].insights.weaknesses.some(w=>w.includes('Q1'))"),true,"Local MCQ weakness must survive AI practical insights merge");
+ assert.equal(run("writes[0].insights.weaknesses.some(w=>w.includes('Bitmask shift'))"),true);
+ assert.equal(run("writes[0].insights.priorities.some(p=>p.includes('Revise Q1'))"),true);
+ const gradedHtml=run("historyView()");
+ for(const pattern of [/Question context/,/Your submitted answer/,/0 awarded \/ 2 available/,/2\.5 awarded \/ 4 available/,/Correct answer/,/Network/,/Feedback & reason for deduction/,/Explanation/,/Model solution/,/Strengths/,/Weaknesses to revisit/,/Recommended revision/])
+  assert.match(gradedHtml,pattern);
+ assert.doesNotThrow(()=>run("validateRecoveredGrade({id:'grade/'+at.id,result:at.result},at)"));
+ assert.throws(()=>run("validateRecoveredGrade({id:'grade/'+at.id,result:{...at.result,rows:at.result.rows.map((r,i)=>i?r:{...r,correct:123})}},at)"),/invalid/);
+});

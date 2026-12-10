@@ -1152,6 +1152,141 @@ try{
    page.on("dialog",d=>d.accept());
   }
  }
+ {
+  // Phase 7 acceptance (Sections 20–22): local offline MCQ marking with
+  // incorrect-option explanations (without AI), practical pending-marking +
+  // linked-memorandum retry without duplicates, model solutions & external
+  // marking fallback, full 11-item Results breakdown, accurate pending vs
+  // evaluated cumulative coverage, and rejecting old-attempt feedback
+  // overwriting newer attempts.
+  await page.evaluate(()=>{
+   window.p7FailMark=true;
+   window.p7MarkRequests=[];
+   window.requestFolioTutor=async({data})=>{
+    const ctx=JSON.parse(data.context);
+    if(data.task==="roadmap")return {ok:true,content:JSON.stringify({subject:"Phase 7 Networking",format:"Phase 7 assessment",lessons:[{title:"IP Subnetting & Routing",chapter:"Unit 1",difficulty:"Intermediate",topics:["OSI layers","Routing protocols","Subnetting"],refs:["net-paper.txt"]}]})};
+    if(data.task==="lesson")return {ok:true,content:JSON.stringify({sections:[{kind:"explanation",title:"Routing Basics",text:"Layer 3 routes IP packets using protocols like OSPF and BGP."}]})};
+    if(data.task==="test"){
+     const paper=ctx.papers?.[0]?.id;
+     return {ok:true,content:JSON.stringify({
+      title:"Routing & Subnetting Assessment",
+      questions:[
+       {origin:"Original exam question",source:"net-paper.txt · Q1",paperId:paper,type:"single",prompt:"Which OSI layer performs IP packet routing?",options:["Network","Transport","Physical","Session"],correct:"Network",marks:2,model:"IP routing operates at Layer 3 (Network).",distractors:{Transport:"Transport handles end-to-end segments, not hop-by-hop routing.",Physical:"Physical only transmits raw bits.",Session:"Session manages dialogue state."}},
+       {origin:"Original exam question",source:"net-paper.txt · Q2",paperId:paper,type:"multi",prompt:"Select both dynamic routing protocols.",options:["OSPF","BGP","SMTP","DNS"],correct:["OSPF","BGP"],marks:2,model:"OSPF and BGP exchange routing tables.",distractors:{SMTP:"SMTP transfers email messages.",DNS:"DNS resolves domain names."}},
+       {origin:"Original exam question",source:"net-paper.txt · Q3",paperId:paper,prompt:"Subnetting calculation and Python helper.",marks:6,parts:[
+        {type:"calculation",prompt:"How many usable host addresses exist in a /30 subnet?",marks:2,correct:2,model:"2^(32-30) - 2 = 2 usable hosts."},
+        {type:"programming",prompt:"Write Python usable_hosts(prefix) returning usable IPv4 hosts.",marks:4,model:"def usable_hosts(prefix):\n    return max(0, (1 << (32 - prefix)) - 2)"}
+       ]}
+      ]
+     })};
+    }
+    if(data.task==="mark"){
+     window.p7MarkRequests.push({keys:ctx.questions.map(q=>q.key),sources:ctx.sources||"",answers:ctx.answers});
+     if(window.p7FailMark)return {ok:false,code:"AI_SERVICE_UNAVAILABLE",error:"Simulated offline marking outage"};
+     const ans=ctx.answers["q3.p2"]||"";
+     const full=ans.includes("(1 << (32 - prefix)) - 2");
+     return {ok:true,content:JSON.stringify({
+      rows:[{key:"q3.p2",earned:full?4:2.5,feedback:full?"Full marks: correct host count formula and boundary handling.":"Method mark (2.5/4): valid function structure; deduct 1.5 for omitting the -2 network/broadcast adjustment.",model:"def usable_hosts(prefix):\n    return max(0, (1 << (32 - prefix)) - 2)"}],
+      strengths:[full?"Exact IPv4 host calculation":"Clear function signature"],
+      weaknesses:full?[]:["Forgot to subtract network and broadcast addresses"],
+      priorities:[full?"Proceed to CIDR aggregation":"Review subnet host formula 2^(32-p)-2"],
+      worked:"For /30: 2^2 - 2 = 2 usable hosts."
+     })};
+    }
+    return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected Phase 7 task: "+data.task};
+   };
+  });
+  await click('[data-library="newfolder"]');await visible("#folder-name");
+  await page.locator("#folder-name").fill("Phase 7 Networking");
+  await click("#folder-form button");
+  await page.getByRole("heading",{name:"Phase 7 Networking",exact:true}).first().waitFor();
+  await tab("documents");
+  await page.locator("#folder-upload").setInputFiles([
+   {name:"net-paper.txt",mimeType:"text/plain",buffer:Buffer.from("Previous examination: Q1 OSI routing layer. Q2 Routing protocols. Q3 /30 subnet usable hosts and usable_hosts(prefix).")},
+   {name:"net-memo.txt",mimeType:"text/plain",buffer:Buffer.from("MEMO_MARKER_P7: Award 2.5 method marks for valid function structure; full 4 marks for subtracting network and broadcast addresses.")}
+  ]);
+  await page.waitForFunction(()=>state.files.length===2&&!busy);
+  const paperId=await page.evaluate(()=>state.files.find(f=>f.name==="net-paper.txt")?.id);
+  const memoId=await page.evaluate(()=>state.files.find(f=>f.name==="net-memo.txt")?.id);
+  assert.ok(paperId&&memoId);
+  await page.locator('select[data-file="'+paperId+'"]').selectOption("Previous examination");
+  await page.locator('select[data-memo="'+memoId+'"]').selectOption(paperId);
+  await tab("roadmap");await click('[data-action="plan"]');await visible('[data-action="openlesson"]');await idle();
+  await click('[data-action="openlesson"][data-i="0"]');await visible('[data-action="starttest"]');await idle();
+  await click('[data-action="starttest"]');await visible(".testhead");await idle();
+  const partialCode="def usable_hosts(prefix):\n    return 1 << (32 - prefix)\n";
+  await page.locator('input[data-key="q1"][value="Transport"]').check();
+  await page.locator('input[data-key="q2"][value="OSPF"]').check();
+  await page.locator('input[data-key="q2"][value="SMTP"]').check();
+  await page.locator('textarea[data-key="q3.p1"]').fill("2");
+  await page.locator('textarea[data-key="q3.p2"]').fill(partialCode);
+  await click('[data-action="submit"]');await visible("#attempt-picker");await idle();
+  const reqsAfterFirst=await page.evaluate(()=>window.p7MarkRequests);
+  assert.equal(reqsAfterFirst.length,1);
+  assert.deepEqual(reqsAfterFirst[0].keys,["q3.p2"],"AI must only receive unresolved practical rows, never MCQs");
+  assert.ok(reqsAfterFirst[0].sources.includes("MEMO_MARKER_P7"),"Linked marking memorandum must be passed to practical marking");
+  const att1Partial=await download('[data-library="export-attempt"]');
+  assert.deepEqual(att1Partial.result.rows.map(r=>r.earned),[0,0,2,null]);
+  assert.equal(att1Partial.result.markedMax,6);
+  assert.equal(att1Partial.result.max,10);
+  const partialText=await page.locator("#main").innerText();
+  assert.match(partialText,/2 \/ 6 marked points · 33% provisional · 4 marks await review/);
+  assert.match(partialText,/6 of 10 possible marks reviewed \(4 pending\)/);
+  await visible('[data-library="export-attempt"]');
+  await visible('[data-library="export-marking-text"]');
+  await visible('[data-library="retry-mark"]');
+  await page.locator(".review details").evaluateAll(ds=>ds.forEach(d=>{d.open=true;}));
+  const reviewPartial=await page.locator(".review").innerText();
+  assert.ok(reviewPartial.includes("Transport handles end-to-end segments"),"Single MCQ distractor explanation must display");
+  assert.ok(reviewPartial.includes("SMTP transfers email messages"),"Multi MCQ distractor explanation must display");
+  assert.ok(reviewPartial.includes("Missed: BGP"),"Multi MCQ missed option must display");
+  assert.ok(reviewPartial.includes("Correct answer\nNetwork"),"Correct answer must display explicitly");
+  assert.ok(reviewPartial.includes("Question context\nSubnetting calculation and Python helper."),"Subquestion parent stem must display");
+  assert.ok(reviewPartial.includes("Model solution\ndef usable_hosts(prefix):"),"Available worked model solution must display while pending");
+  await page.evaluate(()=>{window.p7FailMark=false;});
+  await click('[data-library="retry-mark"]');await idle();
+  await page.waitForFunction(()=>document.querySelector(".score")?.textContent.includes("4.5 / 10"));
+  assert.equal(await page.locator("#attempt-picker option").count(),1,"Retrying pending marks must not create a duplicate submission");
+  const att1Full=await download('[data-library="export-attempt"]');
+  assert.equal(att1Full.id,att1Partial.id);
+  assert.deepEqual(att1Full.answers,att1Partial.answers);
+  assert.deepEqual(att1Full.result.rows.map(r=>r.earned),[0,0,2,2.5]);
+  assert.equal(att1Full.result.markedMax,10);
+  await page.locator(".review details").evaluateAll(ds=>ds.forEach(d=>{d.open=true;}));
+  const fullMain=await page.locator("#main").innerText();
+  for(const expected of ["4.5 / 10","10 of 10 possible marks reviewed","Feedback & reason for deduction","Method mark (2.5/4)","Strengths","Weaknesses to revisit","Recommended revision","Forgot to subtract network and broadcast addresses","Revise Q1"])
+   assert.ok(fullMain.includes(expected),"Missing Phase 7 Results item: "+expected);
+  await click('[data-library="retake"]');await visible(".testhead");await idle();
+  await page.locator('input[data-key="q1"][value="Network"]').check();
+  await page.locator('input[data-key="q2"][value="SMTP"]').uncheck();
+  await page.locator('input[data-key="q2"][value="BGP"]').check();
+  await page.locator('textarea[data-key="q3.p2"]').fill("def usable_hosts(prefix):\n    return max(0, (1 << (32 - prefix)) - 2)\n");
+  await click('[data-action="submit"]');await visible("#attempt-picker");await idle();
+  await page.waitForFunction(()=>document.querySelector(".score")?.textContent.includes("10 / 10"));
+  assert.equal(await page.locator("#attempt-picker option").count(),2);
+  const att2=await download('[data-library="export-attempt"]');
+  assert.notEqual(att2.id,att1Full.id);
+  assert.equal(att2.result.earned,10);
+  const oldFeedbackForA1={schema:"folio-feedback-v1",attemptId:att1Full.id,rows:att1Full.result.rows.map(r=>({key:r.key,earned:r.key==="q3.p2"?1:r.earned,feedback:"Old attempt external review",model:r.model||"Model"})),strengths:["Old strength"],weaknesses:["Old weakness"],priorities:["Old priority"],worked:""};
+  await page.locator("#import-feedback").setInputFiles({name:"old-feedback.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(oldFeedbackForA1))});
+  await page.getByRole("alert").filter({hasText:"Feedback must match this submission ID"}).waitFor();
+  assert.deepEqual(await download('[data-library="export-attempt"]'),att2);
+  await page.locator("#attempt-picker").selectOption(att1Full.id);
+  await page.locator("#import-feedback").setInputFiles({name:"old-feedback.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(oldFeedbackForA1))});
+  await page.waitForFunction(()=>document.querySelector(".review")?.textContent.includes("Old attempt external review"));
+  assert.match(await page.locator(".caption").filter({hasText:"Cumulative marked points"}).innerText(),/10 \/ 10 marked points/);
+  await page.reload();await visible("#attempt-picker");await page.waitForFunction(()=>historyStatus==="ready"&&!busy);
+  assert.match(await page.locator(".caption").filter({hasText:"Cumulative marked points"}).innerText(),/10 \/ 10 marked points/);
+  await page.locator("#attempt-picker").selectOption(att2.id);
+  assert.deepEqual(await download('[data-library="export-attempt"]'),att2);
+  await page.locator("#attempt-picker").selectOption(att1Full.id);
+  const badMcqFeedback={...oldFeedbackForA1,rows:oldFeedbackForA1.rows.map(r=>r.key==="q1"?{...r,earned:2}:r)};
+  await page.locator("#import-feedback").setInputFiles({name:"bad-mcq.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(badMcqFeedback))});
+  await page.getByRole("alert").filter({hasText:"conflicts with a protected mark"}).waitFor();
+  await home();
+  results.push({name:"Phase 7 offline MCQ marking with distractor explanations, practical pending-mark retry + linked memo, model solutions/external fallback, full results breakdown, coverage and historical feedback isolation",status:"passed"});
+  console.log("PASS Phase 7 marking, feedback, coverage and historical isolation");
+ }
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);

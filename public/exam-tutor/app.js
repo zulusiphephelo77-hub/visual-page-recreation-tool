@@ -989,9 +989,18 @@ function validateGeneratedAssessment(raw) {
     if (p.type==="single" || p.type==="multi") {
       clean.options=p.options.slice();
       clean.correct=Array.isArray(p.correct)?p.correct.slice():p.correct;
+      if (p.distractors!==undefined) {
+        if (!responseRecord(p.distractors)) invalidTutorResponse("MCQ distractors");
+        const d={};
+        for (const [k,v] of Object.entries(p.distractors)) {
+          if (!clean.options.includes(k) || !responseText(v)) invalidTutorResponse("MCQ distractors");
+          d[k]=v;
+        }
+        if (Object.keys(d).length) clean.distractors=d;
+      }
       if (p.type==="single") {singleCount++;singlePos.add(clean.options.indexOf(clean.correct));}
     } else {
-      if(p.options!==undefined) invalidTutorResponse("practical question options");
+      if(p.options!==undefined || p.distractors!==undefined) invalidTutorResponse("practical question options");
       if(p.correct!==undefined) {
         if(p.type!=="calculation" || !Number.isFinite(p.correct))
           invalidTutorResponse("practical answer key");
@@ -1003,13 +1012,14 @@ function validateGeneratedAssessment(raw) {
   const questions=raw.questions.map((q,i)=>{
     const clean=metadata(q);
     const origin=q.origin==="Original exam question" && responseText(q.source)?"Original exam question":"Tutor-created practice";
+    const paper=origin==="Original exam question" && responseText(q.paperId)?{paperId:q.paperId}:{};
     if(q.parts!==undefined) {
       if(!Array.isArray(q.parts) || !q.parts.length) invalidTutorResponse("subquestions");
       const parts=q.parts.map((p,j)=>({...part(p),id:"p"+(j+1)}));
       if(q.marks!==undefined && q.marks!==parts.reduce((n,p)=>n+p.marks,0)) invalidTutorResponse("question marks");
-      return {...clean,id:"q"+(i+1),origin,parts};
+      return {...clean,id:"q"+(i+1),origin,...paper,parts};
     }
-    return {...part(q),id:"q"+(i+1),origin};
+    return {...part(q),id:"q"+(i+1),origin,...paper};
   });
   if ((raw.totalMarks!==undefined && raw.totalMarks!==allocation) || (singleCount>=3 && singlePos.size<=1))
     invalidTutorResponse(singleCount>=3 && singlePos.size<=1 ? "MCQ answer positions" : "assessment total marks");
@@ -1022,6 +1032,7 @@ function normalizeTest(raw,id,title) {
     const original=raw.questions[i];
     if(q.origin==="Original exam question" && papers.some(f=>f.id===original.paperId))
       q.paperId=original.paperId;
+    else delete q.paperId;
   });
   return {id,title,subject:state.plan.subject,training:true,questions:valid.questions};
 }
@@ -1420,11 +1431,7 @@ function renderResults() {
     esc(state.tests[k].title)+' · '+z.earned+'/'+reviewedMarks(z,state.tests[k])+' reviewed</option>').join("");
   const rows = r.rows.map((row, i) => '<tr><td>' + esc(items[i].label) + '</td><td>' + (row.earned??"Pending") + ' / ' + items[i]
     .marks + '</td><td>' + esc(row.feedback) + '</td></tr>').join("");
-  const detail = r.rows.map((row, i) => '<details><summary>Question ' + esc(items[i].label) + ' · ' + esc(items[i]
-      .prompt) + '</summary><p class="feedback"><b>Your answer</b>\n' + esc([r.answers[items[i].key] ??
-      "[Unanswered]"
-    ].flat().join(" | ") || "[Unanswered]") + '</p><p class="feedback"><b>Model answer</b>\n' + esc(row.model) +
-    '</p></details>').join("");
+  const detail = r.rows.map((row, i) => resultDetail(items[i], row, r.answers[items[i].key], items[i], "")).join("");
   const nextIndex=r.k.startsWith("mock")?-1:nextLessonIndex(state,Number(r.k.slice(7)));
   const next = r.k.startsWith("mock") ? action("toroad", "View roadmap") : action("continue", "Continue to " + (nextIndex >= state.plan.lessons.length ? "mock exam" : "next lesson"), "primary", "arrow");
   return hero("Exam feedback", "Your results", test.title) + combo(panel("",

@@ -276,3 +276,32 @@ it("enforces Phase 5 MCQ-only theory, varied MCQ positions and mark consistency 
  expect(parsed.questions[2].marks).toBeUndefined();
  expect(parsed.questions).toHaveLength(4);
 });
+
+it("validates and projects Phase 7 MCQ distractor explanations and rejects invalid distractors",async()=>{
+ const call=(task="test",context="{}")=>handler()({data:{task,context},context:{userId:"allowed-user"}});
+ const respond=(payload:unknown)=>gateway.mockResolvedValueOnce({
+  ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify(payload)}}]})
+ });
+ const base={prompt:"Which layer handles routing?",type:"single",marks:2,options:["Network","Transport","Physical","Session"],correct:"Network",model:"IP routing happens at Layer 3."};
+ respond({questions:[{...base,origin:"Original exam question",source:"net-paper.txt · Q1",paperId:"paper-1",distractors:{"Transport":"Handles end-to-end segments, not routing.","Physical":"Transmits raw bits."}}]});
+ const ok=await call("test");
+ expect(ok.ok).toBe(true);
+ expect(JSON.parse(ok.content).questions[0].distractors).toEqual({"Transport":"Handles end-to-end segments, not routing.","Physical":"Transmits raw bits."});
+ expect(JSON.parse(ok.content).questions[0].paperId).toBe("paper-1");
+ for(const bad of [
+  {questions:[{...base,distractors:{"Unknown option":"Invalid key"}}]},
+  {questions:[{...base,distractors:{"Transport":"   "}}]},
+  {questions:[{prompt:"Calculate 2+2.",type:"calculation",marks:2,distractors:{"A":"Not allowed"}}]}
+ ]){
+  respond(bad);
+  expect(await call("test")).toMatchObject({ok:false,code:"AI_RESPONSE_INVALID"});
+ }
+ respond({rows:[{key:"p1",earned:2.5,feedback:"Method mark awarded for valid formula.",model:"Worked steps",topic:"Routing"}],strengths:["Clear working"],weaknesses:["Sign error"],priorities:["Review signs"],worked:"Check sign."});
+ const markCtx=JSON.stringify({questions:[{key:"p1",marks:4}],answers:{p1:"step 1\nstep 2"}});
+ const marked=await call("mark",markCtx);
+ expect(marked.ok).toBe(true);
+ const sysPrompt=JSON.parse(gateway.mock.calls.at(-1)![1].body).messages[0].content;
+ expect(sysPrompt).toContain("Never execute submitted code");
+ expect(sysPrompt).toContain("equivalent calculations");
+ expect(sysPrompt).toContain("alternative valid programming solutions");
+});

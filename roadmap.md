@@ -12,7 +12,9 @@
 - [x] Verify generated assessment for an unfamiliar subject enforces MCQ-only theory (radios/checkboxes), practical written/code fields, consistent marks, local objective scoring, and authentic exam simulation distinction without breaking SDS600 data.
 - [x] Phase 6: verify and complete answer protection, independent stable per-leaf draft persistence across refresh, lesson navigation, and subject switching, exact whitespace/indentation preservation, immutable submission snapshots with explicit save confirmation before marking, copy/TXT/JSON backup and confirmed restoration (with file-input reset for retry after cancel), failed-save warnings that never mask unsaved answers, and immutable submission history across retakes.
 - [x] Verify answer persistence, refresh/lesson/subject-switch recovery, copy/TXT/JSON backup and restore confirmation, failed-save warnings, and immutable submission retakes across independent subjects in Chromium without breaking SDS600 data.
+- [x] Phase 7: verify and complete local objective MCQ marking with per-option incorrect explanations (stripping distractors pre-submission), practical marking with linked marking memoranda (`paperId` preserved across validation), pending-mark preservation and retry without duplicates, available model solutions and external marking fallback, full 11-item Results breakdown with merged local/AI insights, accurate pending vs evaluated cumulative coverage, and historical feedback isolation.
+- [x] Verify offline MCQ marking with distractor explanations, practical pending-marking + linked-memorandum retry without duplicates, model solutions/external fallback, full results breakdown, pending vs evaluated coverage, and rejecting old-attempt feedback overwriting newer attempts in Chromium without breaking SDS600 data.
 
-## Active — Folio Phase 7
-- [ ] Verify and complete local objective marking, practical marking, and the results interface (Sections 20–22).
-- [ ] Verify local MCQ marking explanations, practical method/partial marking and pending-mark recovery, cumulative coverage accuracy, and historical feedback isolation across subjects.
+## Active — Folio Phase 8
+- [ ] Verify and complete adaptive personal tutor: contextual conversation, adaptive revision, and examination preparation (Sections 23–25).
+- [ ] Verify contextual subject/lesson/results chat, weak-topic revision, and subject-matched exam preparation across subjects.

@@ -199,6 +199,7 @@ function validateRecoveredGrade(record,a) {
     const p=parts[i],row=r.rows[i];
     if(!responseRecord(row)||row.key!==p.key||typeof row.feedback!=="string"||
        (row.model!==undefined&&typeof row.model!=="string")||
+       (row.correct!==undefined&&typeof row.correct!=="string")||
        (row.earned!==null&&(!Number.isFinite(row.earned)||row.earned<0||row.earned>p.marks)))invalid();
     if(row.earned!==null){earned+=row.earned;marked+=p.marks;}
   }
@@ -352,6 +353,7 @@ function unsignedTest(t) {
       delete p.correct;
       delete p.model;
       delete p.rubric;
+      delete p.distractors;
     }
   return clean;
 }
@@ -702,6 +704,24 @@ function gradingPresentationOwner() {
   return ()=>route() && state.view===view && state.current===current &&
     state.mockIndex===mockIndex && state.selectedAttempt===selected;
 }
+function deriveGradeInsights(t,rows,only=null) {
+  const ps=leaves(t),s=[],w=[],pr=[];let wk="",pend=false,ev=false;
+  rows.forEach((r,i)=>{
+    if (only && !only.has(r.key)) return;
+    const p=ps[i];
+    if (r.earned===null) {pend=true;return;}
+    ev=true;
+    if (r.earned===p.marks) s.push("Q"+p.label+" ("+p.topic+") · "+r.earned+"/"+p.marks);
+    else {w.push("Q"+p.label+" ("+r.earned+"/"+p.marks+"): "+r.feedback);pr.push("Revise Q"+p.label+" ("+p.topic+").");if(!wk&&r.model?.trim())wk=r.model;}
+  });
+  if (pend) pr.push("Pending written marks: retry marking or export for external feedback.");
+  if (!only && ev) {
+    if (!s.length) s.push("No full marks on evaluated parts yet.");
+    if (!w.length) w.push("No deductions on evaluated parts.");
+    if (!pr.length) pr.push("Practise another variation or continue to the next lesson.");
+  }
+  return {strengths:s,weaknesses:w,priorities:pr,worked:wk};
+}
 async function gradeAttempt(a) {
   const presentation=gradingPresentationOwner();
   const workspace=state,scope=sessionKey,course=state.plan,t=state.tests[a.k];
@@ -723,15 +743,10 @@ async function gradeAttempt(a) {
   // All current formats share deterministic scoring; existing awarded rows
   // remain immutable on retry. Only unresolved written rows go to AI.
   let rows=preserveMarkedRows(prior,offlineScore(t,a));
-  let insights={
-    strengths:rows.filter(r=>r.earned>0).map(r=>r.model).filter(x=>typeof x==="string"),
-    weaknesses:rows.filter(r=>r.earned===0).map(r=>r.feedback),
-    priorities:rows.some(r=>r.earned===null)?["Export the frozen submission for method marks and written feedback."]:
-      ["Review marked parts and revisit the worked example."],
-    worked:""
-  };
+  let insights=deriveGradeInsights(t,rows);
   if(!course.offline && !course.sample && rows.some(r=>r.earned===null)) {
     const pending=new Set(rows.filter(r=>r.earned===null).map(r=>r.key));
+    const localKeys=new Set(rows.filter(r=>r.earned!==null).map(r=>r.key));
     const questions=leaves(a.test).filter(p=>pending.has(p.key));
     const answers=Object.fromEntries(questions.map(p=>[p.key,a.answers[p.key]]));
     try {
@@ -743,7 +758,14 @@ async function gradeAttempt(a) {
       const validInsights=validateMarkInsights(res);
       const byKey=new Map(evaluated.map(r=>[r.key,r]));
       rows=rows.map(r=>pending.has(r.key)?byKey.get(r.key):r);
-      insights=validInsights;
+      const localObj=deriveGradeInsights(t,rows,localKeys);
+      const merge=(a,b)=>[...new Set([...a,...b])];
+      insights={
+        strengths:merge(localObj.strengths,validInsights.strengths),
+        weaknesses:merge(localObj.weaknesses,validInsights.weaknesses),
+        priorities:merge(localObj.priorities,validInsights.priorities),
+        worked:validInsights.worked||localObj.worked
+      };
     } catch(error) {
       requireOwner();
       if(prior) throw error;
@@ -935,6 +957,20 @@ async function reviewConflictingSubmission() {
   },{operationGuard:owns});
 }
 
+function resultDetail(q,row,ans,live,memo) {
+  const fb=(l,t)=>'<p class="feedback"><b>'+l+'</b>\n'+esc(t)+'</p>';
+  const corr=row?.correct||(live?.correct!==undefined?[live.correct].flat().join(" | "):"");
+  const mod=memo||row?.model||live?.model||"";
+  const aw=row?.earned!=null?row.earned+" awarded":"Pending";
+  return '<details><summary>'+esc(q.label+". "+q.prompt)+' · '+esc(row?.earned??"Pending")+' / '+q.marks+'</summary>'+
+    (q.stem&&q.stem!==q.prompt?fb("Question context",q.stem):"")+
+    fb("Your submitted answer",[ans].flat().join(" | ")||"[Unanswered]")+
+    fb("Marks",aw+" / "+q.marks+" available")+
+    (corr?fb("Correct answer",corr):"")+
+    fb(row&&row.earned!==null&&row.earned<q.marks?"Feedback & reason for deduction":"Feedback",
+      row?row.feedback:"Marking pending — retry marking or use external marking options below.")+
+    (mod?fb(choiceTypes.includes(q.type)?"Explanation":"Model solution",mod):"")+'</details>';
+}
 function historyView() {
   if (!attemptRows.length) {
     return resultList().length ? renderResults() : panel("Results",
@@ -949,33 +985,28 @@ function historyView() {
       .title + " · " + new Date(x.time).toLocaleString()) + '</option>').join("") + '</select>';
   const sum = cumulativeReviewed();
   const reviewed=reviewedMarks(r,a.test),progress=courseProgress();
+  const current=belongsToCurrentAssessment(state,a);
+  const liveLeaves=current?leaves(state.tests[a.k]):null;
   const weak = r ? p.filter((q,i)=>r.rows[i]?.earned!==null && r.rows[i]?.earned<q.marks) : [];
   const revision = weak.length ? panel("Targeted revision", "<p>Revisit these parts before retaking; you may continue to the next lesson.</p>"+simpleList(weak.map(q=>q.label+". "+q.prompt))) : "";
   const score = r ? (reviewed>0 && reviewed===r.max ? '<div class="score">'+r.earned+' / '+r.max+' · '+Math.round(r.earned/r.max*100)+'%</div>' :
     reviewed>0 ? '<h3>'+r.earned+' / '+reviewed+' marked points · '+Math.round(r.earned/reviewed*100)+'% provisional · '+(r.max-reviewed)+' marks await review</h3>' :
-    '<h3>Submitted for external marking · '+r.max+' marks await review</h3>') :
-    '<h3>Submission saved · marking pending</h3>';
-  const details = p.map((q, i) => {
-    const row = r?.rows[i];
-    return '<details><summary>' + esc(q.label + ". " + q.prompt) + ' · ' + esc(row?.earned ?? "Pending") +
-      ' / ' + q.marks + '</summary><p class="feedback"><b>Your submitted answer</b>\n' + esc([a.answers[q.key]]
-        .flat().join(" | ") || "[Unanswered]") + '</p>' + (row ? '<p class="feedback"><b>Feedback</b>\n' + esc(
-        row.feedback) + '</p><p class="feedback"><b>Model answer</b>\n' + esc(bundledMemo(a.test,q.key) || row.model || "") + '</p>' : "") +
-      '</details>';
-  }).join("");
-  const current=belongsToCurrentAssessment(state,a);
+    '<h3>'+(state.plan?.offline||state.plan?.sample?'Submitted for external marking':'Marking pending')+' · '+r.max+' marks await review</h3>') :
+    '<h3>Submission saved · marking pending · '+total(a.test)+' marks await review</h3>';
+  const details = p.map((q, i) => resultDetail(q, r?.rows[i], a.answers[q.key], liveLeaves?.[i], bundledMemo(a.test, q.key))).join("");
   const canRetryPartial=current && r && r.markedMax<r.max && !state.plan?.offline && !state.plan?.sample;
   const next = current && a.k.startsWith("lesson-") ? nextLessonIndex(state, Number(a.k.slice(7))) : null;
   return hero("Submission feedback", a.test.title) + panel("", score + picker +
       '<p class="caption">Cumulative marked points (latest graded submission per assessment): ' + sum[0] + ' / ' +
-      sum[1] + ' marked points; '+sum[1]+' of '+sum[2]+' possible marks reviewed.</p>') +
+      sum[1] + ' marked points' + (sum[1] ? ' (' + Math.round(sum[0]/sum[1]*100) + '%' + (sum[1]<sum[2] ? ' provisional' : '') + ')' : '') +
+      '; '+sum[1]+' of '+sum[2]+' possible marks reviewed' + (sum[2]>sum[1] ? ' ('+(sum[2]-sum[1])+' pending)' : '') + '.</p>') +
     (current && a.k.startsWith("lesson-") && next!==null && state.lessons["lesson-" + next] ? nextPreview(r || {
       k: a.k
     }) : "") + panel("Question by question", '<div class="review">' + details + '</div>') +
     panel("Current course progress",progressSummary(progress.lessons,"Lesson")+progressSummary(progress.mocks,"Mock exam"))+
-    revision + (r ? panel("Revision feedback", '<h3>Strengths</h3>' + simpleList(r.strengths) + '<h3>To revisit</h3>' +
-      simpleList(r.weaknesses) + '<h3>Revision priorities</h3>' + simpleList(r.priorities) + '<p>' + esc(r
-      .worked) + '</p>') : "") +
+    revision + (r ? panel("Revision feedback", '<h3>Strengths</h3>' + simpleList(r.strengths) + '<h3>Weaknesses to revisit</h3>' +
+      simpleList(r.weaknesses) + '<h3>Recommended revision</h3>' + simpleList(r.priorities) + (r.worked ? '<p class="feedback">' + esc(r
+      .worked) + '</p>' : "")) : "") +
     panel("", '<div class="tools-row">' + localButton("export-attempt", "Export frozen submission") + localButton(
         "export-marking-text", "Export for ChatGPT") +
       '<label class="btn alt upload-label">Import feedback<input class="sr" id="import-feedback" type="file" accept=".json"></label>' +
@@ -1156,6 +1187,11 @@ function schemaPack(x) {
         if (choiceTypes.includes(p.type) && (!Array.isArray(p.options) || list(p.options).length !== p.options
             .length || new Set(p.options).size < 2 || new Set(p.options).size !== p.options.length)) throw Error(
           "Invalid choice options.");
+        if (p.distractors !== undefined) {
+          if (!choiceTypes.includes(p.type) || !responseRecord(p.distractors) ||
+            Object.entries(p.distractors).some(([k, v]) => !p.options.includes(k) || !responseText(v)))
+            throw Error("Invalid distractor explanations.");
+        }
         if (p.correct !== undefined) {
           if (p.type === "multi" ? (!Array.isArray(p.correct) || !p.correct.length || p.correct.some(v => !p
               .options.includes(v)) || new Set(p.correct).size !== p.correct.length) : p.type === "single" ? !p

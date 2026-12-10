@@ -230,27 +230,34 @@ function answered(v) {
 
 function markSample(test, answers) {
   return leaves(test).map(p => {
-    const v = answers[p.key];
-    let earned = 0;
+    const v = answers[p.key], corr = Array.isArray(p.correct) ? p.correct.join(" | ") : p.correct !== undefined ? String(p.correct) : "";
+    const d = p.distractors, whyOf = x => d && Object.hasOwn(d, x) ? d[x] : "";
+    let earned = 0, feedback;
     if (answered(v)) {
       if (Array.isArray(p.correct)) {
-        const selected = new Set(Array.isArray(v) ? v : []);
-        const right = [...selected].filter(x => p.correct.includes(x)).length;
-        earned = Math.max(0, Math.round(p.marks * (2 * right - selected.size) / p.correct.length));
+        const sel = new Set(Array.isArray(v) ? v : []);
+        const right = [...sel].filter(x => p.correct.includes(x)).length;
+        earned = Math.max(0, Math.round(p.marks * (2 * right - sel.size) / p.correct.length));
       } else if (typeof p.correct === "number") {
-        const match = String(v).trim().match(/^(?:R\s*)?([+−-]?\d+(?:[.,]\d+)?)\s*(?:rand|kWh)?[.!]?$/i);
-        earned = match && Number(match[1].replace("−", "-").replace(",", ".")) === p.correct ? p.marks : 0;
+        const m = String(v).trim().match(/^(?:R\s*)?([+−-]?\d+(?:[.,]\d+)?)\s*(?:rand|kWh)?[.!]?$/i);
+        earned = m && Number(m[1].replace("−", "-").replace(",", ".")) === p.correct ? p.marks : 0;
       } else earned = v === p.correct ? p.marks : 0;
     }
-    return {
-      key: p.key,
-      earned,
-      model: p.model,
-      feedback: !answered(v) ? "This part was unanswered." : ["single","multi"].includes(p.type) && p.correct!==undefined ?
-        (earned===p.marks ? "Correct. " : "Your selection: "+(Array.isArray(v)?v.join(" | "):v)+". Correct answer: "+(Array.isArray(p.correct)?p.correct.join(" | "):p.correct)+". ") + (p.model||"") :
-        earned === p.marks ? "Correct." : earned > 0 ? "Partial credit for the correct selection." : "Compare your answer with the worked solution.",
-      topic: p.topic
-    };
+    if (!answered(v)) feedback = "Unanswered (0/" + p.marks + ")." + (corr ? " Correct answer: " + corr + "." : "");
+    else if (["single", "multi"].includes(p.type) && p.correct !== undefined) {
+      if (earned === p.marks) feedback = "Correct." + (p.model ? " " + p.model : "");
+      else if (p.type === "single") {
+        const w = whyOf(v);
+        feedback = 'Incorrect ("' + v + '"): ' + (w ? w + " " : "does not match the correct answer. ") + "Correct answer: " + corr + "." + (p.model ? " " + p.model : "");
+      } else {
+        const sel = Array.isArray(v) ? v : [], bad = sel.filter(x => !p.correct.includes(x)), miss = p.correct.filter(x => !sel.includes(x));
+        const rs = [...bad.map(w => '"' + w + '" is incorrect' + (whyOf(w) ? ": " + whyOf(w) : ".")), ...(miss.length ? ["Missed: " + miss.join(" | ") + "."] : [])].join(" ");
+        feedback = (earned > 0 ? "Partial (" + earned + "/" + p.marks + "). " : "") + rs + " Correct answer: " + corr + "." + (p.model ? " " + p.model : "");
+      }
+    } else if (typeof p.correct === "number") {
+      feedback = earned === p.marks ? "Correct." : 'Submitted "' + String(v).trim() + '" ≠ expected (' + corr + "). Review the model solution.";
+    } else feedback = earned === p.marks ? "Correct." : earned > 0 ? "Partial credit." : "Compare with the worked solution.";
+    return { key: p.key, earned, model: p.model, ...(corr ? { correct: corr } : {}), feedback, topic: p.topic };
   });
 }
 
