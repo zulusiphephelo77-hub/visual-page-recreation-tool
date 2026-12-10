@@ -142,10 +142,15 @@ document.addEventListener("change", e => {
   const el = e.target;
   if (el.matches("input[data-key]")) putAnswer(el);
   else if (el.dataset.file) {
-    const f = state.files.find(f => f.id === el.dataset.file);
-    if (f) {
-      f.role = el.value;
-      catalogSave();save();render();
+    try {
+      if (updateDocumentRole(el.dataset.file, el.value)) {
+        save();
+        render();
+      }
+    } catch (err) {
+      const f = catalog.files.find(x => x.id === el.dataset.file);
+      if (f) el.value = f.role;
+      report(err);
     }
   } else if (el.id === "history") {
     state.last = el.value;

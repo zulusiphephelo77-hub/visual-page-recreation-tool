@@ -38,7 +38,7 @@ function roleRank(role) {
     ? rolePriority[role] : 9;
 }
 const accepts =
-  ".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.tsv,.json,.py,.cpp,.h,.java,.js,.html,.log,.png,.jpg,.jpeg,.webp,.gif,.bmp";
+  ".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.tsv,.json,.py,.cpp,.c,.h,.cs,.java,.js,.jsx,.ts,.tsx,.go,.rs,.sql,.r,.css,.html,.xml,.yaml,.yml,.sh,.log,.png,.jpg,.jpeg,.webp,.gif,.bmp";
 let catalog, room = null,
   area = "library",
   tab = "chat",
@@ -495,6 +495,7 @@ function syncLocation(options={}) {
   const selected = visibleFiles()[readerIndex];
   if (!selected || !["chat","documents"].includes(tab)) clearPreview();
   else if (!previewSource || previewSource.id !== selected.id) loadReader(selected);
+  if (tab === "documents") loadDocumentStatuses();
 }
 
 // A read belongs to one exact workspace visit. Repeated hash updates
@@ -560,9 +561,11 @@ async function loadReader(f) {
       id: f.id,
       units: []
     };
+    sourceStatuses.set(f.id, obj ? documentStatus(obj) : "Failed");
     if (obj?.blob && (/^image\//.test(obj.blob.type) || f.name.toLowerCase().endsWith(".pdf"))) previewUrl = URL
       .createObjectURL(obj.blob);
     paintReader();
+    paintDocumentStatuses();
   } catch (e) {
     if (owns()) { clearPreview(); report(e); }
   }
@@ -605,8 +608,38 @@ function ownedSourceRequest(inputMatches) {
     return result;
   },progress:text=>{check();source.progress(text);}};
 }
+const sourceStatuses = new Map();
+let statusToken = 0;
 function documentStatus(record) {
   return record?.units?.length ? "Ready" : record?.status==="Failed" ? "Failed" : record?.status==="Processing" ? "Processing" : "Uploaded";
+}
+function paintDocumentStatuses() {
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+  for (const badge of document.querySelectorAll("[data-doc-status]")) {
+    const st = sourceStatuses.get(badge.dataset.docStatus) || "Checking…";
+    badge.textContent = st;
+    badge.dataset.status = st.toLowerCase();
+  }
+  for (const btn of document.querySelectorAll("[data-extract-id]")) {
+    const st = sourceStatuses.get(btn.dataset.extractId) || "";
+    const show = st === "Failed" || st === "Uploaded";
+    btn.hidden = !show;
+    btn.textContent = st === "Failed" ? "Retry extraction" : "Read document text";
+  }
+}
+async function loadDocumentStatuses() {
+  const token = ++statusToken, workspace = state, scope = sessionKey, files = visibleFiles().slice();
+  const owns = () => token === statusToken && state === workspace && sessionKey === scope && tab === "documents";
+  for (const f of files) {
+    try {
+      const rec = await Materials.get(f.id);
+      if (!owns()) return;
+      sourceStatuses.set(f.id, rec ? documentStatus(rec) : "Failed");
+      paintDocumentStatuses();
+    } catch {
+      if (!owns()) return;
+    }
+  }
 }
 function sourceCacheBaseline(record) {
   return JSON.stringify([record?.id,record?.units,record?.digest,record?.blob?.size,record?.blob?.type,record?.status]);
@@ -620,14 +653,21 @@ async function saveSourceCache(record,baseline,request) {
   });
   request.check();
 }
-async function readableSource(f,request=sourceRequest()) {
+async function readableSource(f,request=sourceRequest(),{skipFailed=false}={}) {
   request.check();
   if (!f || !request.files.some(source=>source.id===f.id))
     throw Error("Choose a document in the original subject.");
   const record = await Materials.get(f.id);
   request.check();
   if (!record) throw Error("The source is missing on this device: " + f.name);
-  if (record.units?.length) return record;
+  if (record.units?.length) {
+    sourceStatuses.set(f.id, "Ready");
+    return record;
+  }
+  if (skipFailed && record.status === "Failed") {
+    sourceStatuses.set(f.id, "Failed");
+    return null;
+  }
   if (!record.blob) throw Error("Please upload " + f.name + " again to read its contents.");
   const baseline=sourceCacheBaseline(record);
   request.progress("Reading " + f.name + "…");
@@ -637,7 +677,9 @@ async function readableSource(f,request=sourceRequest()) {
   if (record.status) {
     processing={...record,status:"Processing"};
     await saveSourceCache(processing,baseline,request);
+    sourceStatuses.set(f.id, "Processing");
     if (previewSource?.id===f.id) {previewSource=processing;paintReader();}
+    paintDocumentStatuses();
   }
   let units;
   try {
@@ -650,13 +692,17 @@ async function readableSource(f,request=sourceRequest()) {
     if (record.status) {
       const failed={...processing,status:"Failed"};
       await saveSourceCache(failed,sourceCacheBaseline(processing),request);
+      sourceStatuses.set(f.id, "Failed");
       if (previewSource?.id===f.id) previewSource=failed;
+      paintDocumentStatuses();
     }
     throw error;
   }
   const candidate={...record,units,...(record.status?{status:"Ready"}:{})};
   await saveSourceCache(candidate,sourceCacheBaseline(processing),request);
+  sourceStatuses.set(f.id, "Ready");
   if (previewSource?.id===f.id) previewSource=candidate;
+  paintDocumentStatuses();
   return candidate;
 }
 
@@ -668,15 +714,15 @@ function report(e) {
 function hintsFor(file) {
   const n = String(file || "").toLowerCase();
   if (/memo|marking|memorandum/.test(n)) return ROLE.MARKING_MEMO;
-  if (/pointer|exam\s*scope|scope\s*guide/.test(n)) return ROLE.EXAM_POINTERS;
+  if (/pointer|exam[\s_-]*scope|scope[\s_-]*guide/.test(n)) return ROLE.EXAM_POINTERS;
   if (/textbook/.test(n)) return ROLE.TEXTBOOK;
-  if (/lecture|slides|presentation|class\s*notes/.test(n)) return ROLE.LECTURE_NOTES;
-  if (/past\s*paper|previous\s*exam|exam\s*paper|exam\s*question/.test(n)) return ROLE.PREVIOUS_EXAM;
-  if (/practice\s*test|practice\s*paper|mock\s*paper/.test(n)) return ROLE.PRACTICE_TEST;
-  if (/question\s*bank|past\s*questions|question\s*set/.test(n)) return ROLE.QUESTION_BANK;
-  if (/supplement|additional|extra\s*notes/.test(n)) return ROLE.SUPPLEMENTARY;
-  if (/study\s*guide|revision\s*guide|guide/.test(n)) return ROLE.STUDY_GUIDE;
-  if (/\bnotes\b/.test(n)) return ROLE.LECTURE_NOTES;
+  if (/lecture|slides|presentation|class[\s_-]*notes/.test(n)) return ROLE.LECTURE_NOTES;
+  if (/past[\s_-]*paper|previous[\s_-]*exam|exam[\s_-]*paper|exam[\s_-]*question/.test(n)) return ROLE.PREVIOUS_EXAM;
+  if (/practice[\s_-]*test|practice[\s_-]*paper|mock[\s_-]*paper/.test(n)) return ROLE.PRACTICE_TEST;
+  if (/question[\s_-]*bank|past[\s_-]*questions|question[\s_-]*set/.test(n)) return ROLE.QUESTION_BANK;
+  if (/supplement|additional|extra[\s_-]*notes/.test(n)) return ROLE.SUPPLEMENTARY;
+  if (/study[\s_-]*guide|revision[\s_-]*guide|guide/.test(n)) return ROLE.STUDY_GUIDE;
+  if (/(?:^|[\s_-])notes(?:[\s_.-]|$)/.test(n)) return ROLE.LECTURE_NOTES;
   if (/python|programming|calculation|code|test/.test(n)) return ROLE.PRACTICE_TEST;
   return ROLE.STUDY_GUIDE;
 }
@@ -787,8 +833,11 @@ async function registerUpload(item,owner,{retainExtractionFailure=false}={}) {
     check();
     item.storedOwner=owner;
   }
-  if (!item.stored)
-    await recoverImportInsert(item,owner,{id,blob:file,units:item.units,status:item.extractionFailed?"Failed":item.units.length?"Ready":"Uploaded"},verify,check);
+  if (!item.stored) {
+    const status = item.extractionFailed ? "Failed" : item.units.length ? "Ready" : "Uploaded";
+    await recoverImportInsert(item,owner,{id,blob:file,units:item.units,status},verify,check);
+    sourceStatuses.set(id, status);
+  }
   // Navigation after insert pauses registration. Retain the exact stored
   // candidate for explicit retry; never remove it just because a visit ended.
   item.check?.();
@@ -1004,13 +1053,28 @@ function renderOverview() {
       '<p class="caption">No roadmap has been saved for this subject yet.</p>')) + '</div>';
 }
 
+function documentRow(f, i) {
+  const st = sourceStatuses.get(f.id) || "Checking…";
+  const showExtract = st === "Failed" || st === "Uploaded";
+  return '<div class="fileline doc-row"><button type="button" class="linkbtn filename" data-library="select-doc" data-index="' + i + '">' +
+    icon("files") + ' ' + esc(f.name) + '</button>' +
+    '<span class="tag doc-status" role="status" data-doc-status="' + esc(f.id) + '" data-status="' + esc(st.toLowerCase()) + '">' + esc(st) + '</span>' +
+    '<button type="button" class="btn alt" data-library="extract-doc" data-id="' + esc(f.id) + '" data-extract-id="' + esc(f.id) + '"' + (showExtract ? '' : ' hidden') + '>' +
+    (st === "Failed" ? "Retry extraction" : "Read document text") + '</button>' +
+    '<select class="sel" aria-label="Role for ' + esc(f.name) + '" data-file="' + esc(f.id) + '">' +
+    roles.map(r => '<option' + (f.role === r ? " selected" : "") + '>' + esc(r) + '</option>').join("") + '</select>' +
+    memoSelect(f) +
+    '<label class="caption">Folder <select class="sel" aria-label="Folder for ' + esc(f.name) + '" data-move="' + esc(f.id) + '">' +
+    folderOptions(f.folder) + '</select></label></div>';
+}
 function renderDocuments() {
-  const folderId = workspaceFolderId();
+  const folderId = workspaceFolderId(), fs = visibleFiles();
   let upload = "";
   if (folderId) {
     const sds = room.kind === "pack" && isSDSRoom(room.id);
-    upload = '<section class="panel"><h2>Subject documents</h2><p>Add or move learning materials within this subject folder.</p><label class="btn primary upload-label">' +
-      icon("upload") + 'Add documents<input id="' + (sds ? 'sds-upload' : 'folder-upload') + '" class="sr" type="file" multiple accept="' + accepts + '"></label></section>';
+    upload = '<section class="panel"><h2>Subject documents</h2><p>Add, classify, link memoranda, or move learning materials within this subject folder.</p><label class="btn primary upload-label">' +
+      icon("upload") + 'Add documents<input id="' + (sds ? 'sds-upload' : 'folder-upload') + '" class="sr" type="file" multiple accept="' + accepts + '"></label>' +
+      (fs.length ? '<div class="files" aria-label="Uploaded documents">' + fs.map(documentRow).join("") + '</div>' : '') + '</section>';
   }
   return upload + readerPanel();
 }
@@ -1106,8 +1170,8 @@ async function sendChat() {
     request.check();
     message("You", value, msg);
     const sources = room.kind === "pack" ? state.plan.lessons.map(l => l.title + "\n" + (l.sections || [])
-        .map(s => [s.text, s.code].filter(Boolean).join("\n")).join("\n")).join("\n").slice(0, 72000) :
-      await sourceBundle(request);
+        .map(s => [s.text, s.code].filter(Boolean).join("\n")).join("\n")).join("\n").slice(0, 24000) :
+      await sourceBundle(request, {query: value});
     request.check();
     if (!sources) throw Error("Add at least one document to this folder first.");
     const r = await request.ask("chat", {
@@ -1188,6 +1252,7 @@ function render() {
   updateOutlier();
   updateSaved();
   paintReader();
+  if (tab === "documents") paintDocumentStatuses();
 }
 
 let drawerOpener=null;
@@ -1369,6 +1434,27 @@ async function libraryAction(el) {
       render();
       $("#chat-input").focus();
       break;
+    case "select-doc": {
+      const idx = Number(el.dataset.index), fs = visibleFiles();
+      if (Number.isInteger(idx) && idx >= 0 && idx < fs.length) {
+        readerIndex = idx;
+        const sel = $("#reader-file");
+        if (sel) sel.value = String(idx);
+        await loadReader(fs[idx]);
+      }
+      break;
+    }
+    case "extract-doc": {
+      const target = visibleFiles().find(x => x.id === id);
+      if (!target) break;
+      await run("Reading document text…", async () => {
+        const token = readToken, request = sourceRequest();
+        const record = await readableSource(target, request);
+        request.check();
+        if (readToken === token && visibleFiles()[readerIndex]?.id === target.id) previewSource = record;
+      });
+      break;
+    }
     case "transcript":
       await run("Reading document text…", async () => {
         const f=visibleFiles()[readerIndex],token=readToken,request=sourceRequest();
@@ -1402,17 +1488,24 @@ document.addEventListener("change", e => {
   if (el.id === "sds-upload") addFiles(el.files, sdsFolderId).catch(report);
   if (el.id === "folder-upload") addFiles(el.files, workspaceFolderId()).catch(report);
   if (el.dataset.move) {
-    const f = catalog.files.find(d => d.id === el.dataset.move);
-    if (f) {
-      const prior = f.folder;
-      f.folder = el.value;
-      try {
-        catalogSave();
+    try {
+      if (moveDocumentFolder(el.dataset.move, el.value)) {
+        if (room) {
+          state.files = visibleFiles();
+          if (readerIndex >= state.files.length) readerIndex = Math.max(0, state.files.length - 1);
+        }
         render();
-      } catch (err) {
-        f.folder = prior;
-        report(err);
+        if (room && ["chat", "documents"].includes(tab)) {
+          const selected = visibleFiles()[readerIndex];
+          if (!selected) clearPreview();
+          else if (!previewSource || previewSource.id !== selected.id) loadReader(selected);
+          if (tab === "documents") loadDocumentStatuses();
+        }
       }
+    } catch (err) {
+      const f = catalog.files.find(d => d.id === el.dataset.move);
+      if (f) el.value = f.folder || "";
+      report(err);
     }
   }
   if (el.id === "reader-file") {
@@ -1498,6 +1591,58 @@ document.addEventListener("dragover", e => {
 icons.folder = "M3 6h7l2 2h9v12H3z";
 icons.back = "M20 12H4 M10 6l-6 6 6 6";
 
+function updateDocumentRole(fileId, nextRole) {
+  const f = catalog.files.find(x => x.id === fileId);
+  if (!f) return false;
+  if (!roles.includes(nextRole)) throw Error("Choose a supported document role.");
+  const priorRole = f.role, hadMemo = Object.hasOwn(f, "memoFor"), priorMemo = f.memoFor;
+  const clearedMemos = [];
+  f.role = nextRole;
+  if (f.role !== ROLE.MARKING_MEMO) delete f.memoFor;
+  for (const other of catalog.files) {
+    if (other.memoFor === f.id && !memoTarget(other, f)) {
+      clearedMemos.push([other, other.memoFor]);
+      delete other.memoFor;
+    }
+  }
+  try {
+    catalogSave();
+    return true;
+  } catch (err) {
+    f.role = priorRole;
+    if (hadMemo) f.memoFor = priorMemo;
+    else delete f.memoFor;
+    for (const [other, memo] of clearedMemos) other.memoFor = memo;
+    throw err;
+  }
+}
+function moveDocumentFolder(fileId, nextFolder) {
+  const f = catalog.files.find(x => x.id === fileId);
+  if (!f) return false;
+  const prior = f.folder, hadMemo = Object.hasOwn(f, "memoFor"), priorMemo = f.memoFor;
+  const clearedMemos = [];
+  f.folder = nextFolder;
+  if (f.memoFor) {
+    const target = catalog.files.find(t => t.id === f.memoFor);
+    if (!target || !memoTarget(f, target)) delete f.memoFor;
+  }
+  for (const other of catalog.files) {
+    if (other.memoFor === f.id && !memoTarget(other, f)) {
+      clearedMemos.push([other, other.memoFor]);
+      delete other.memoFor;
+    }
+  }
+  try {
+    catalogSave();
+    return true;
+  } catch (err) {
+    f.folder = prior;
+    if (hadMemo) f.memoFor = priorMemo;
+    else delete f.memoFor;
+    for (const [other, memo] of clearedMemos) other.memoFor = memo;
+    throw err;
+  }
+}
 function memoTarget(f,t) {
   return t.id!==f.id && t.folder===f.folder && ["Previous examination","Practice test","Question bank","Calculation test","Programming test","Past paper"].includes(t.role);
 }
@@ -1543,42 +1688,60 @@ document.addEventListener("change", e => {
     save();
   }
 });
-async function relevantExtracts(index = state.current,request=sourceRequest()) {
+function formatExtracts(extracts) {
+  return extracts.map(e =>
+    e.role + (e.linkedTest ? " for " + e.linkedTest : "") + " · [" + e.source + "]\n" + e.text
+  ).join("\n\n");
+}
+async function relevantExtracts(index = state.current, request = sourceRequest(), {query = "", limit = 12, maxChars = 24000} = {}) {
   request.check();
-  const lesson = state.plan?.lessons[index];
-  const terms = new Set([lesson?.title, ...(lesson?.topics || []), ...(lesson?.refs || []), state.notes].join(" ")
-    .toLowerCase().match(/[\p{L}\d]{3,}/gu) || []);
+  const lesson = state.plan?.lessons?.[index];
+  const scopeText = typeof query === "string" && query.trim()
+    ? [query, state.notes]
+    : lesson
+      ? [lesson.title, ...(lesson.topics || []), ...(lesson.refs || []), state.notes]
+      : [...(state.plan?.lessons || []).flatMap(l => [l.title, ...(l.topics || []), ...(l.refs || [])]), state.notes];
+  const terms = new Set(scopeText.join(" ").toLowerCase().match(/[\p{L}\d]{3,}/gu) || []);
+  const ordered = [...request.files].sort((a, b) => roleRank(a.role) - roleRank(b.role));
   const pool = [];
-  for (const f of request.files) {
-    const doc = await readableSource(f,request);
+  let pos = 0, skippedFailed = 0;
+  for (const f of ordered) {
+    const doc = await readableSource(f, request, {skipFailed: true});
     request.check();
+    if (!doc) { skippedFailed++; continue; }
+    const linkedTest = request.files.find(x => x.id === f.memoFor)?.name || "";
+    const rank = roleRank(f.role);
     for (const unit of doc.units || []) {
       const source = f.name + " · " + unit.ref;
       for (let start = 0; start < unit.text.length; start += 2400) {
         const text = unit.text.slice(start, start + 2550),
           haystack = (source + " " + text).toLowerCase();
         const score = [...terms].reduce((sum, t) => sum + (haystack.includes(t) ? 1 : 0), 0);
-        pool.push({
-          file: f.id,
-          role: f.role,
-          source,
-          text,
-          score
-        });
+        pool.push({ file: f.id, role: f.role, rank, linkedTest, source, text, score, pos: pos++ });
       }
     }
   }
-  pool.sort((a, b) => b.score - a.score);
-  const preferred = new Map();
-  for (const row of pool)
-    if (!preferred.has(row.file)) preferred.set(row.file, row);
-  return [...new Set([...preferred.values(), ...pool])].slice(0, 12).map(({
-    role,
-    source,
-    text
-  }) => ({
-    role,
-    source,
-    text
+  if (!pool.length) {
+    if (skippedFailed) throw Error("No readable documents are available in this subject. Open Documents to retry extraction.");
+    return [];
+  }
+  pool.sort((a, b) => b.score - a.score || a.rank - b.rank || a.pos - b.pos);
+  const chosen = [], seen = new Set();
+  let chars = 0;
+  const add = row => {
+    if (!row || seen.has(row) || chosen.length >= limit) return;
+    if (chosen.length && chars + row.text.length > maxChars) return;
+    seen.add(row);
+    chosen.push(row);
+    chars += row.text.length;
+  };
+  const firstByFile = new Map();
+  for (const row of pool) if (!firstByFile.has(row.file)) firstByFile.set(row.file, row);
+  for (const row of firstByFile.values()) if (row.rank === 0) add(row);
+  for (const row of firstByFile.values()) add(row);
+  for (const row of pool) add(row);
+  chosen.sort((a, b) => a.rank - b.rank || b.score - a.score || a.pos - b.pos);
+  return chosen.map(({role, source, text, linkedTest}) => ({
+    role, source, text, ...(linkedTest ? {linkedTest} : {})
   }));
 }

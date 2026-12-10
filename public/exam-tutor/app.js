@@ -539,16 +539,22 @@ function renderMaterials() {
     '<label class="formlabel" for="notes">Exam pointers and topics to skip</label><textarea class="answer" id="notes" rows="4" placeholder="Which topics should your tutor cover or skip?">' + esc(state.notes) +
     '</textarea>'+preferenceFields()+'<div class="actionrow">' + action("plan", "Build study roadmap","primary","arrow") + '</div>');
 }
-async function sourceBundle(request=sourceRequest()) {
+async function sourceBundle(request=sourceRequest(),{query=""}={}) {
   request.check();
+  if (typeof query === "string" && query.trim()) {
+    const extracts = await relevantExtracts(state.current, request, {query});
+    request.check();
+    return formatExtracts(extracts);
+  }
   const entries = [];
+  let skippedFailed = 0;
   const ordered = [...request.files].sort(
     (a, b) => roleRank(a.role) - roleRank(b.role)
   );
   for (const f of ordered) {
-    const obj = await readableSource(f,request);
+    const obj = await readableSource(f,request,{skipFailed:true});
     request.check();
-    if (!obj) throw Error("Please remove and re-add " + f.name + "; its local contents are unavailable.");
+    if (!obj) { skippedFailed++; continue; }
     let text = obj.digest;
     if (!text) {
       const segments = obj.units.map(u => "[" + f.name + " · " + u.ref + "]\n" + u.text);
@@ -585,6 +591,8 @@ async function sourceBundle(request=sourceRequest()) {
       text
     });
   }
+  if (!entries.length && skippedFailed)
+    throw Error("No readable documents are available in this subject. Open Documents to retry extraction.");
   let combined = entries.map(e => e.role + (e.linkedTest?" for "+e.linkedTest:"") + " · " + e.file + "\n" + e.text).join("\n\n");
   while (combined.length > 78000) {
     const chunks = [];
@@ -711,20 +719,24 @@ async function contextFor(index=state.current,markingTest=null) {
     const extracts=await relevantExtracts(index,scoped);
     request.check();
     return {subject:p.subject,scope:p.scope,format:p.format,
-      sources:extracts.map(e=>e.role+" · "+e.source+"\n"+e.text).join("\n\n"),
+      sources:formatExtracts(extracts),
       originalExtracts:extracts};
   }
-  const sourceIndex = await Materials.get("index-" + p.id);
-  request.check();
-  if (!sourceIndex?.digest) throw Error("The source index is missing. Re-add the materials and rebuild the roadmap.");
   const extracts=await relevantExtracts(index,request);
   request.check();
+  let sources=formatExtracts(extracts);
+  if (!sources) {
+    const sourceIndex = await Materials.get("index-" + p.id);
+    request.check();
+    if (!sourceIndex?.digest) throw Error("The source index is missing. Re-add the materials and rebuild the roadmap.");
+    sources = sourceIndex.digest;
+  }
   return {
     subject: p.subject,
     scope: p.scope,
     format: p.format,
     roadmap: p.lessons,
-    sources: sourceIndex.digest,
+    sources,
     originalExtracts: extracts, preferences, revision
   };
 }

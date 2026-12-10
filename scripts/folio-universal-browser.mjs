@@ -408,6 +408,122 @@ try{
   results.push({name:"40 unanswered questions, blank mock, 200-character lesson and simultaneous notices",status:"passed"});
   console.log("PASS final UX blank assessment and long-title acceptance");
  }
+ // Phase 2 acceptance: two substantially different subjects with multi-document
+ // uploads, status/retry on unreadable material, editable roles, memo linking,
+ // heading source references, bounded priority-aware retrieval and teaching.
+ {
+  const phase2Subjects=[
+   {
+    name:"Cloud Architecture Phase 2",
+    marker:"CLOUD_P2_MARKER",
+    guideName:"cloud-guide.md",
+    guideBody:"# Shared Responsibility\nCLOUD_P2_MARKER AWS manages security of the cloud while customers manage security in the cloud.\n\n## IAM Policies\nApply least privilege using JSON policy documents.\n\n"+Array.from({length:12},(_,i)=>"## Appendix "+(i+1)+"\nCLOUD_UNRELATED_FILLER_"+i+" ".repeat(2600)+"end").join("\n\n"),
+    pointersName:"cloud-exam-pointers.txt",
+    pointersBody:"CLOUD_P2_POINTERS Only Shared Responsibility and IAM Policies are examinable.",
+    paperName:"cloud-past-paper-2025.txt",
+    paperBody:"Q1: Explain the Shared Responsibility Model (4 marks).",
+    memoName:"cloud-marking-memo-2025.txt",
+    memoBody:"Memo Q1: Award 2 marks for cloud provider scope and 2 marks for customer scope.",
+    query:"Explain Shared Responsibility and IAM least privilege",
+    expectedHeading:"cloud-guide.md · Shared Responsibility",
+    omittedFiller:"CLOUD_UNRELATED_FILLER_11"
+   },
+   {
+    name:"Systems Programming Phase 2",
+    marker:"SYS_P2_MARKER",
+    guideName:"systems-guide.md",
+    guideBody:"# Memory Safety\nSYS_P2_MARKER Stack frames unwind automatically while heap allocations must be freed once.\n\n## Pointer Aliasing\nAvoid dangling pointers after deallocation.\n\n"+Array.from({length:12},(_,i)=>"## Historical Note "+(i+1)+"\nSYS_UNRELATED_FILLER_"+i+" ".repeat(2600)+"end").join("\n\n"),
+    pointersName:"systems-exam-pointers.txt",
+    pointersBody:"SYS_P2_POINTERS Focus on Memory Safety and heap deallocation.",
+    paperName:"systems-past-paper-2025.txt",
+    paperBody:"Q1: Distinguish stack and heap memory lifetimes (4 marks).",
+    memoName:"systems-marking-memo-2025.txt",
+    memoBody:"Memo Q1: Award 2 marks for stack lifetime and 2 marks for explicit heap deallocation.",
+    query:"Explain Memory Safety and heap allocations",
+    expectedHeading:"systems-guide.md · Memory Safety",
+    omittedFiller:"SYS_UNRELATED_FILLER_11"
+   }
+  ];
+  for(const s of phase2Subjects){
+   await page.evaluate(subj=>{
+    window.p2Calls=[];
+    window.requestFolioTutor=async ({data})=>{
+     const ctx=JSON.parse(data.context);
+     window.p2Calls.push({task:data.task,context:ctx});
+     if(data.task==="digest")return {ok:true,content:JSON.stringify({text:subj.marker+" digest summary"})};
+     if(data.task==="chat")return {ok:true,content:JSON.stringify({answer:"Cited "+subj.expectedHeading+" ("+subj.marker+")"})};
+     if(data.task==="roadmap")return {ok:true,content:JSON.stringify({subject:subj.name,format:"Phase 2 syllabus",lessons:[{title:"Core Topic",chapter:"Unit 1",difficulty:"Easy",topics:[subj.query],refs:[subj.expectedHeading]}]})};
+     if(data.task==="lesson")return {ok:true,content:JSON.stringify({sections:[{title:"Grounded Lesson",text:"Using "+subj.expectedHeading+": "+subj.marker}]})};
+     return {ok:false,code:"AI_REQUEST_INVALID",error:"Unexpected task"};
+    };
+   },s);
+   await click('[data-library="newfolder"]');
+   await visible("#folder-name");
+   await page.locator("#folder-name").fill(s.name);
+   await click("#folder-form button");
+   await page.getByRole("heading",{name:s.name,exact:true}).first().waitFor();
+   await tab("documents");
+   await page.locator("#folder-upload").setInputFiles([
+    {name:s.guideName,mimeType:"text/markdown",buffer:Buffer.from(s.guideBody)},
+    {name:s.pointersName,mimeType:"text/plain",buffer:Buffer.from(s.pointersBody)},
+    {name:s.paperName,mimeType:"text/plain",buffer:Buffer.from(s.paperBody)},
+    {name:s.memoName,mimeType:"text/plain",buffer:Buffer.from(s.memoBody)},
+    {name:"corrupt-unreadable.docx",mimeType:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",buffer:Buffer.from("not-a-valid-zip")}
+   ]);
+   await page.waitForFunction(()=>state.files.length===5&&!busy);
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll("[data-doc-status]")).every(el=>["Ready","Failed"].includes(el.textContent)));
+   // Unreadable file must show Failed, retain retry button, and never fabricate units on retry.
+   const failedId=await page.evaluate(()=>state.files.find(f=>f.name==="corrupt-unreadable.docx").id);
+   assert.equal(await page.locator('[data-doc-status="'+failedId+'"]').innerText(),"Failed");
+   await click('[data-extract-id="'+failedId+'"]');
+   await idle();
+   assert.equal(await page.locator('[data-doc-status="'+failedId+'"]').innerText(),"Failed");
+   assert.deepEqual(await page.evaluate(async id=>(await Materials.get(id)).units,failedId),[]);
+   // Edit a document role and link the marking memorandum directly inside Documents.
+   const paperId=await page.evaluate(name=>state.files.find(f=>f.name===name).id,s.paperName);
+   const memoId=await page.evaluate(name=>state.files.find(f=>f.name===name).id,s.memoName);
+   const guideId=await page.evaluate(name=>state.files.find(f=>f.name===name).id,s.guideName);
+   await page.locator('[data-file="'+guideId+'"]').selectOption("Textbook");
+   assert.equal(await page.evaluate(id=>catalog.files.find(f=>f.id===id).role,guideId),"Textbook");
+   await page.locator('[data-file="'+guideId+'"]').selectOption("Study guide");
+   await page.locator('[data-memo="'+memoId+'"]').selectOption(paperId);
+   assert.equal(await page.evaluate(id=>catalog.files.find(f=>f.id===id).memoFor,memoId),paperId);
+   await page.setViewportSize({width:360,height:800});
+   assert.ok(await noOverflow(),"Phase 2 Documents tab overflows at 360px");
+   await page.setViewportSize({width:1280,height:900});
+   // Chat must use bounded, priority-ordered retrieval with actual heading references (not full document dump).
+   await tab("chat");
+   await page.locator("#chat-input").fill(s.query);
+   await click("#chat-form button");
+   await page.getByText("Cited "+s.expectedHeading+" ("+s.marker+")",{exact:true}).waitFor();
+   await idle();
+   // Build roadmap and teach a lesson from the uploaded documents.
+   await tab("roadmap");
+   await click('[data-action="plan"]');
+   await visible('[data-action="openlesson"]');
+   await idle();
+   await click('[data-action="openlesson"][data-i="0"]');
+   await visible('[data-action="starttest"]');
+   await idle();
+   assert.ok((await page.locator(".prose").innerText()).includes(s.expectedHeading));
+   const p2Calls=await page.evaluate(()=>window.p2Calls);
+   const chatCall=p2Calls.find(c=>c.task==="chat");
+   const lessonCall=p2Calls.find(c=>c.task==="lesson");
+   for(const call of [chatCall,lessonCall]){
+    assert.ok(call,"Missing expected Phase 2 AI call");
+    const src=call.context.sources;
+    assert.ok(src.includes("Exam pointers · ["+s.pointersName+" · Section 1]"),"Missing prioritized exam pointers");
+    assert.ok(src.includes("Study guide · ["+s.expectedHeading+"]"),"Missing Markdown heading source reference");
+    assert.ok(src.indexOf("Exam pointers")<src.indexOf("Study guide"),"Exam pointers must precede Study guide");
+    assert.ok(!src.includes(s.omittedFiller),"Unrelated large appendix must not be sent in full");
+    assert.ok(!src.includes("corrupt-unreadable.docx"),"Unreadable failed file must not fabricate content");
+    for(const other of phase2Subjects.filter(x=>x!==s))assert.ok(!src.includes(other.marker),"Cross-subject leak");
+   }
+   await home();
+  }
+  results.push({name:"Phase 2 multi-document status, roles, memo links and bounded priority retrieval across two subjects",status:"passed"});
+  console.log("PASS Phase 2 universal document understanding across two subjects");
+ }
  assert.equal(await page.locator('.subject-card[data-id^="sds600"]').count(),0);
  assert.equal(await page.evaluate(()=>catalog.folders.some(f=>f.id==="sds600-study-materials")),false);
  assert.deepEqual(requests,[]);

@@ -251,13 +251,33 @@ const Materials = (() => {
         ref: "Image 1",
         text: result.text
       }];
-    } else if (["txt", "md", "csv", "tsv", "json", "py", "cpp", "h", "java", "html", "js", "log"].includes(
+    } else if (["txt", "md", "csv", "tsv", "json", "py", "cpp", "c", "h", "cs", "java", "js", "jsx", "ts", "tsx", "go", "rs", "sql", "r", "css", "html", "xml", "yaml", "yml", "sh", "log"].includes(
         ext)) {
       const raw = await file.text();
-      units = raw.split(/\n\s*\n/).filter(t => t.trim()).map((text, i) => ({
-        ref: "Section " + (i + 1),
-        text
-      }));
+      if (ext === "md" && /^#{1,6}\s+\S/m.test(raw)) {
+        units = [];
+        let heading = "", parts = [], inFence = false, idx = 0;
+        const flush = () => {
+          const text = parts.join("\n").trim();
+          if (text) units.push({ ref: heading || "Section " + (++idx), text });
+          parts = [];
+        };
+        for (const line of raw.split(/\r?\n/)) {
+          if (/^\s*(?:```|~~~)/.test(line)) inFence = !inFence;
+          const match = !inFence && line.match(/^#{1,6}\s+(.+?)\s*#*$/);
+          if (match) {
+            flush();
+            heading = match[1].trim().slice(0, 120);
+          }
+          parts.push(line);
+        }
+        flush();
+      } else {
+        units = raw.split(/\n\s*\n/).filter(t => t.trim()).map((text, i) => ({
+          ref: "Section " + (i + 1),
+          text
+        }));
+      }
     } else throw Error("Choose a PDF, modern Office document, image or plain-text file.");
     units = units.filter(u => typeof u.text === "string" && u.text.trim());
     if (!units.length) throw Error("No readable material was found in " + file.name + ".");

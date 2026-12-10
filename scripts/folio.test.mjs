@@ -2330,6 +2330,8 @@ test("universal document roles are suggested and legacy roles remain selectable"
   assert.equal(run("hintsFor('textbook chapter 3.pdf')"), "Textbook");
   assert.equal(run("hintsFor('lecture 4.pptx')"), "Lecture notes");
   assert.equal(run("hintsFor('past paper 2024.pdf')"), "Previous examination");
+  assert.equal(run("hintsFor('cloud-past-paper-2025.txt')"), "Previous examination");
+  assert.equal(run("hintsFor('question_bank_ch2.md')"), "Question bank");
   assert.equal(run("hintsFor('practice test 2.docx')"), "Practice test");
   assert.equal(run("hintsFor('marking memorandum.pdf')"), "Marking memorandum");
   assert.equal(run("hintsFor('supplementary notes.md')"), "Supplementary material");
@@ -2413,4 +2415,103 @@ test("normal upload retains failed extraction bytes and identity for reader retr
  assert.equal(records.get(id).blob.name,"one.txt");
  assert.equal(run("pendingUpload"),null);
  assert.equal(records.get("existing").blob,"keep me");
+});
+
+test("markdown extraction preserves headings outside code fences and supports extended source files",async()=>{
+ const context=vm.createContext({TextDecoder});
+ vm.runInContext(readFileSync(new URL("materials.js",base),"utf8"),context,{filename:"materials.js"});
+ const Materials=vm.runInContext("Materials",context);
+ const md="# Cloud IAM\nLeast privilege grants minimal permissions.\n\n```python\n# not a heading\npolicy = 'read'\n```\n\n## VPC Subnets\nPublic and private routing.";
+ const mdUnits=await Materials.read({name:"cloud-guide.md",async text(){return md;}});
+ assert.deepEqual(Array.from(mdUnits,u=>u.ref),["Cloud IAM","VPC Subnets"]);
+ assert.ok(mdUnits[0].text.includes("# not a heading"));
+ assert.ok(mdUnits[1].text.includes("Public and private routing."));
+ const tsUnits=await Materials.read({name:"stack.ts",async text(){return "export const push = (a: number[], x: number) => [...a, x];";}});
+ assert.equal(tsUnits.length,1);
+ assert.equal(tsUnits[0].ref,"Section 1");
+});
+
+test("document role updates and folder moves clear incompatible memo links and roll back on catalog failure",()=>{
+ const run=load({},true);
+ run(`catalog={files:[
+   {id:"p",name:"Exam 2024.pdf",role:"Previous examination",folder:"s1"},
+   {id:"m",name:"Memo 2024.pdf",role:"Marking memorandum",folder:"s1",memoFor:"p"}
+ ],folders:[{id:"s1",name:"Subject 1"},{id:"s2",name:"Subject 2"}],packs:[],legacy:false};
+ observedCatalogBytes=undefined;
+ var failSave=false;
+ catalogSave=()=>{if(failSave)throw Error("Quota exceeded");};`);
+ assert.throws(()=>run("updateDocumentRole('p','Unsupported role')"),/supported document role/);
+ assert.equal(run("catalog.files[0].role"),"Previous examination");
+ // Rollback when catalogSave throws on role change.
+ run("failSave=true");
+ assert.throws(()=>run("updateDocumentRole('m','Study guide')"),/Quota exceeded/);
+ assert.equal(run("catalog.files[1].role"),"Marking memorandum");
+ assert.equal(run("catalog.files[1].memoFor"),"p");
+ // Successful role change clears stale memoFor so markingSources does not exclude the document.
+ run("failSave=false");
+ assert.equal(run("updateDocumentRole('m','Study guide')"),true);
+ assert.equal(run("catalog.files[1].role"),"Study guide");
+ assert.equal(run("catalog.files[1].memoFor"),undefined);
+ // Re-link memo, then reclassify target paper to Textbook -> clears pointing memoFor.
+ run("catalog.files[1].role='Marking memorandum';catalog.files[1].memoFor='p'");
+ assert.equal(run("updateDocumentRole('p','Textbook')"),true);
+ assert.equal(run("catalog.files[1].memoFor"),undefined);
+ // Cross-folder move clears memoFor and rolls back on failure.
+ run("catalog.files[0].role='Previous examination';catalog.files[1].memoFor='p';failSave=true");
+ assert.throws(()=>run("moveDocumentFolder('m','s2')"),/Quota exceeded/);
+ assert.equal(run("catalog.files[1].folder"),"s1");
+ assert.equal(run("catalog.files[1].memoFor"),"p");
+ run("failSave=false");
+ assert.equal(run("moveDocumentFolder('m','s2')"),true);
+ assert.equal(run("catalog.files[1].folder"),"s2");
+ assert.equal(run("catalog.files[1].memoFor"),undefined);
+});
+
+test("priority-aware retrieval bounds large documents, preserves source references and skips failed files without inventing text",async()=>{
+ const docs={
+   supp:{id:"supp",status:"Ready",units:Array.from({length:12},(_,i)=>({ref:"Appendix "+(i+1),text:"UNRELATED_PADDING_"+i+" ".repeat(2000)+" filler"}))},
+   guide:{id:"guide",status:"Ready",units:[
+     {ref:"Topic 1",text:"Binary search requires a sorted array and runs in O(log n)."},
+     {ref:"Topic 2",text:"Hash tables average O(1) lookup with collision handling."}
+   ]},
+   ptr:{id:"ptr",status:"Ready",units:[{ref:"Scope",text:"Examinable scope: algorithmic complexity and binary search only."}]},
+   broken:{id:"broken",status:"Failed",units:[],blob:{size:4,type:"application/octet-stream"}}
+ };
+ const run=sourceHarness({get:async id=>docs[id]});
+ run(`state.files=[
+   {id:"supp",name:"extra.txt",role:"Supplementary material",folder:"s"},
+   {id:"broken",name:"corrupt.docx",role:"Textbook",folder:"s"},
+   {id:"guide",name:"dsa-guide.md",role:"Study guide",folder:"s"},
+   {id:"ptr",name:"exam-pointers.txt",role:"Exam pointers",folder:"s"}
+ ];`);
+ const extracts=await run("relevantExtracts(0,sourceRequest(),{query:'Explain binary search complexity',limit:3,maxChars:6000})");
+ assert.equal(extracts.length<=3,true);
+ // Exam pointers must come first, then Study guide; large unrelated appendix is not dumped in full.
+ assert.equal(extracts[0].role,"Exam pointers");
+ assert.equal(extracts[0].source,"exam-pointers.txt · Scope");
+ assert.equal(extracts[1].role,"Study guide");
+ assert.equal(extracts[1].source,"dsa-guide.md · Topic 1");
+ const formatted=run("formatExtracts("+JSON.stringify(extracts)+")");
+ assert.ok(formatted.includes("Exam pointers · [exam-pointers.txt · Scope]"));
+ assert.ok(formatted.includes("Study guide · [dsa-guide.md · Topic 1]"));
+ assert.ok(!formatted.includes("UNRELATED_PADDING_11"));
+ assert.ok(!formatted.includes("corrupt.docx"));
+ // When every document in the subject failed extraction, fail explicitly without inventing content.
+ run("state.files=[{id:'broken',name:'corrupt.docx',role:'Textbook',folder:'s'}]");
+ await assert.rejects(run("relevantExtracts(0,sourceRequest(),{query:'Explain binary search'})"),/No readable documents/);
+ await assert.rejects(run("sourceBundle(sourceRequest())"),/No readable documents/);
+});
+
+test("loadDocumentStatuses discards stale async IndexedDB reads after switching tabs",async()=>{
+ const releases=[];
+ const run=sourceHarness({get:id=>new Promise(resolve=>releases.push({id,resolve}))});
+ run(`room={kind:"folder",id:"subject",name:"Subject"};tab="documents";
+   catalog={files:[{id:"source",name:"notes.txt",role:"Study guide",folder:"subject"}],folders:[{id:"subject",name:"Subject"}],packs:[]};
+   sourceStatuses.clear();`);
+ const pending=run("loadDocumentStatuses()");
+ assert.equal(releases.length,1);
+ run("tab='overview'");
+ releases[0].resolve({id:"source",status:"Ready",units:[{ref:"Section 1",text:"text"}]});
+ await pending;
+ assert.equal(run("sourceStatuses.has('source')"),false);
 });

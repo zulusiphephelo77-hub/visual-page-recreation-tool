@@ -684,3 +684,9 @@ body:is([data-surface=library], [data-surface=chat], [data-surface=documents]) .
 .library-page,.upload-zone,.upload-target {min-width:0;max-width:100%}
 .upload-target #destination {min-width:0;max-width:100%;width:100%;flex:1 1 12rem}
 .library-intro h2 {overflow-wrap:anywhere}
+.fileline,.doc-row,.fileline label {min-width:0;max-width:100%}
+.fileline label {display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fileline .sel {min-width:0;max-width:100%;width:min(100%,15rem)}
+.doc-row .filename {display:inline-flex;align-items:center;gap:6px;text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%;padding:4px 0}
+.doc-status[data-status="ready"] {border-color:#2E7D32;color:#1B5E20;background:#EDF7ED}
+.doc-status[data-status="failed"] {border-color:#B26A00;color:#8A6A12;background:#FFF6DD}
