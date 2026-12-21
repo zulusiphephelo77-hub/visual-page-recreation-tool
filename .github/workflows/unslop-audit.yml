@@ -1,0 +1,30 @@
+name: Unslop full-site audit
+on:
+  push:
+  pull_request:
+    paths:
+      - "**/*.tsx"
+      - "**/*.ts"
+      - "**/*.jsx"
+      - "**/*.js"
+      - "**/*.css"
+      - "**/*.html"
+      - ".github/workflows/unslop-audit.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unslop:
+    name: Scan the full Folio website
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run unslop-anything across the repository
+        uses: erkamyaman/unslop-anything@v4.0.0
+        with:
+          path: .
+          platform: web
+          fail-on: critical
