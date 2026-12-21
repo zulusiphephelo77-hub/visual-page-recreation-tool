@@ -1,5 +1,7 @@
 name: Unslop full-site audit
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - "**/*.tsx"
