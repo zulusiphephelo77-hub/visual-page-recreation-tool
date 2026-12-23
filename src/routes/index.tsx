@@ -32,7 +32,9 @@ export const Route = createFileRoute("/")({
       { property: "og:description", content: "Organize learning by subject, study from your materials, practise exam questions, and review your results." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
+      { name: "robots", content: "index,follow" },
     ],
+    links: [{ rel: "canonical", href: "https://visual-page-recreation-tool.lovable.app/" }],
   }),
   component: TutorWorkspace,
 });
