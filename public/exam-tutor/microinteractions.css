@@ -1,0 +1,216 @@
+/* Folio interaction polish inspired by the small, purposeful patterns at microinteractions.dev.
+   CSS-only: no new runtime, dependency, storage, or learner-state behaviour. */
+
+:root {
+  --folio-motion-fast: 140ms;
+  --folio-motion-base: 220ms;
+  --folio-ease: cubic-bezier(.2,.75,.25,1);
+}
+
+/* Buttons respond clearly to hover, keyboard focus and touch without shifting layout. */
+.btn,
+.navbtn,
+.chatbtn,
+.square,
+.brand,
+.option,
+.question-navigation summary,
+.progressline button,
+.drop {
+  transition:
+    color var(--folio-motion-fast) ease,
+    background-color var(--folio-motion-fast) ease,
+    border-color var(--folio-motion-fast) ease,
+    box-shadow var(--folio-motion-fast) ease,
+    transform var(--folio-motion-fast) var(--folio-ease);
+}
+
+.btn:not(:disabled):hover,
+.chatbtn:hover,
+.square:hover {
+  transform: translateY(-1px);
+}
+
+.btn:not(:disabled):active,
+.chatbtn:active,
+.square:active {
+  transform: translateY(0) scale(.985);
+}
+
+.btn:not(:disabled):focus-visible,
+.navbtn:focus-visible,
+.chatbtn:focus-visible,
+.square:focus-visible,
+.brand:focus-visible,
+.option:focus-within {
+  outline: 2px solid var(--lime);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--lime) 13%, transparent);
+}
+
+.btn.primary:not(:disabled):hover {
+  box-shadow: 0 5px 14px color-mix(in srgb, var(--lime) 22%, transparent);
+}
+
+.btn .icon {
+  transition: transform var(--folio-motion-base) var(--folio-ease);
+}
+
+.btn:not(:disabled):hover .icon {
+  transform: translateX(2px);
+}
+
+/* A compact active rail marker and a gentle horizontal response aid orientation. */
+.navbtn {
+  position: relative;
+  isolation: isolate;
+}
+
+.navbtn::before {
+  content: "";
+  position: absolute;
+  inset: 8px auto 8px 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--lime);
+  transform: scaleY(.35);
+  opacity: 0;
+  transition: transform var(--folio-motion-base) var(--folio-ease), opacity var(--folio-motion-fast) ease;
+}
+
+.navbtn.active::before {
+  transform: scaleY(1);
+  opacity: 1;
+}
+
+.navbtn:not(:disabled):hover {
+  transform: translateX(2px);
+}
+
+/* Answer choices give a clear selected state while retaining native radio/checkbox semantics. */
+.option {
+  position: relative;
+  padding-right: 38px;
+  cursor: pointer;
+}
+
+.option:has(input:checked) {
+  box-shadow: inset 3px 0 0 var(--lime);
+}
+
+.option::after {
+  content: "✓";
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  color: var(--lime);
+  font-size: 14px;
+  font-weight: 700;
+  opacity: 0;
+  transform: translateY(-50%) scale(.7);
+  transition: opacity var(--folio-motion-fast) ease, transform var(--folio-motion-fast) var(--folio-ease);
+}
+
+.option:has(input:checked)::after {
+  opacity: 1;
+  transform: translateY(-50%) scale(1);
+}
+
+.option input {
+  transition: transform var(--folio-motion-fast) var(--folio-ease);
+}
+
+.option:has(input:checked) input {
+  transform: scale(1.08);
+}
+
+/* Progress and form feedback are smooth, but remain immediate and legible. */
+.progress span {
+  transition: width 280ms var(--folio-ease);
+  transform-origin: left center;
+}
+
+.answer,
+.sel,
+.drop {
+  transition:
+    border-color var(--folio-motion-fast) ease,
+    background-color var(--folio-motion-fast) ease,
+    box-shadow var(--folio-motion-fast) ease;
+}
+
+.answer:focus,
+.sel:focus,
+.sliders input:focus-visible {
+  border-color: var(--lime);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lime) 14%, transparent);
+}
+
+.question-navigation summary:hover,
+.progressline button:hover {
+  color: var(--lime);
+}
+
+.question-navigation[open] summary {
+  color: var(--lime);
+}
+
+/* Native drawer and toast feedback enter softly; their content remains fully usable. */
+#drawer[open] {
+  animation: folio-drawer-in 220ms var(--folio-ease) both;
+}
+
+#drawer[open]::backdrop {
+  animation: folio-backdrop-in 180ms ease-out both;
+}
+
+#toast:not(:empty) {
+  animation: folio-toast-in 180ms var(--folio-ease) both;
+}
+
+@keyframes folio-drawer-in {
+  from { opacity: .7; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes folio-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes folio-toast-in {
+  from { opacity: 0; transform: translate(-50%, 7px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* Avoid hover-only movement on touch and respect system motion preferences. */
+@media (hover: none) {
+  .btn:not(:disabled):hover,
+  .chatbtn:hover,
+  .square:hover,
+  .navbtn:not(:disabled):hover {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .navbtn,
+  .chatbtn,
+  .square,
+  .brand,
+  .option,
+  .question-navigation summary,
+  .progressline button,
+  .drop,
+  .progress span,
+  .answer,
+  .sel,
+  #drawer[open],
+  #drawer[open]::backdrop,
+  #toast:not(:empty) {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
