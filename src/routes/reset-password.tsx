@@ -24,7 +24,9 @@ export const Route = createFileRoute("/reset-password")({
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
+      { name: "robots", content: "noindex,follow" },
     ],
+    links: [{ rel: "canonical", href: "https://visual-page-recreation-tool.lovable.app/reset-password" }],
   }),
   component: ResetPasswordPage,
 });

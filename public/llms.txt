@@ -1,0 +1,14 @@
+# Folio
+
+Folio is an interactive study workspace for organising learning materials, practising assessments and reviewing study progress.
+
+## Public website
+- Homepage: https://visual-page-recreation-tool.lovable.app/
+
+## Access and indexing
+- The study workspace is the primary public entry point.
+- Sign-in and password-reset pages are account flows and are not intended as search landing pages.
+- The embedded study interface is served at /exam-tutor/index.html for the homepage to display; it is not a separate search landing page.
+
+## Product scope
+Folio supports document-centred study workflows, practice assessments and review of study results. Availability of account-based features may depend on access to the private beta.

@@ -12,3 +12,5 @@ Allow: /
 
 User-agent: *
 Allow: /
+
+Sitemap: https://visual-page-recreation-tool.lovable.app/sitemap.xml
