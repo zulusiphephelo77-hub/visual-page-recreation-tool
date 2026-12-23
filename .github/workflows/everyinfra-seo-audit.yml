@@ -52,10 +52,16 @@ jobs:
       - name: Audit discovered pages (English market)
         shell: bash
         run: |
-          mapfile -t urls < <(head -n 10 seo-audit-report/urls.txt)
-          if [ "${#urls[@]}" -eq 0 ]; then
-            urls=("https://visual-page-recreation-tool.lovable.app")
-          fi
+          {
+            cat seo-audit-report/urls.txt
+            # The main app is embedded in an iframe; plain anchor crawling cannot discover it.
+            printf '%s\n' \
+              "https://visual-page-recreation-tool.lovable.app/" \
+              "https://visual-page-recreation-tool.lovable.app/exam-tutor/index.html" \
+              "https://visual-page-recreation-tool.lovable.app/auth" \
+              "https://visual-page-recreation-tool.lovable.app/reset-password"
+          } | awk '!seen[$0]++' > seo-audit-report/audit-urls.txt
+          mapfile -t urls < <(head -n 10 seo-audit-report/audit-urls.txt)
           set +e
           python3 .tools/seo-skills/skills/seo-suite/scripts/site_audit.py \
             "${urls[@]}" --market en --json > seo-audit-report/audit.json
@@ -71,9 +77,12 @@ jobs:
             > seo-audit-report/sitemap-audit.txt 2>&1
           rc=$?
           set -e
-          if [ "$rc" -gt 1 ]; then
-            echo "Sitemap audit returned an execution error ($rc); inspect its report."
+          if [ "$rc" -eq 2 ]; then
+            echo "No usable sitemap was discoverable; this is recorded as an SEO finding, not hidden as a passing sitemap check."
+          elif [ "$rc" -gt 2 ]; then
+            echo "Sitemap audit could not execute (exit $rc)."
           fi
+          cat seo-audit-report/sitemap-audit.txt
       - name: Score, prioritize and map internal links
         shell: bash
         run: |
