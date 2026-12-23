@@ -1,0 +1,94 @@
+name: EveryInfra SEO audit
+on:
+  push:
+  pull_request:
+    paths:
+      - ".github/workflows/everyinfra-seo-audit.yml"
+      - "src/routes/**"
+      - "src/components/**"
+      - "public/**"
+      - "index.html"
+      - "vite.config.ts"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    name: Crawl and audit the public Folio website
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Folio
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout EveryInfra SEO Suite (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: everyinfra/seo-skills
+          ref: 99e25837f00e41e0f22c532866c367d13d625861
+          path: .tools/seo-skills
+          persist-credentials: false
+      - name: Crawl public site (same host, maximum 50 pages, 1s delay)
+        shell: bash
+        run: |
+          mkdir -p seo-audit-report
+          set +e
+          python3 .tools/seo-skills/skills/seo-suite/scripts/site_crawl.py \
+            https://visual-page-recreation-tool.lovable.app \
+            --same-host --max 50 --delay 1 \
+            --out seo-audit-report/crawl.json \
+            --urls-out seo-audit-report/urls.txt
+          rc=$?
+          set -e
+          if [ "$rc" -gt 1 ]; then
+            echo "Crawl could not complete (exit $rc); see the log and uploaded evidence."
+            exit "$rc"
+          fi
+      - name: Audit discovered pages (English market)
+        shell: bash
+        run: |
+          mapfile -t urls < <(head -n 10 seo-audit-report/urls.txt)
+          if [ "${#urls[@]}" -eq 0 ]; then
+            urls=("https://visual-page-recreation-tool.lovable.app")
+          fi
+          set +e
+          python3 .tools/seo-skills/skills/seo-suite/scripts/site_audit.py \
+            "${urls[@]}" --market en --json > seo-audit-report/audit.json
+          rc=$?
+          set -e
+          if [ "$rc" -gt 1 ]; then exit "$rc"; fi
+      - name: Audit sitemap and indexing signals
+        shell: bash
+        run: |
+          set +e
+          python3 .tools/seo-skills/skills/seo-suite/scripts/sitemap_audit.py \
+            https://visual-page-recreation-tool.lovable.app --check-limit 100 --delay 1 \
+            > seo-audit-report/sitemap-audit.txt 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -gt 1 ]; then
+            echo "Sitemap audit returned an execution error ($rc); inspect its report."
+          fi
+      - name: Score, prioritize and map internal links
+        shell: bash
+        run: |
+          python3 .tools/seo-skills/skills/seo-suite/scripts/health_score.py \
+            --input seo-audit-report/audit.json --json > seo-audit-report/health.json || test "$?" -eq 1
+          python3 .tools/seo-skills/skills/seo-suite/scripts/prioritize.py \
+            --audit seo-audit-report/audit.json --market en --json > seo-audit-report/priorities.json
+          python3 .tools/seo-skills/skills/seo-suite/scripts/link_graph.py \
+            --crawl seo-audit-report/crawl.json --json > seo-audit-report/link-graph.json
+          python3 .tools/seo-skills/skills/seo-suite/scripts/envelope.py \
+            --audit seo-audit-report/audit.json \
+            --health seo-audit-report/health.json \
+            --priority seo-audit-report/priorities.json \
+            --out-dir seo-audit-report/envelope
+      - name: Upload complete SEO evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: folio-everyinfra-seo-audit
+          path: seo-audit-report/
+          if-no-files-found: warn
+          retention-days: 30
