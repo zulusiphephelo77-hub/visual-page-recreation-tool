@@ -1122,9 +1122,11 @@ try{
    dialogDecision="dismiss";
    dialogMessages.length=0;
    const restoreFile={name:"folio-answers.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(jsonBackup))};
+   const restorePrompt=page.waitForEvent("dialog");
    await page.locator("#restore-draft").setInputFiles(restoreFile);
+   const restoreConfirmation=await restorePrompt;
+   assert.match(restoreConfirmation.message(),/Replace this assessment/,"Restore must request confirmation");
    await page.waitForFunction(()=>document.querySelector("#restore-draft")?.value==="");
-   assert.ok(dialogMessages.some(m=>/Replace this assessment/.test(m)),"Restore must request confirmation");
    assert.equal(await page.locator('textarea[data-key="q3.p2"]').inputValue(),"modified before restore","Cancelled restore must leave draft unchanged");
    dialogDecision="accept";
    await page.locator("#restore-draft").setInputFiles(restoreFile);
