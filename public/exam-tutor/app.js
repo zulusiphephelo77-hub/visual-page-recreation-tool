@@ -864,9 +864,11 @@ async function createPlan(sample) {
     toast("Add at least one learning source first.");
     return;
   }
-  if (state.plan && !window.confirm(
-      "Start a new course? This replaces the current roadmap and score history. Your submitted answers remain in Conversation."
-      )) return;
+  if (state.plan) {
+    const msg = "Start a new course? This replaces the current roadmap and score history. Your submitted answers remain in Conversation.";
+    const ok = window.Micro ? await window.Micro.holdConfirm(msg, "Replace your current course?") : window.confirm(msg);
+    if (!ok) return;
+  }
   const pointers=state.notes,goal=structuredClone(state.goal||{}),preferences=structuredClone(state.preferences||answersFor("setup"));
   const request=ownedSourceRequest(()=>state.notes===pointers &&
     JSON.stringify(state.goal||{})===JSON.stringify(goal) &&
