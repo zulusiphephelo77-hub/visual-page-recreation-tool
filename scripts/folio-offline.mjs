@@ -15,10 +15,13 @@ const compactJs=(js,name)=>{
  return code;
 };
 let html=read("index.html");
-html=html.replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,name)=>"<style>"+compactCss(read(name))+"</style>");
+// Advanced motion/reordering are optional hosted enhancements. The offline edition
+// keeps its native confirmation fallback and core source controls without these assets.
+const onlineEnhancements = new Set(["micro.css","micro.js"]);
+html=html.replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,name)=>onlineEnhancements.has(name)?"":"<style>"+compactCss(read(name))+"</style>");
 // The scripts are embedded below in their original order; no placeholder nodes are needed.
 html=html.replace(/^\s*<script defer src="([^"]+)"><\/script>\r?\n/gm,"");
-const scripts=[...read("index.html").matchAll(/<script defer src="([^"]+)"><\/script>/g)].map(m=>m[1]);
+const scripts=[...read("index.html").matchAll(/<script defer src="([^"]+)"><\/script>/g)].map(m=>m[1]).filter(name=>!onlineEnhancements.has(name));
 // Preserve every byte of archive source; inflate only when the archive opens.
 const legacy=["sds600-v2.js","sds600-memo.js","sds600-modes.js"].map(name=>{
  const source=readFileSync(new URL(name,base));
