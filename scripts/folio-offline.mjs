@@ -15,9 +15,10 @@ const compactJs=(js,name)=>{
  return code;
 };
 let html=read("index.html");
-// Advanced motion/reordering are optional hosted enhancements. The offline edition
-// keeps its native confirmation fallback and core source controls without these assets.
-const onlineEnhancements = new Set(["micro.css","micro.js"]);
+// The hosted experience layer and advanced motion are optional presentation enhancements.
+// Keep the standalone edition on its existing compact, accessible core styles so it remains
+// within the fixed 320 KB offline budget; no learning or recovery capability is omitted.
+const onlineEnhancements = new Set(["micro.css","micro.js","experience.css"]);
 html=html.replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,name)=>onlineEnhancements.has(name)?"":"<style>"+compactCss(read(name))+"</style>");
 // The scripts are embedded below in their original order; no placeholder nodes are needed.
 html=html.replace(/^\s*<script defer src="([^"]+)"><\/script>\r?\n/gm,"");
