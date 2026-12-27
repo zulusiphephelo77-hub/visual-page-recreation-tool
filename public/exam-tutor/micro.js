@@ -4,20 +4,22 @@
 (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const reduce = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const main = $("#main"), nav = $("#nav");
-  if (!main || !nav) return;
+  const main = $("#main");
+  if (!main) return;
 
-  /* Rail: one indicator slides between destinations (tab-indicator study, 250ms ease-out-quint) */
+  /* Workspace tabs: indicator follows the current tab in Folio's live room navigation. */
   function placeNav() {
-    const a = $(".navbtn.active", nav);
+    const nav = $(".room-tabs", main);
+    if (!nav) return;
+    const a = $('[aria-current="page"]', nav);
     nav.style.setProperty("--ind-o", a ? "1" : "0");
     if (!a) return;
-    nav.style.setProperty("--ind-y", a.offsetTop + "px");
-    nav.style.setProperty("--ind-h", a.offsetHeight + "px");
+    nav.style.setProperty("--ind-x", a.offsetLeft + "px");
+    nav.style.setProperty("--ind-w", a.offsetWidth + "px");
   }
-  new MutationObserver(placeNav).observe(nav, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(placeNav).observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-current"] });
   placeNav();
-  requestAnimationFrame(() => requestAnimationFrame(() => nav.style.setProperty("--ind-t", ".25s")));
+  requestAnimationFrame(() => requestAnimationFrame(placeNav));
   addEventListener("resize", placeNav);
 
   /* Text swap: hover/focus reveals a friendlier label without changing the button width */
@@ -176,7 +178,7 @@
   live.setAttribute("role", "status"); live.setAttribute("aria-live", "polite"); live.className = "sr-only";
   document.body.append(live);
   const rowsOf = (list) => [...list.children].filter((c) => c.classList.contains("fileline"));
-  const rowId = (row) => { const b = row.querySelector("[data-action=remove]"); return b ? b.dataset.id : ""; };
+  const rowId = (row) => { const field = row.querySelector("[data-file]"); return field ? field.dataset.file : ""; };
   const rowName = (row) => { const n = row.querySelector(".filename"); return n ? n.textContent : "file"; };
 
   function decorateList() {
