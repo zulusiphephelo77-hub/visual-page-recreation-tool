@@ -28,6 +28,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check static tutor JavaScript syntax
+        run: |
+          node --check public/exam-tutor/micro.js
+          node --check public/exam-tutor/app.js
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - name: Verify source-linked architecture map
