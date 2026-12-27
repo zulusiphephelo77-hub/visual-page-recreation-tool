@@ -123,6 +123,12 @@ body {
 #main.enter > :nth-child(n+6) { animation-delay: 200ms }
 @keyframes rise { from { opacity: 0; transform: translateY(12px) } to { opacity: 1; transform: none } }
 
+/* Library cards are measured during document-count updates. Keep their
+   entrance fade, but do not translate the library surface while geometry
+   is being compared or content is being added. */
+body[data-surface="library"] #main.enter > * { animation-name: library-fade }
+@keyframes library-fade { from { opacity: 0 } to { opacity: 1 } }
+
 /* ── Choices: the selection pours across the option ─────── */
 .option { position: relative; overflow: hidden; isolation: isolate; transition: border-color .2s ease-out, transform .16s var(--quint) }
 .option:has(:checked) { background: var(--deep) }
