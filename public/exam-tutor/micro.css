@@ -16,7 +16,7 @@ body {
   background-attachment: fixed
 }
 
-.top {
+.folio-header {
   position: sticky;
   top: 0;
   z-index: 6;
@@ -48,7 +48,7 @@ body {
 /* ── Buttons: press, lift, arrow slide ──────────────────── */
 .btn,
 .chatbtn,
-.navbtn,
+.room-tabs button,
 .square {
   transition: background-color .18s ease-out, color .18s ease-out, border-color .18s ease-out,
     transform .16s var(--quint), box-shadow .25s var(--quint)
@@ -81,26 +81,26 @@ body {
 .btn:focus-visible .swap > span { transition-duration: .22s; transition-timing-function: var(--quint) }
 
 /* ── Rail: sliding tab indicator ────────────────────────── */
-.rail nav { position: relative }
-.rail nav::before {
+.room-tabs { position: relative; display: inline-flex; isolation: isolate }
+.room-tabs::before {
   content: "";
   position: absolute;
-  left: 0; right: 0; top: 0;
-  height: var(--ind-h, 0);
-  transform: translateY(var(--ind-y, 0));
+  left: var(--ind-x, 0); top: 3px;
+  width: var(--ind-w, 0);
+  height: calc(100% - 6px);
   opacity: var(--ind-o, 0);
   background: var(--green);
   border-radius: 7px;
   box-shadow: inset 2px 0 0 var(--lime);
   transition: transform var(--ind-t, 0s) var(--quint), height var(--ind-t, 0s) var(--quint), opacity .2s
 }
-.navbtn { position: relative; z-index: 1 }
-.navbtn.active { background: transparent }
-.navbtn:not(:disabled):not(.active):hover { transform: translateX(2px) }
+.room-tabs button { position: relative; z-index: 1 }
+.room-tabs [aria-current=page] { background: transparent; box-shadow: none }
+.room-tabs button:not(:disabled):not([aria-current=page]):hover { transform: translateY(-1px) }
 
 /* ── Save status ────────────────────────────────────────── */
-.railsave .dot { position: relative; transition: background-color .2s }
-.railsave .dot::after {
+.save-state .dot { position: relative; transition: background-color .2s }
+.save-state .dot::after {
   content: "";
   position: absolute;
   inset: -4px;
@@ -109,8 +109,8 @@ body {
   opacity: 0;
   transform: scale(.4)
 }
-.railsave.saving .dot { background: var(--amber); animation: pulse .7s ease-in-out infinite }
-.railsave.flash .dot::after { animation: ring .8s var(--quint) }
+.save-state.saving .dot { background: var(--amber); animation: pulse .7s ease-in-out infinite }
+.save-state.flash .dot::after { animation: ring .8s var(--quint) }
 @keyframes pulse { 50% { transform: scale(1.5); opacity: .7 } }
 @keyframes ring { 0% { opacity: .9; transform: scale(.4) } 100% { opacity: 0; transform: scale(2.2) } }
 
