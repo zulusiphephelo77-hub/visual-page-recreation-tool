@@ -41,6 +41,10 @@ A calm, focused academic workspace: warm-neutral page surfaces, deep ink, restra
 - Existing learner records and offline export/import behavior remain byte-for-byte unaffected by this visual-only pass.
 - Unit tests, production build, offline generation/budget, and existing browser acceptance must pass before merge.
 
+## Standalone edition budget
+
+The new hosted experience layer is intentionally excluded from the standalone offline HTML. The standalone edition retains its existing compact, accessible core styles so the fixed 320 KB artifact budget remains intact. This is a presentation-only difference: no learning, backup, restore, assessment, marking, or document capability is removed. The hosted site receives the full design layer.
+
 ## Delivery
 
 All implementation is on `folio/product-experience-revision`, based on current `main`. Changes are submitted as a reviewable pull request and are not merged automatically. Each phase records its touched files, evidence, and remaining verification gaps.
