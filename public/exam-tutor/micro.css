@@ -92,7 +92,7 @@ body {
   background: var(--green);
   border-radius: 7px;
   box-shadow: inset 2px 0 0 var(--lime);
-  transition: transform var(--ind-t, 0s) var(--quint), height var(--ind-t, 0s) var(--quint), opacity .2s
+  transition: left var(--ind-t, .25s) var(--quint), width var(--ind-t, .25s) var(--quint), opacity .2s
 }
 .room-tabs button { position: relative; z-index: 1 }
 .room-tabs [aria-current=page] { background: transparent; box-shadow: none }
